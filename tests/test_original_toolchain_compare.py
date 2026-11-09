@@ -99,6 +99,22 @@ class OriginalToolchainCompare(unittest.TestCase):
         original = self._original_bin(dt, level, two_channel)
         updated = self._ui_bin(dt, level, two_channel)
 
+        # The GUI parser must identify and parse the original image too.
+        orig_path = os.path.join(self.tool, 'orig_parse.bin')
+        with open(orig_path, 'wb') as f:
+            f.write(original)
+        parsed = gui.analyze_binary_file(orig_path)
+        self.assertTrue(parsed['success'], parsed)
+        pdata = parsed['data']
+        self.assertEqual(pdata['dram_type'], dt)
+        self.assertEqual(pdata['two_channel'], two_channel)
+        self.assertEqual(pdata['orbit']['density'], 16)
+        self.assertEqual(pdata['orbit']['freq_level'], level)
+        self.assertEqual(pdata['orbit']['byte_mode'], 0)
+        self.assertEqual(pdata['orbit']['mixed'], 0)
+        self.assertEqual(len(pdata['timing_entries']['entries']),
+                         len(ref.parse_reference(original, dt)))
+
         # Orbit config prefix: compare every scalar field.  The original
         # toolchain uses positional density codes for LPDDR4.
         a_cfg = gui._load_cfg_from_data(original, dt, two_channel)

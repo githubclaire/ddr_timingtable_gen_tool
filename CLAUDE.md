@@ -72,6 +72,8 @@ images store only the configuration prefix (through `region_end`) at 0x800:
 `gui.py` accepts both the SCP 4 KiB image (timing table + config prefix) and
 older full-struct images.  DRAM type/channel are identified from the
 orbit_config content, never from file size (all per-DRAM images are 4 KiB).
+`fillGuiFromAnalysis` also restores derived controls (byte mode, mixed,
+freq level, LP5 frequency set) from the parsed image.
 `tests/test_struct_layout.sh` compiles `arise2_omc.h` and diffs every field
 offset against Python; `tests/test_timing_parse_compare.py` verifies every
 timing_param field against an independent ctypes parser.

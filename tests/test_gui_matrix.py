@@ -183,6 +183,11 @@ def run_case(case, params):
     case.assertTrue(orbit['available'])
 
     case.assertEqual(orbit['density'], int(params['orbit-config-density']))
+    case.assertEqual(orbit['byte_mode'], int(params['orbit-byte-mode']))
+    case.assertEqual(orbit['mixed'], int(params['orbit-mixed']))
+    case.assertEqual(orbit['freq_level'], int(params['orbit-freq-level']))
+    if dram_type == 'lpddr5' and int(params['orbit-freq-level']) == 0:
+        case.assertEqual(orbit['lp5_freq_set'], params['orbit-lp5-freq-set'])
     case.assertEqual(orbit['num_rank'], int(params['orbit-num-rank']))
     rows = _expected_rows(
         dram_type, int(params['orbit-config-density']),

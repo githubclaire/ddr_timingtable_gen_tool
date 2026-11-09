@@ -2154,6 +2154,12 @@ function fillGuiFromAnalysis(data) {
         setFieldValue('orbit-config-density', data.orbit.density);
         setFieldValue('orbit-byte-mode', data.orbit.byte_mode);
         setFieldValue('orbit-mixed', data.orbit.mixed);
+        if (data.orbit.freq_level !== null && data.orbit.freq_level !== undefined) {
+            setFieldValue('orbit-freq-level', data.orbit.freq_level);
+        }
+        if (data.orbit.lp5_freq_set) {
+            setFieldValue('orbit-lp5-freq-set', data.orbit.lp5_freq_set);
+        }
         setCheckboxValue('orbit-rank-interleaving', data.orbit.rank_interleaving);
         setFieldValue('orbit-num-rank', data.orbit.num_rank);
         setCheckboxValue('orbit-reboot-with-mrw', data.orbit.reboot_with_mrw);

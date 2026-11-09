@@ -214,6 +214,11 @@ python3 -m unittest tests.test_timing_lpddr4 tests.test_timing_lpddr5 -v
 - Added `tests/test_original_toolchain_compare.py`: runs the original
   `arise2/toolchains/ddr_timingtable_gen_tool`, assembles the image exactly
   like scp.mk, and requires the GUI image to be byte-identical field-by-field.
+  The same test loads the original image through `gui.analyze_binary_file()`
+  and verifies DRAM type/channel/density/freq-level/entry count.
+- `Load Binary` now derives `orbit-byte-mode`, `orbit-mixed`,
+  `orbit-freq-level` and (at level 0) `orbit-lp5-freq-set` back into the form,
+  so a loaded image can be regenerated without changing those settings.
 - Test suite: 138 tests, all passing.
 - Coverage (`make coverage`): overall 92%, gui.py 88%,
   ddr_config_init.py 95%, orbit_config.py 100%.

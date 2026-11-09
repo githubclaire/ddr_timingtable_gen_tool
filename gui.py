@@ -13,7 +13,9 @@ import struct
 import subprocess
 import sys
 
-from orbit_config import make_orbit_config_class, EMMC_CM4_TIME_TB_SIZE
+from orbit_config import (
+    make_orbit_config_class, EMMC_CM4_TIME_TB_SIZE, MAXSIZEOF_TIMINGTAB,
+)
 
 
 def _ctypes_value_to_python(value):
@@ -130,6 +132,52 @@ def _guess_dram_type_from_timing(data):
         if hits > best_hits:
             best_type, best_hits = dram_type, hits
     return best_type
+
+
+LP4_DENSITIES = (2, 3, 4, 6, 8, 12, 16)
+LP5_DENSITIES = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+
+
+def _chip_base_row(dram_type, density):
+    """Rows for byte_mode=0, as encoded by orbit_update_chips()."""
+    if dram_type == 'lpddr4':
+        return {2: 14, 3: 15, 4: 15, 6: 16, 8: 16, 12: 17, 16: 17}.get(density)
+    return {2: 13, 3: 14, 4: 14, 6: 15, 8: 15,
+            12: 16, 16: 16, 24: 17, 32: 17}.get(density)
+
+
+def _derive_byte_mode(cfg, dram_type):
+    base = _chip_base_row(dram_type, cfg.density)
+    if base is None or not cfg.chip:
+        return None
+    delta = cfg.chip[0].num_row - base
+    return delta if delta in (0, 1) else None
+
+
+def _derive_mixed(cfg, dram_type, byte_mode):
+    if cfg.num_rank < 2 or byte_mode is None:
+        return 0 if cfg.num_rank < 2 else None
+    base = _chip_base_row(dram_type, cfg.density)
+    mixed_base = _chip_base_row(dram_type, cfg.density * 2)
+    if base is None:
+        return None
+    row = cfg.chip[1].num_row
+    if mixed_base is not None and row == mixed_base + byte_mode:
+        return 1
+    if row == base + byte_mode:
+        return 0
+    return None
+
+
+def _derive_freq_level(cfg):
+    size = cfg.timingtable_size
+    return (MAXSIZEOF_TIMINGTAB - size) if 1 <= size <= MAXSIZEOF_TIMINGTAB else None
+
+
+def _derive_lp5_set(cfg, dram_type, level):
+    if dram_type != 'lpddr5' or level != 0:
+        return None  # levels 1-3 share the same slower points
+    return {1332: '6000', 1256: '6400'}.get(cfg.dram_t_ck)
 
 
 PORT = 5010
@@ -471,6 +519,16 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
                 'available': orbit_available,
                 'density': orbit.get('density', 16),
                 'density_code': orbit.get('density_code', 0),
+                'byte_mode': (_derive_byte_mode(cfg, dram_type)
+                              if cfg is not None else None),
+                'mixed': (_derive_mixed(cfg, dram_type,
+                                        _derive_byte_mode(cfg, dram_type))
+                          if cfg is not None else None),
+                'freq_level': (_derive_freq_level(cfg)
+                               if cfg is not None else None),
+                'lp5_freq_set': (_derive_lp5_set(
+                    cfg, dram_type, _derive_freq_level(cfg))
+                    if cfg is not None else None),
                 'ch_intr_size': orbit.get('ch_intr_size', 1),
                 'bg_intr_size': orbit.get('bg_intr_size', 3 if is_lpddr5 else 0),
                 'phy_freq_ratio': orbit.get('phy_freq_ratio', 1 if is_lpddr5 else 2),
