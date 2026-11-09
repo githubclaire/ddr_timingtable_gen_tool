@@ -1,0 +1,178 @@
+---
+name: ddr-timingtable-maintenance
+description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI round-trip, and build-vs-UI parity.
+---
+
+# DDR Timing Table Maintenance
+
+Use this skill when changing `ddr_timingtable_gen_tool`, syncing it with
+SCP-firmware headers, fixing binary parsing, or validating the web GUI against
+the SCP build output.
+
+## Repositories and source of truth
+
+| Purpose | Path |
+|---|---|
+| Generator / GUI repo | `/home/se/git/ddr_timingtable_gen_tool` |
+| Struct layout | `/home/se/git/arise2/SCP-firmware/product/arise2/module/arise2_omc/include/arise2_omc.h` |
+| Defaults / boot tables | `/home/se/git/arise2/SCP-firmware/product/arise2/module/arise2_omc/include/ddr_config.h` |
+| Build commands | `/home/se/git/arise2/build/scp.mk` |
+| Original toolchain | `/home/se/git/arise2/toolchains/ddr_timingtable_gen_tool` |
+| Build config headers | `/home/se/git/arise2/build/arise2/include/arise2_config.h` |
+
+The original toolchain output is the byte-level oracle. Do not "improve"
+generation semantics without also updating the parity tests.
+
+## Image contract
+
+A per-DRAM image is exactly **4096 bytes**:
+
+```text
+0x000..0x7FF  timing table (max 6 LP4 / 5 LP5 entries)
+0x800         orbit_config prefix
+              single channel: 360 bytes (0x168, through region_end)
+              dual channel:   408 bytes (0x198)
+0x968/0x998..0xFFF  zero padding
+```
+
+- Full ctypes struct: 3112 B single / 5912 B dual.
+- Only the prefix through `region_end` is serialized.
+- `prbs_result` / `train_result` are runtime data and must not be written.
+- File size cannot distinguish LP4/LP5 or 1/2 channel. Identify by scoring
+  orbit fields (`bg_intr_size`, `phy/omc_freq_ratio`, `density`, `num_rank`,
+  `ctrl_dq_width`, `dram_t_ck`, `timingtable_size`, `rclk_t_ck`).
+
+## timing_param layout
+
+Offsets inside one entry:
+
+| Offset | Field |
+|---|---|
+| 0x000 | `freq`, `t_ck`, `timing_zqcal` (3 x u32) |
+| 0x00C | `timing_param[21]` |
+| 0x060 | `timing_param_derate[2]` |
+| 0x068 | `dfi_timing_param[8]` |
+| 0x088 | nine density arrays (9 x N x u16) |
+| `0x088+18N` | `wck_ratio` .. `rpste` (10 x u8) |
+| `+10` | `rl` .. `trddata_en` (22 x u8) |
+
+- `N = 7` for LP4, `N = 10` for LP5.
+- Entry size: LP4 `0x128` (296 B), LP5 `0x15C` (348 B).
+- Density array stride is `2*N`; do not use a fixed `0x14` for LP4.
+- Common/per-entry offsets are `0x106/0x110` (LP4) and `0x13C/0x146` (LP5).
+- Parse every entry's own density arrays, not just the first entry's.
+- Skip empty padding by validating `freq` and `t_ck`; do not require ODT/DBI
+  flags to be set.
+
+Use `tools/compare_timing_parse.py` as the independent ctypes reference.
+
+## Generation invariants that must match the original toolchain
+
+- **4 KiB + prefix-only** serialization as above.
+- **WCK always-on** uses the original semantics:
+  `0` means unbounded (`1e6`), effective enabled range is
+  `[wck_always_on_upto, wck_always_on_from]`.
+  The GUI labels/tooltips/validation use the same semantics.
+- **Density code** is positional within the per-type density list:
+  - LP4 list `[2,3,4,6,8,12,16]` → 16 Gb = code 6.
+  - LP5 list `[1,2,3,4,6,8,12,16,24,32]` → 16 Gb = code 7.
+- **Slow LPDDR5 points** outside the always-on range are allowed; the SCP
+  build uses `from=0, upto=630` with a 2500 ps point. Do not reintroduce a
+  hard failure for this.
+- The C path copies `ddr_config.h.template` → `ddr_config.h`; both are
+  gitignored/generated as appropriate.
+
+## Sync workflow
+
+1. Update local headers from SCP:
+   ```bash
+   cp .../arise2_omc.h .
+   cp .../ddr_config.h ddr_config.h.template   # then re-apply generator knobs
+   cp .../build/arise2/include/arise2_config.h .
+   ```
+2. Update `orbit_config.py` field order/sizes and array dimensions.
+3. Update `ddr_config_init.py` defaults and boot-frequency sets.
+4. Update `gen_timing_params`, `ddr_config_bin.c`, `gen_ddr_config` and
+   `ddr_config.h.template` together.
+5. Update GUI (`templates/gui.html`, `gui.py`) for new fields/defaults and
+   parser support.
+6. Run the validation commands below; refresh goldens only after confirming
+   the change is intentional.
+
+Keep `ddr_config.h.template` parameterization over SCP's latest header:
+`ORBIT_DENSITY`, `ORBIT_BYTE_MODE`, `ORBIT_MIXED`, `ORBIT_DQ_WIDTH`,
+`ORBIT_LP5_FREQ_SET_6400`, `DDR_FREQ_LEVEL`, `DDR_DEFAULT_CH`.
+
+## Required validation
+
+```bash
+cd /home/se/git/ddr_timingtable_gen_tool
+
+make test          # 138 tests
+make coverage      # overall ~92%, orbit_config 100%
+./tests/test_struct_layout.sh
+
+python3 -m unittest tests.test_c_python_parity -v
+python3 -m unittest tests.test_build_scp_parity -v
+python3 -m unittest tests.test_original_toolchain_compare -v
+python3 -m unittest tests.test_timing_parse_compare -v
+python3 -m unittest tests.test_ui_roundtrip tests.test_ui_param_coverage -v
+python3 -m unittest tests.test_gui_matrix tests.test_gui_server -v
+```
+
+- `test_build_scp_parity` parses `TIMING_TABLE_GEN_ARGS` / `TIMING_FREQS`
+  directly from `scp.mk`, runs build-style CLI + GUI path, and requires
+  byte-identical 4 KiB images.
+- `test_original_toolchain_compare` runs the original toolchain, assembles
+  the image exactly like `scp.mk`, and requires byte-identical output and
+  successful GUI parsing.
+- `test_ui_param_coverage` fails if a new HTML control has no executable case.
+- `test_timing_parse_compare` compares every `timing_param` field against an
+  independent ctypes parser.
+
+### Golden references
+
+Only after an intentional numerical/layout change:
+
+```bash
+python3 tools/refresh_golden_refs.py
+# update LP4/LP5 EXPECTED_SHA256 in:
+#   tests/test_timing_lpddr4.py
+#   tests/test_timing_lpddr5.py
+```
+
+## GUI behavior contract
+
+- `Load Binary` must restore: DRAM type, channel, density, byte mode, mixed,
+  rank/interleaving, freq level, LP5 frequency set (level 0), DFS, orbit
+  controls, and timing entries.
+- Analyzer output must include `orbit.available`, `byte_mode`, `mixed`,
+  `freq_level`, `lp5_freq_set`, `chip`, and full per-entry density arrays.
+- Timing-only 4 KiB images (zero config area) must parse entries and report
+  `orbit.available = false` instead of failing.
+- Regenerate via `python3 gui.py` on port 5010; force-refresh the browser after
+  template changes.
+
+## Common failure modes
+
+- Using file size to identify LP4/LP5 or 1/2 channel → always 4096.
+- Reading the full struct when the image only has the 360/408-byte prefix.
+- Fixed density-array stride `0x14` → corrupt LP4 `t_rfcpb`/`t_xsr`/...
+- Using canonical density codes instead of original positional codes.
+- Using `[from, upto]` WCK window instead of original `[upto, from]`.
+- Hard-failing slow LPDDR5 points outside always-on.
+- Forgetting `ddr_config.h` is generated from `ddr_config.h.template`.
+- Updating generator but not parser or `fillGuiFromAnalysis` derived fields.
+- Committing `.coverage`, generated `ddr_config.h`, or override JSON
+  (they are gitignored).
+
+## Commit / push
+
+```bash
+git status -sb
+git add -A
+git commit -m "…"
+git push origin master
+```
+
+Do not push unless requested. Report the commit hash and test results.
