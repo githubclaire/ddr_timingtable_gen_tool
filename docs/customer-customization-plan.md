@@ -4,7 +4,7 @@
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
 > 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB 均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。
-> 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）
+> 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---
 

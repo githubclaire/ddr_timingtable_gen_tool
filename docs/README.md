@@ -5,6 +5,7 @@ These documents were generated from the current runnable code in the repository 
 - [architecture.md](architecture.md): system purpose, component model, runtime flows, outputs, and dependencies.
 - [parameter-relationships.md](parameter-relationships.md): 参数关系图、SCP-firmware 传递链路、freq level/dram_t_ck 映射与 spec/code 约束分析（中文）。
 - [customer-customization-plan.md](customer-customization-plan.md): 客户自定义 DRAM 颗粒适配需求、1ch/容量/频率限制、全部约束与改动实施计划（中文）。
+- [firmware-image-tool-plan.md](firmware-image-tool-plan.md): FIP/FWU_FIP/FWPK 镜像解析与 timing table 替换工具方案、实测格式与 corner cases（中文）。
 - [detailed-design-timing-generation.md](detailed-design-timing-generation.md): CLI generator and timing-table calculation design.
 - [detailed-design-orbit-config.md](detailed-design-orbit-config.md): orbit-config schema, initialization, and Python/C compatibility path.
 - [detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md): local web UI, command orchestration, and binary analysis flow.
