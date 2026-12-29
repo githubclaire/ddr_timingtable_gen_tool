@@ -855,6 +855,16 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - 最终已将板卡恢复为已验证的 1ch OMC1 6000MT/s 固件：`fw_1ch_4gb_omc1_verified/fip.bin`（MD5 `81a61f7d633b193226b1a40a4a3ecc68`）；回读 `/dev/mmcblk0boot0`/`boot1` MD5 均为 `81a61f7d633b193226b1a40a4a3ecc68`；SSH 正常，`MemTotal=3394088 kB`，devfreq `6000000000`。
 - 最终 2ch 8GB 默认拓扑全栈构建也通过（`out/Arise2-chip/bin/fip.bin` MD5 `23cce865ebe05615295eb7b01f01fd13`，未上板因当前板为 4GB；`GPU_RESVED_BASE=0x9E0000000`）。生成器 `make test` 146 tests OK。
 
+#### 9.6.4 最终提交后干净重编复测（2026-12-29）
+
+在所有仓库本地提交完成后，重新清理 `out/Arise2-chip` 目标目录，以 1ch OMC1 LP5 6000 重新构建并逐案上板复测（日志/固件均在 `/home/se/proj/arise2/soc_fw/verify_20261229/`）：
+
+- **1GB** (`TARGET_DDRSIZE=1024`): `fip.bin` MD5 `44f24a9a62f25b6a24c0b90995f33481`；100/100 SCP 编译单元带 `-DTARGET_DDRSIZE=1024`；orbit `num_of_region=1`、`0x80000000..0xBFFFFFFF`、`omc_channel=1`；FV `0x88000000`、PEI `0x95A5F000`、SwInfo `0x400`/1ch/6000、`MemTotal=373284 kB`、GPU reserved `0xA0000000..0xBFFFFFFF`；`highmem_probe 128` 全低区 `other=0`（`min=0x834CE000 max=0x9D96C000`）；`soc_memstress 128` PASS；`stress-ng` PASS；重启后 `MemTotal`/iomem/SwInfo 启动日志保持一致。
+- **2GB** (`TARGET_DDRSIZE=2048`): `fip.bin` MD5 `bc1764ca6879b849ebbcc38f12fb9723`；orbit `num_of_region=1`、`0x80000000..0xFFFFFFFF`；FV `0x88000000`、PEI `0xD5A5F000`、SwInfo `0x800`/6000、`MemTotal=1401116 kB`、GPU reserved `0xE0000000..0xFFFFFFFF`；`highmem_probe 256` 全低区 `other=0`（`min=0x9FE00000 max=0xAFDFF000`）；`soc_memstress 256` PASS；`stress-ng` PASS；重启复测一致。
+- **4GB 派生拓扑**（不传 `TARGET_DDRSIZE`，1ch/16Gb/dq16/rank1 推导 4096）: `fip.bin` MD5 `3258a99ad8e4da3510d38545e710714b`；配置原高区布局不变；orbit `num_of_region=2`、`0x80000000..0xFFFFFFFF` + `0x880000000..0x8FFFFFFFF`、`omc_channel=1`；FV `0xA0000000`、PEI `0xF5A5F000`、SwInfo `0x1000`/6000、`MemTotal=3394088 kB`；`highmem_probe 1024` → `low_dram0=27136 high_dram1=235008 other=0 min=0x83000000 max=0x8dafff000`；`soc_memstress 1024` PASS；`stress-ng` PASS；重启复测一致。
+- **恢复**：刷回已验证 1ch OMC1 4GB 固件（`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`），回读 `boot0/1` MD5 一致，`MemTotal=3394088 kB`、6000MT/s、GDM active，板端测试工具已清理。
+- 相关流程与踩坑已整理到全局 skill `arise2-soc-ddr-layout`，生成器仓库内 `ddr-timingtable-maintenance` skill 同步更新容量/region/测试说明。
+
 ### 9.7 当前边界与未覆盖项
 
 - 低容量全栈最低支持 **1024MB**；512MB 拓扑会被 `Arise2_soc.mk` 拒绝（512MB GPU + video 152MB + DSP/NPU/TZC 固定保留无法容纳）。

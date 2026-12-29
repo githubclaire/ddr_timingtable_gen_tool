@@ -1,6 +1,6 @@
 ---
 name: ddr-timingtable-maintenance
-description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI round-trip, and build-vs-UI parity.
+description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI round-trip, build-vs-UI parity, DDR capacity/topology derivation and orbit region layout.
 ---
 
 # DDR Timing Table Maintenance
@@ -19,6 +19,8 @@ the SCP build output.
 | Build commands | `/home/se/git/arise2/build/scp.mk` |
 | Original toolchain | `/home/se/git/arise2/toolchains/ddr_timingtable_gen_tool` |
 | Build config headers | `/home/se/git/arise2/build/arise2/include/arise2_config.h` |
+| Full-stack capacity / low-capacity chain | `/home/se/.config/opencode/skills/arise2-soc-ddr-layout/SKILL.md` |
+| Delivery/decision/validation doc | `docs/customer-customization-plan.md` |
 
 The original toolchain output is the byte-level oracle. Do not "improve"
 generation semantics without also updating the parity tests.
@@ -91,6 +93,39 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
 - The C path copies `ddr_config.h.template` → `ddr_config.h`; both are
   gitignored/generated as appropriate.
 
+## Capacity, topology and orbit regions (2026-12-29)
+
+- `TARGET_DDRSIZE` (MB) is derived from topology:
+  `DDR_CHIP_SIZE_GB = DDR_DENSITY_GB * 16 / DDR_DQ_WIDTH`;
+  `TARGET_DDRSIZE = 128 * DDR_CHIP_SIZE_GB * (2 * (1 + DDR_TWO_CHANNEL)) * rank_factor`,
+  where `rank_factor` is 3 for `DDR_NUM_RANK=2 && DDR_MIXED=1`, 2 for rank2
+  non-mixed, 1 for rank1. Explicit `TARGET_DDRSIZE` overrides the topology.
+- Keep **C (`ddr_config.h.template`) and Python (`ddr_config_init.py` /
+  `gen_ddr_config`)** consistent:
+  - `gen_ddr_config` accepts `--density`, `--num-rank`, `--mixed`,
+    `--dq-width`, `--byte-mode`, `--two-channel`, `--default-ch`, and
+    `--target-ddr-size` (and passes `--dq-width` into orbit config).
+  - `ddr_config_bin.c` and `gen_ddr_config` must pass the exact same knobs
+    into the original C generator so `test_original_toolchain_compare`
+    stays byte-identical.
+  - mixed rank2 updates `chip[i].size` from actual per-rank density.
+- `orbit_config` region layout:
+  - `total > 2 GiB`: region0 `0x80000000..0xFFFFFFFF` (2 GiB), region1
+    `DRAM1_BASE .. DRAM1_BASE + (total-2GiB) - 1`, `num_of_region=2`.
+  - `total <= 2 GiB`: only region0 `0x80000000 .. 0x80000000+total-1`,
+    region1 zeroed, `num_of_region=1`.
+  - 2ch path divides non-zero region start/end by 2 (same as SCP header);
+    1ch does not.
+  - Low-capacity full-stack memory layout (`TARGET_DDRSIZE <= 2048`, min
+    `1024`) is described in the global `arise2-soc-ddr-layout` skill and
+    `docs/customer-customization-plan.md` section 4.7/9.6.
+- Parameterization knobs in `ddr_config.h.template` must include
+  `ORBIT_DENSITY`, `ORBIT_BYTE_MODE`, `ORBIT_MIXED`, `ORBIT_DQ_WIDTH`,
+  `ORBIT_NUM_RANK`, `DDR_TWO_CHANNEL`, `DDR_DEFAULT_CH`, `DDR_FREQ_LEVEL`.
+- `omc_channel` in the image must match the firmware build's
+  `DDR_DEFAULT_CH`; `test_build_scp_parity` parses the build args from
+  `build/scp.mk`.
+
 ## Sync workflow
 
 1. Update local headers from SCP:
@@ -110,14 +145,23 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
 
 Keep `ddr_config.h.template` parameterization over SCP's latest header:
 `ORBIT_DENSITY`, `ORBIT_BYTE_MODE`, `ORBIT_MIXED`, `ORBIT_DQ_WIDTH`,
-`ORBIT_LP5_FREQ_SET_6400`, `DDR_FREQ_LEVEL`, `DDR_DEFAULT_CH`.
+`ORBIT_NUM_RANK`, `ORBIT_LP5_FREQ_SET_6400`, `DDR_TWO_CHANNEL`,
+`DDR_FREQ_LEVEL`, `DDR_DEFAULT_CH`.
+
+**Critical include-order rule**: when copying `build/arise2/include/arise2_config.h`,
+do not let it unconditionally define `TARGET_DDRSIZE 4096` before
+`ddr_config.h` topology knobs are seen. The legacy `gen_ddr_config` path
+includes `arise2_config.h` first, so fallback precedence must be:
+explicit `TARGET_DDRSIZE` > `TARGET_DDR_SIZE` > derive from
+`ORBIT_DENSITY/ORBIT_NUM_RANK/ORBIT_MIXED/ORBIT_DQ_WIDTH` + `DDR_TWO_CHANNEL`
+> default 4096.
 
 ## Required validation
 
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
 
-make test          # 138 tests
+make test          # 146 tests (2026-12-29)
 make coverage      # overall ~92%, orbit_config 100%
 ./tests/test_struct_layout.sh
 
@@ -138,6 +182,17 @@ python3 -m unittest tests.test_gui_matrix tests.test_gui_server -v
 - `test_ui_param_coverage` fails if a new HTML control has no executable case.
 - `test_timing_parse_compare` compares every `timing_param` field against an
   independent ctypes parser.
+- `test_c_python_parity` covers the topology/capacity matrix (1ch/2ch,
+  density/rank/mixed/dq_width) and requires C/Python byte-identical orbit
+  regions. If `test_original_toolchain_compare` fails with
+  `region_end[1]=0x47FFFFFFF` vs `0x4FFFFFFFF` (diff around `0x993`), check
+  the `arise2_config.h` fallback precedence above first.
+- `test_gui_matrix.test_original_repo_4k_images_auto_identify` reads the
+  current build output at `/home/se/git/arise2/out/Arise2-chip/bin/` and
+  expects default **2ch** `ddr_timing_table_lpddr{4,5}.bin`. If you last built
+  1ch/low-capacity firmware, rebuild the default 2ch build (or clean/restore
+  that output) before running `make test`; do not modify the test to accept a
+  1ch image silently.
 
 ### Golden references
 
@@ -171,6 +226,16 @@ python3 tools/refresh_golden_refs.py
 - Hard-failing slow LPDDR5 points outside always-on.
 - Forgetting `ddr_config.h` is generated from `ddr_config.h.template`.
 - Updating generator but not parser or `fillGuiFromAnalysis` derived fields.
+- Defining `TARGET_DDRSIZE` fallback in `arise2_config.h` before topology
+  knobs are visible (breaks legacy `gen_ddr_config` region_end parity).
+- Forgetting to pass `--target-ddr-size` / topology knobs through BOTH
+  `gen_ddr_config` and `ddr_config_bin.c`, or forgetting `--dq-width` in the
+  Python orbit path.
+- Running `make test` after a 1ch/low-capacity `out/` build without
+  regenerating default 2ch timing images (`test_gui_matrix` false failure).
+- Changing capacity/regional layout in generator only; the SCP/TF-A/OP-TEE/
+  EDK2/U-Boot layout must be updated and board-tested as a full stack (see
+  `arise2-soc-ddr-layout`).
 - Committing `.coverage`, generated `ddr_config.h`, or override JSON
   (they are gitignored).
 
@@ -180,7 +245,8 @@ python3 tools/refresh_golden_refs.py
 git status -sb
 git add -A
 git commit -m "…"
-git push origin master
 ```
 
 Do not push unless requested. Report the commit hash and test results.
+Current work branch is `feature/ddr-capacity-region`; keep generated files
+out of the commit.
