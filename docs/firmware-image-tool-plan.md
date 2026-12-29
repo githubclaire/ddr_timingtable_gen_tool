@@ -363,3 +363,25 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
    - 更新 README / docs 使用说明。
 
 验收标准：用户只拿 `ddr_image_tool.py`（以及 GUI）即可完成“从 FIP/FWU_FIP 读取 timing 参数”和“替换 timing 生成新 FIP”；任何替换输出都能在写入前后证明只改了目标 timing 字节，且不匹配类型/通道/OMC/容量的表会被默认拒绝。
+
+## 8. Corner case 对实施与测试方案的影响
+
+总体三阶段架构不变，但**仅按 happy path 实现是不够的**：第 6 节的 corner case 必须转化成对应的实现约束和专项测试。映射如下：
+
+| 风险域 | 对应 corner case | 实施要求（相对基础方案的增量） | 专项测试/验收 |
+|---|---|---|---|
+| 输入识别与递归提取 | 1, 5, 6, 7, 11, 12, 13, 14, 6.4 中低置信度/FIP offset 0 | `load_input` 按 magic 分派，不按扩展名；FIP payload 递归识别 FWPK/raw；支持 `--dram-type/--two-channel/--table` 显式覆盖；非 offset 0 的 FIP 明确报错不扫描魔数 | raw/FWPK/FIP/FWU_FIP 四类输入；timing-only/无 orbit；低置信度 override；DDRT/未知 magic；非零偏移 dump |
+| FIP TOC 严格校验 | 2, 3, 4, 26, 6.4 flags/非排序 TOC | 独立 `parse_fip_toc()`：`<` 小端、遍历至全 0 终止项、边界/溢出校验、原始 16B UUID 精确且唯一、保留所有 flags/非目标项与 padding | 真实 `fip.bin`/`fwu_fip.bin`；合成截断/缺终止/越界/重复 UUID/无 UUID/非零 flags/乱序 TOC |
+| FWPK 解析与选表 | 8, 9, 10, 6.4 单表/default 无效 | 独立 `parse_fwpk()`；严格校验 header/TOC/offset/size/重叠/重名；`--table` > default > 唯一单表的选择顺序；同槽位同尺寸才允许替换；保留 default_name/flags/另一张表 | 真实双表 FWPK；合成 0 表/坏 default/坏表名/越界/重叠/重名；`--table` 选择正确性；表大小不一致拒绝 |
+| 替换写入与不变量 | 15~19, 27, 28, 6.4 fiptool 重排 | `replace` 只改目标 payload 字节；同目录临时文件+原子 rename；拒绝 in-place/默认拒绝覆盖输出；no-op 不写；`--dry-run`；输出文件大小/TOC/padding 必须与输入一致 | 全文件逐字节对比仅目标范围变化；target 重新解析等于新表；其他 entry/table/default/flags/证书/padding 不变；无输入破坏；模拟写失败清理临时文件 |
+| 兼容性校验 | 11, 20, 21, 22, 23 | 独立 `validate_replacement(old_table, new_table)`：dram_type/two_channel/omc_channel/regions 硬拒绝；density/rank/dq/freq 警告；orbit 不可用降级警告；显式 override 记录风险 | 矩阵测试：各硬拒绝字段逐一触发；1ch OMC1 配默认 `default-ch=0` 生成表拒绝；不同容量/region 拒绝；合法 density/freq 调整通过；timing-only 旧表降级 |
+| 签名/FWU/目标区分 | 24, 25, 34 | 报告/元数据区分 FIP/FWU_FIP；检测证书/updater 条目并输出签名风险警告；绝不修改证书条目；不自动同步 fip/fwu_fip | 断言只改目标 timing entry、证书/其他条目字节完全不变；警告/标签存在；`fwu_fip` 替换单独做升级路径验收（未验证前明确标注） |
+| GUI/CLI 一致性 | 6.4 | GUI 不另写解析/替换逻辑，统一调用 `firmware_image.py`；多表选择、来源展示、Extract、Replace 向导复用同一校验和报告 | GUI/server 测试：Load FIP/FWU_FIP/FWPK、切换表、Extract、Replace 输出校验；CLI 与 GUI 输出/报告一致 |
+| 回归与上板 | 29~34 | 新增测试基于真实 fixture + 运行时合成最小 FIP/FWPK fixture；保留已有 146 测试不回归；替换后的 FIP 走 `flash_fip_auto.sh` 板测 | 全量 `make test`；工具生成新 FIP 上板启动/内存压测 PASS；测后恢复已验证 1ch OMC1 4GB 固件 |
+
+实施顺序对应调整：
+
+- **阶段 1**：不仅实现 happy path 解析，还必须同时完成“严格 TOC/FWPK 校验 + 显式覆盖参数 + 来源元数据 + malformed fixture 测试”。
+- **阶段 2**：不仅实现字节覆盖，还必须同时完成“兼容性校验器 + 原子写入 + 全文件 diff 不变量验证 + dry-run/no-op/覆盖保护 + 交付报告”。
+- **阶段 3**：GUI 只做薄封装并复用阶段 1/2 API；增加 FIP/FWU_FIP 来源显示、多表选择、Extract 和 Replace 向导，并做 GUI/CLI 一致性测试。
+- 每条 corner case 都应有对应的测试断言；无法自动测试的（如签名设备、FWU 升级实板路径）必须在交付文档中保留为显式未验证项和手工验收步骤。
