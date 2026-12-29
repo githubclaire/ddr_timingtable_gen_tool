@@ -3,7 +3,7 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB 与 1ch OMC0 4GB 均已上板验证通过**；完整 `<2GB` 启动链仍受低容量内存布局限制（见 4.7 与第 9 节）。
+> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB 均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）
 
 ---
@@ -49,10 +49,10 @@
 | 修改 Byte Mode（x16/x8） | 支持 | 影响 chip `num_row`；应与 `dq-width` 物理配置保持语义一致 |
 | 修改 Mixed Mode | 支持（rank2 下 rank1 密度 ×2） | `orbit_update_chips()` 已按每个 rank 的实际 density 计算 `chip[i].size`，rank1 mixed 为 2×；仍仅支持两 rank 与 2× 规则 |
 | 修改 DQ Width（4/8/16/32） | 支持但需与板级一致 | 影响 `chip[i].size`、`mrr_byte_lane`，以及 timing 生成中的 byte mode 计算 |
-| 修改 1ch 下的 Default OMC（OMC0/OMC1） | **OMC0 完整；OMC1 未完全闭环** | 生成 blob 支持；SCP CMN600 单通道仍固定 DMC0（见第 3 节） |
+| 修改 1ch 下的 Default OMC（OMC0/OMC1） | 支持（编译期二选一，OMC0/OMC1 均已实板验证） | `DDR_DEFAULT_CH=0/1` 同时传入 SCP 编译与 `gen_ddr_config`；`config_cmn600.c` 将两个 HN-F 节点映射到对应 DMC（见第 3/9 节） |
 | 从 1ch 切到 2ch（同一固件） | 不支持 | 结构体布局/编译期宏不同，必须换 2ch 固件 |
 | 从 LP4 切到 LP5（同一固件） | 不支持 | `DRAM_TYPE` 编译宏决定 layout 和 timing entry 格式，必须换固件 |
-| 修改总容量 `TARGET_DDRSIZE`（同一固件） | **不支持仅替换 timing table** | 影响 SCP/ATF/U-Boot/EDK2/内存映射，必须重新编译整套固件（见第 4 节） |
+| 修改总容量 `TARGET_DDRSIZE`（同一固件） | **不支持仅替换 timing table** | 影响 SCP/ATF/U-Boot/EDK2/OP-TEE/内存映射，必须按容量重新编译整套固件（见第 4 节；1GB/2GB/4GB/8GB 构建已验证） |
 | 增加当前 PLL/rate map/memcfg 不支持的新频率 | 不支持仅替换 | 需扩展 SCP PLL table/rate map、generator memcfg/PHY 表或开启 PLL solver |
 | 修改固定字段（如 `ctrl_dq_width`、`half_dq_en`、regions、clock map 等） | 需评估/改造 | 部分在当前工具中未暴露或硬件/固件假设固定 |
 
@@ -63,8 +63,8 @@
 固件编译维度 ────┼─ LPDDR5 固件（entry 0x15C, max 5 rows）── 只能配 LP5 timing
                  ├─ DDR_TWO_CHANNEL=0（单通道 360B prefix）── 只能配 1ch blob
                  ├─ DDR_TWO_CHANNEL=1（双通道 408B prefix）── 只能配 2ch blob
-                 ├─ TARGET_DDRSIZE=... ── 必须与整机容量/内存映射一致
-                 └─ DDR_DEFAULT_CH=0/1 ── 单通道默认 OMC（当前 OMC1 需补齐）
+                 ├─ TARGET_DDRSIZE=... ── 必须与整机容量/内存映射一致（低容量最低 1024MB）
+                 └─ DDR_DEFAULT_CH=0/1 ── 单通道默认 OMC（OMC0/OMC1 均支持）
 ```
 
 > 工具必须根据目标固件的 `DRAM_TYPE`、`DDR_TWO_CHANNEL`、`TARGET_DDRSIZE` 做匹配校验，不能仅按文件名/大小判断（所有单类型固件/镜像都是 4 KiB）。
@@ -151,6 +151,17 @@
 | P1 | `Arise2_soc.mk` / 板级配置 | 将 `DDR_DEFAULT_CH` 暴露为可配置项（1ch 时 0/1），避免写死 0 | 构建产物可区分 |
 | P1 | 硬件/板级 | 验证 `MEM_SUB_RST_*`、`DDRPHY_DRAMCEN_*`、PLL2/3、OMC1 PSTATUS、PMODE 位序 | OMC1-only 冷/热启动、DFS、suspend/resume |
 | P2 | 工具 | 生成 manifest 中标记 `default_omc`；校验目标固件 1ch OMC0/OMC1 是否匹配 | 工具阻止错误组合 |
+
+### 3.3 2026-12-29 修复与板测结论
+
+- **根因**：`DDR_DEFAULT_CH` 只在 `Arise2_soc.mk`/`scp.mk`/`gen_ddr_config` 中传递，没有作为 SCP 编译宏传给 `arise2_omc`/`arise2_bl2`；`config_cmn600.c` 内默认 `DDR_DEFAULT_CH=0`，导致 OMC1-only 时 HN-F 仍映射 DMC0、OMC0 未初始化，SCP 首次访问 DDR（`ec_start` 写共享内存 memset）即总线故障，SDS RAM-ready 标志未写出，AP BL2 等待超时。
+- **修复（本地提交 `1c962828`）**：
+  - `product/arise2/scp_ramfw/CMakeLists.txt`、`product/arise2/module/arise2_omc/CMakeLists.txt` 增加 `-DDDR_DEFAULT_CH=${DDR_DEFAULT_CH}`；
+  - `product/arise2/scp_ramfw/config_cmn600.c` 的单通道 `snf_table` 按编译期 `DDR_DEFAULT_CH` 将两个 HN-F 逻辑节点都指向 `DMC1_ID`（OMC1）或 `DMC0_ID`（OMC0）。
+  - `build/Arise2_soc.mk` 对 1ch 的 `DDR_DEFAULT_CH` 做 0/1 合法性检查（提交 `fdcc82c`）。
+- **hash/remap/VMM 结论**：`vmem_hash_remap_setup()` 与 `mod_arise2_misc_setting_ram.c` 的单通道路径（`+0x8=1 / +0xC=0`）不区分 OMC0/OMC1；`DDR_RM_TYPE` 仍只随 1ch/2ch 变化（1ch=`0xf`，2ch=2）。实验性修改 `+0xC=1` 无必要且已回退。OMC1-only 实板启动、Linux 引导、GDM、内存压测与重启均通过，说明当前单通道 hash/remap 配置对 OMC1 同样有效。
+- **验证**：1ch OMC1 4GB 固件 `arise2-bl2_lpddr5.bin` MD5 `9b3053e909810b5bd553f880a6da4871`、`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`（目录 `/home/se/proj/arise2/soc_fw/fw_1ch_4gb_omc1_verified/`）；SCP 日志 `BUILD OPTIONS: lp5 1ch!`、`[DMC] DDR FREQ: 6000 MHz`、`[FWK] Module initialization complete!`；AP 启动至 GRUB/Linux；`SwInfo.ChannelSize=0x1000`、`ChannelNum=0x1`、`TotalMemSize=0x1000`、`DdrFreqIdx=0xf`；`MemTotal=3394088 kB`；`highmem_probe` 低/高物理区均使用且 `other=0`；`soc_memstress 1536 1 5` PASS；`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；重启后复测 PASS。
+- 限制：同一份 1ch 固件仍为编译期二选一（OMC0 或 OMC1），不支持运行时切换；生成 blob 的 `omc_channel` 必须与固件 `DDR_DEFAULT_CH` 一致。
 
 ---
 
@@ -275,7 +286,7 @@ TARGET_DDRSIZE_MB
   - `SCP-firmware/.../ddr_config.h` 与生成器 `ddr_config.h.template`：一致实现 `TARGET_DDRSIZE` 回退推导、`region_start/end/num_of_region` 计算、mixed `chip[i].size`、`dq_width`/`mrr_byte_lane` 与 `ORBIT_NUM_RANK`。
   - `ddr_timingtable_gen_tool/ddr_config_init.py` + `gen_timing_params`：新增 `calculate_target_ddr_size_mb()`、`target_ddr_size_mb` 参数、`--target-ddr-size`；修复 Python 路径未把 `--dq-width` 传入 orbit_config 的问题（此前仅 GUI JSON 路径隐性覆盖）。
 - **验证矩阵**：`make test` 146 项通过；C/Python parity 覆盖 12 组组合（含 1GiB/2GiB/4GiB/8GiB、2ch/1ch、LP4/LP5、rank2、mixed、dq8+byte_mode1、显式 target 覆盖）；构建侧实测 2ch/16Gb/rank1→8192MB、1ch/16Gb→4096MB、1ch/8Gb→2048MB、1ch/4Gb→1024MB、2ch/8Gb/rank2/mixed→12288MB、2ch/16Gb/dq8→16384MB。
-- **SCP 编译验证**：`TARGET_DDRSIZE=4096` 的 1ch LP5 构建通过；`TARGET_DDRSIZE=1024` 的完整 SCP 构建在 `config_sw_info.c` 因低容量保留区/TZC 固定布局触发 `-Werror=overflow`——这是完整 `<2GB` 启动链尚未完成的表现（见 4.7），不是 `orbit_config` 公式问题。
+- **SCP 编译验证**：`TARGET_DDRSIZE=4096` 的 1ch LP5 构建通过；`TARGET_DDRSIZE=1024` 的完整 SCP 构建当时在 `config_sw_info.c` 因低容量保留区/TZC 固定布局触发 `-Werror=overflow`（后续已在 4.7.1 完成低容量布局并验证通过，非 `orbit_config` 公式问题）。
 
 #### 实现位置建议
 
@@ -491,42 +502,51 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 2ch 2Gb → `num_of_region=1`, `region_end[0]=0x5FFFFFFF`（1GB）
   - 2ch 8Gb rank2 mixed → `chip sizes [8,16]`, `region_end[1]=0x57FFFFFFF`（12GB）
   - 2ch 16Gb dq8+byte1 → `mrr_byte_lane=0xFF`, `region_end[1]=0x5FFFFFFFF`（16GB）
-- **结论**：`orbit_config` 的 `<2GB` 单 region0 已实现并测试；但**完整 `<2GB` 启动链尚未支持**（见下）。
+- **结论**：`orbit_config` 的 `<2GB` 单 region0 已实现并测试；完整低容量启动链 `<=2GB` 已按本章 4.7.1 实现并在 4GB 实板上以 1GB/2GB 目标配置验证通过。
 
-#### `<2GB`（总容量 ≤ DRAM0_SIZE）要额外处理的地方（完整启动链仍待改造）
+#### 4.7.1 低容量（`TARGET_DDRSIZE <= 2048`）完整布局实现（2026-12-29）
 
-仅仅令 `DRAM1_SIZE=0` 不够，需要处理“所有假设了 2GB 低区/高区固定布局”的宏和模块：
+**设计原则**：保持 `>=4GB` 原布局不变；`TARGET_DDRSIZE <= 2048`（含 2GB 边界，避免 2GB 时旧布局的 GPU/TZC 重叠）将 512MB GPU 保留区（内含顶部 152MB video protected）放在已安装 DRAM 顶部，TZC/OP-TEE/固件/日志/PSTORE 保留区移到 GPU 保留区下方；最低支持 1GB（512MB 档在构建阶段拒绝）。
 
-1. **高区不存在**
-   - `num_of_region=1`，`region_start/end[1]=0`；
-   - `sphy`/`orbit_init` 已按 `num_of_region > 1` 只写 region0，基本兼容。
-2. **`system_mmap.h` 的 `DRAM1_END` 公式会下溢/指向错误地址（已修复）**
-   - 旧公式 `DRAM1_END = DRAM1_BASE + TARGET_DDRSIZE*1MB - DRAM0_SIZE` 在 `<2GB` 时小于 `DRAM1_BASE`；
-   - **已改为**统一 `DRAM_TOP_END`：`total>2GB` 用高区尾地址，`total<=2GB` 用低区尾地址；`VIDEO_PROTECTED_BASE/GPU_RESVED_BASE` 随之计算。`>=2GB` 行为保持不变。
-3. **固定在低区 2GB 顶部的安全固件区域（未改，`<2GB` 阻塞项）**
-   - `arise2_config.h` 中 `TZC_DRAM0_BASE = DRAM0_BASE + (DRAM0_SIZE - TZC_DRAM0_SIZE)` 固定按 2GB 顶部（`0xFE000000`）计算；
-   - 以及由它派生的 `SCP_TZC_DRAM_BASE`、`EL3_TZC_DRAM_BASE`、`OPTEE_SHARE_MEM_BASE`、`HW_CONFIG_MEM_BASE`、`ACPI_CHANNEL_BUFF_BASE`、`OPTEE_LOG_BASE`、`FIRMWARE_LOG_BASE`、`PSTORE_RAMOOPS_BASE` 等；
-   - `<2GB` 时必须改为基于实际 `DRAM_TOTAL_BYTES` 的顶部/明确低地址布局，并同步 TF-A/U-Boot/EDK2；当前直接尝试 `TARGET_DDRSIZE=1024` 构建 SCP 时，`config_sw_info.c` 的 `VIDEO_PROTECTED_BASE - (AP_TZC_DRAM_BASE+AP_TZC_DRAM_SIZE)` 等计算会出现 `-Werror=overflow`，证明该布局冲突尚未解决。
-4. **顶部保留区**
-   - `VIDEO_PROTECTED_SIZE`（152MB）、`GPU_RESVED_SIZE`（512MB）目前固定在所有内存顶部（`DRAM1_END` 之下）；
-   - `total<=2GB` 时应放在 `DRAM0_BASE + total` 顶部，且需确认容量足够容纳这些保留区 + DSP(32MB)/NPU(16MB) + TZC/固件/日志区；
-   - 需要给 `<2GB` 设最小容量下限，或做运行时/配置化重排。
-5. **启动镜像/内核/ramdisk 固定地址**
-   - `Arise2_soc.mk` 中 `KERNEL_LOAD_ADDR=0x90000000`、`ROOTFS_RAMDISK_BASE=0xB0000000` 等按较大内存布局设置；
-   - 例如 1GB 容量下 `ROOTFS_RAMDISK_BASE`/顶部保留区可能冲突；必须按实际容量核算，必要时限制最低支持容量或改为动态布局。
-6. **tf-a / U-Boot / EDK2 / sw_info**
-   - TF-A `arise_bl2_setup.c` 已有 `TARGET_DDRSIZE > PLATFORM_DRAM0_SIZE` 条件，`<=2GB` 不映射高区；
-   - U-Boot DT memory/reserved-memory、EDK2 内存描述和保留区必须按实际容量更新；
-   - `mod_sw_info.c` / `config_sw_info.c` 的保留区描述和 `omc_get_total_size()`、`omc_get_channel()` 必须与实际布局一致。
+固定布局常量（`build/arise2/include/arise2_config.h`）：
+
+| 区域 | `>=4GB`（保持旧值） | 2048MB（2GB 边界） | 1024MB（1GB） |
+|---|---:|---:|---:|
+| `DRAM_TOP_END` | `DRAM1_BASE + (TARGET-2G)` | `0x100000000` | `0xC0000000` |
+| `GPU_RESVED_BASE`（512MB） | 高区顶-512MB | `0xE0000000` | `0xA0000000` |
+| `VIDEO_PROTECTED_BASE`（152MB） | 高区顶-152MB | `0xF6800000` | `0xB6800000` |
+| `TZC_DRAM0_BASE`（32MB） | `0xFE000000` | `0xDE000000` | `0x9E000000` |
+| `MEM_RESVED_REGION0_BASE`（~37.6MB） | `0xFDA5F000` | `0xDDA5F000` | `0x9DA5F000` |
+| `PcdSystemMemoryBase/Size` | `0x83000000` / ~1.95GB | `0x83000000` / 1.39GB | `0x83000000` / 426MB |
+| BL33/FD base (`NS_IMAGE_OFFSET`) | `0xA0000000` | `0x88000000` | `0x88000000` |
+| `KERNEL_LOAD_ADDR` / `ROOTFS_RAMDISK_BASE` | `0x90000000` / `0xB0000000` | `0x92000000` / `0x8A000000` | `0x92000000` / `0x8A000000` |
+| `PcdSystemMemory01Size`（高区） | `TARGET-2048MB` | `0` | `0` |
+
+**跨组件改动**：
+
+| 组件 | 改动 |
+|---|---|
+| `build/arise2/include/arise2_config.h` | 共享容量/顶部/GPU/video/TZC/AP 系统内存/DT memory 宏；`VENG_FB_BASE=GPU_RESVED_BASE`；`<=2048` 时 TZC 移到 `GPU_RESVED_BASE - TZC_DRAM0_SIZE`，`DRAM0_ACTUAL_SIZE`/`AP_SYSTEM_MEM_BASE/SIZE`/`DT_MEMORY_BASE/SIZE`；同时修复 legacy standalone `gen_ddr_config` 在 include 顺序下 `TARGET_DDRSIZE` 回退公式与 `ddr_config.h` 一致；避免 ULL 后缀进入 OP-TEE `kern.ld` |
+| `build/Arise2_soc.mk` | 拒绝 `TARGET_DDRSIZE < 1024`；`<=2048` 时把 `KERNEL_LOAD_ADDR`/`ROOTFS_RAMDISK_BASE` 移入 AP 可用窗口；保留 `DDR_DEFAULT_CH` 校验 |
+| `build/edk2.mk` / `generate_dsc_inc.pl` | 生成 DSC 时传入 `TARGET_DDRSIZE`；`FD_BASE_ADDR` 对 `<=2048` 用 `0x88000000`、否则 `0xA0000000`；`Arise2Diags` 同步传入 `TARGET_DDRSIZE` |
+| `SCP-firmware` | `CMakeLists.txt` 全局 `add_compile_definitions(TARGET_DDRSIZE=...)`（修复此前 33 个模块/`arise2_ec` 用默认 4096 导致访问旧 ACPI 地址崩溃）；`system_mmap.h` 复用共享布局宏 |
+| `trusted-firmware-a` | `NS_DRAM0_SIZE = ARISE2_TZC_DRAM0_BASE - NS_DRAM0_BASE`（低容量自动排除 GPU 保留区）；`<=2048` 时 `NS_IMAGE_OFFSET=DRAM0_BASE+128MB`，同步 `NS_IMAGE_MAX_SIZE` |
+| `optee_os` + `build/optee.mk` | OP-TEE 编译传入 `TARGET_DDRSIZE`；`register_ddr(DRAM0_BASE, DRAM0_ACTUAL_SIZE)`；`TARGET_DDRSIZE<=2048` 不注册 DRAM1；`get_dram1_size_from_sw_info()` 对低容量返回 0 避免无符号下溢 |
+| `u-boot` | `dram_init()` 使用 `AP_SYSTEM_MEM_BASE/SIZE`；`dram_init_banksize()` 保留高区扣 GPU；MMU map 低区用 `DRAM0_ACTUAL_SIZE`、高区按 `TARGET_DDRSIZE>2048` 条件映射 `DRAM_HIGH_SIZE`；reserved-memory 使用共享 `GPU_RESVED_BASE` |
+| `edk2-platforms` | `Arise2.dsc.inc` 增加 `TARGET_DDRSIZE` 编译宏和 `PcdSystemMemory01Size=$(DRAM_HIGH_SIZE)`；`Arise2.fdf` FD/FV base 使用 `$(FD_BASE_ADDR)`；`RTSMMem.c` 在低容量下为 GPU 保留区建立可缓存映射并发布 SystemMemory resource HOB + `EfiReservedMemoryType` allocation HOB（UEFI GOP 可访问、Linux 识别为 reserved）；`AcpiPatchDxe`/`FirmwareDxe`/`NocCfgDxe`/`DtPatchDxe`/BootMaintenance UI 统一从高区顶或 `DRAM_TOP_END` 计算 GPU base，低容量下 GPU 保留大小限制在 152MB..512MB，低容量跳过 GCD carveout（区域本就不在 SystemMemory）；设备树模板 memory/local 节点改用共享宏 |
+
+**低容量边界/限制**：
+
+- 最低容量 1024MB（`DDR_DENSITY_GB=2`、1ch、dq16、rank1 推导出 512MB 时构建报错）；因为固定保留：DSP 32MB + NPU 16MB + TZC/固件/log ~37.6MB + GPU 512MB（含 video 152MB）约 597.6MB。
+- 1GB 下 Linux `MemTotal` 约 364MB（373284kB），GDM 运行时可用内存约 63-65MB；重负载需停止桌面或使用更小工作集。
+- 当前低容量板测使用 4GB 1ch 实板 + `TARGET_DDRSIZE=1024/2048` 覆盖限制 OMC region 完成（无物理 1GB/2GB 颗粒板）；ACPI/EDK2 启动路径已验证；DT/U-Boot 路径代码已适配但本环境 U-Boot 仓库缺少当前板 DTS 模板，未编译/未板测；ramdisk 启动（`BOOT_WITH_RAMDISK=1`）未板测（默认 eMMC 启动已验证）。
+- `>=4GB` 构建与 4GB 派生拓扑构建均回归通过，原布局值不变。
 
 #### 建议
 
-- **优先支持 `>=2GB`**（总容量 2GB/4GB/6GB/8GB/…，不超过当前高区窗口上限 30GB+2GB）：
-  - `total>2GB` 时 region0 固定 2GB，region1 大小 `total-2GB`；
-  - `total=2GB` 时只用 region0（`num_of_region=1`），避免零长度 region1。
-- **`<2GB` 需要单独做“低容量内存布局”设计**：
-  - 不能只改 `ddr_config.h`；需同步改 `arise2_config.h` 的 TZC/固件保留区、`system_mmap.h` 的顶部保留区、启动地址和 TF-A/U-Boot/EDK2 内存描述；
-  - 并验证最小容量下限（固定保留区会占用大量空间）。在完成这些改动前，建议在支持矩阵中把 `<2GB` 标为不支持或要求改用 2GB 以上配置。
+- `>=2GB` 与 `<2GB`（最低 1GB）都按预编译容量档位交付；容量变化必须整套固件重编。
+- `>=4GB` 保持现有高区布局；`2GB/1GB` 使用上述低容量布局（2GB 边界也不再使用旧重叠布局）。
+- 后续如需支持 512MB 或运行时可调低容量，需要另行缩小 GPU/video 保留区或做运行时内存重布局，当前不在支持范围。
 
 ---
 
@@ -704,8 +724,8 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 如果当前阶段暂不改 SCP 架构，建议先采用**受限交付**：
 
 1. 明确只提供预编译固件对应支持的 `DRAM_TYPE`/`1ch|2ch`/`OMC0`/`TARGET_DDRSIZE` 组合；
-2. 1ch 暂时只开放 **OMC0**，OMC1 等 CMN600/板级验证后再开放；
-3. 容量只在预先编译的 `TARGET_DDRSIZE` 档位内调整 density/rank 组合（总容量变化必须换固件）；
+2. 1ch **OMC0/OMC1** 均作为独立编译期固件发布（已分别实板验证）；客户 blob 的 `omc_channel` 必须与固件 `DDR_DEFAULT_CH` 一致；
+3. 容量只在预先编译的 `TARGET_DDRSIZE` 档位内调整 density/rank 组合（总容量变化必须换固件；低容量最低 1024MB）；
 4. 频率限定在内置 `DDR_FREQ_LEVEL` 集合及 PLL/rate map 已支持的 t_ck 范围内；
 5. 工具先增加 manifest 与支持矩阵校验，拒绝不匹配的 density/freq/通道/DRAM 类型组合；
 6. 后续按 Phase 1~3 完成 OMC1、容量推导、自定义频率和固件校验后，再开放完整客户自定义能力。
@@ -724,15 +744,22 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 | `build` | `scp.mk` | `SOC_DDRCFG_COMMON_ARGS` 传 density/rank/mixed/dq/byte/target；timing `--dq-width` 改用 `$(DDR_DQ_WIDTH)` |
 | `toolchains` | `ddr_timingtable_gen_tool/gen_ddr_config` | 新增 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size` 并传 `-D` 给 C 编译 |
 | `ddr_timingtable_gen_tool` | `ddr_config.h.template`、`ddr_config_init.py`、`gen_ddr_config`、`gen_timing_params`、GUI/测试/golden/docs | 与 SCP 同步；`calculate_target_ddr_size_mb()`；`--target-ddr-size`；修复 Python 路径 `--dq-width` 未传 orbit_config；增加容量/region/mixed parity 测试；更新文档 |
+| `SCP-firmware` | `product/arise2/scp_ramfw/config_cmn600.c`、`scp_ramfw/CMakeLists.txt`、`module/arise2_omc/CMakeLists.txt` | 修复 1ch OMC1：传递 `DDR_DEFAULT_CH` 编译定义，单通道 HN-F 映射 DMC0/DMC1（提交 `1c962828`） |
+| `SCP-firmware` | `CMakeLists.txt`、`product/arise2/include/system_mmap.h` | 全局传递 `TARGET_DDRSIZE` 到所有 SCP 模块；复用 `arise2_config.h` 的共享容量/顶部布局宏 |
+| `build` | `arise2/include/arise2_config.h` | 共享 DRAM 容量/顶部/GPU/video/TZC/AP 系统内存/DT memory 宏；`<=2048` 低容量布局（TZC 下移到 GPU 下、FD 基址变化）；修复 legacy generator include 顺序回退公式与 ld 脚本兼容 |
+| `build` | `edk2.mk`、`generate_dsc_inc.pl`、`optee.mk`、`Arise2_soc.mk` | EDK2 生成/编译传入 `TARGET_DDRSIZE` 与可配置 `FD_BASE_ADDR`；OP-TEE 传入 `TARGET_DDRSIZE`；低容量最低 1024MB 检查与内核/ramdisk 地址调整 |
+| `trusted-firmware-a` | `plat/glenfly/arise2/include/platform_def.h` | 低容量 `NS_DRAM0_SIZE` 截止 TZC 基址（排除 GPU 保留区）；`<=2048` 时 `NS_IMAGE_OFFSET=0x88000000` |
+| `optee_os` | `plat-arise2/main.c`、`platform_config.h`、`sw_info/sw_info.c`、`kernel/boot.c` | 低容量按 `DRAM0_ACTUAL_SIZE` 注册 DDR、不注册 DRAM1、避免 sw_info DRAM1 无符号下溢 |
+| `u-boot` | `arch/arm/mach-glenfly/board.c`、`arise2/arise2.c`、`board/glenfly/arise2/arise2.c` | 使用共享 AP 系统内存/GPU base 宏；低容量 MMU map 实际容量，高区条件映射；reserved memory 使用共享 GPU base（本环境无对应 DTS 模板，仅源码适配） |
+| `edk2-platforms` | `Arise2.dsc.inc`、`Arise2.fdf`、`RTSMMem.c`、`AcpiPatchDxe/DtPatchDxe/FirmwareDxe/NocCfgDxe`、`BootMaintenanceManagerCustomizedUiSupport.c`、`Arise2-base-template.dtsi` | 低容量 PCD/编译宏/FD 基址、GPU 保留区映射与 EfiReserved HOB、各驱动 GPU base/大小计算、统一设备树 memory/local 布局 |
 
 ### 9.2 自动化测试结果
 
-- 生成器仓库：`make test` → **146 tests OK**（含 `test_c_python_parity` 12 组新矩阵、golden refs、UI roundtrip/param coverage、SCP parity）。
-- 构建推导测试：`make -f Makefile -f /tmp/opencode/printvars.mk ... printvars` 验证默认/覆盖值：
-  - 默认 2ch 16Gb rank1 dq16 → `TARGET_DDRSIZE=8192`
-  - 1ch → 4096；1ch 8Gb → 2048；2ch 8Gb rank2 → 8192；2ch 8Gb rank2 mixed → 12288；2ch 16Gb dq8 → 16384；显式 `TARGET_DDRSIZE=1234` 生效；haps 目标仍为 2048。
-- 构建生成矩阵实测（上述 4.7 结果）全部符合预期。
-- SCP 编译：1ch LP5 `TARGET_DDRSIZE=4096` 构建通过；1ch LP5 `TARGET_DDRSIZE=1024` 在 `config_sw_info.c` 暴露低容量保留区固定布局溢出（完整 `<2GB` 待改造）。
+- 生成器仓库：`make test` → **146 tests OK**（含 `test_c_python_parity` 12 组新矩阵、golden refs、UI roundtrip/param coverage、SCP parity、original toolchain compare；需保证 `out/Arise2-chip/bin` 中 timing table 为 2ch 默认产物以覆盖 `test_original_repo_4k_images_auto_identify`）。
+- 构建推导测试（2026-12-29 最终复测）：1ch 16Gb/dq16/rank1 → `TARGET_DDRSIZE=4096`（FD `0xA0000000`，KERNEL `0x90000000`）；1ch 8Gb → `2048`（FD `0x88000000`，KERNEL `0x92000000`，ramdisk `0x8A000000`）；1ch 4Gb → `1024`；2ch 16Gb → `8192`；2ch 8Gb rank2 mixed → `12288`；1ch 2Gb → `512` 被构建守卫拒绝。
+- 低容量代码修复后最终 `make test` **146 tests OK**（修复 `arise2_config.h` 在 legacy `gen_ddr_config` include 顺序下不能抢先定义 `TARGET_DDRSIZE=4096` 的问题）。
+- 构建生成矩阵实测（上述 4.7 结果）全部符合预期；最终 2ch 8GB 默认拓扑构建通过（`GPU_RESVED_BASE=0x9E0000000`、`DRAM_HIGH_SIZE=0x180000000`、`PcdSystemMemory01Size=0` 仅出现在低容量配置）。
+- 低容量全栈构建：1GB（`TARGET_DDRSIZE=1024`）、2GB（`2048`）、4GB 派生拓扑（4096）均 `arm-tf-fwu` 构建通过；1GB 配置确认 100 个 SCP compile_commands 条目全部含 `-DTARGET_DDRSIZE=1024`；orbit_config 分别为 `num_of_region=1, region_end[0]=0xBFFFFFFF/0xFFFFFFFF`，region1=0；FD base/PcdSystemMemory 均符合 4.7.1。
 - 1ch 4GB 全栈构建（容器 `buildenv-se_1000`，清理旧 `tf-a-build/tf-a-fwu-build/edk2_out/Build/scp_rom_build` 以确保所有依赖 `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL` 的组件重编）：
   - 命令：`make arm-tf-fwu DDR_TWO_CHANNEL=0 DDR_DENSITY_GB=16 DDR_DQ_WIDTH=16 DDR_NUM_RANK=1 DDR_FREQ_LEVEL=1 SUPPORTED_BOARDS='Arise2-20A3'` → `build_rc=0`
   - EDK2 编译参数确认：`-D DDR_TWO_CHANNEL=0 -D TARGET_DDRSIZE=4096`；`PcdSystemMemory01Size` 随之为 2GB 高区。
@@ -781,9 +808,59 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 回读 `/dev/mmcblk0boot0` 与 `boot1` MD5 均为 `fdf459c99b8f2cc8d0cd873586fd31d4`，与完整 1ch 4GB `fip.bin` 一致。
 - 结论：**1ch OMC0 / 4GB 配置已在实板完成全栈构建、刷写、启动、SwInfo 容量/通道上报、低/高物理地址访问和内存压力验证**。
 
-### 9.5 待办/边界
+### 9.5 1ch OMC1 与仅替换 timing table 板测记录（2026-12-29）
 
-- **1ch OMC1**：本轮未改 `DDR_DEFAULT_CH`/CMN600 `snf_table`/hash-remap；`DDR_RM_TYPE` 仍只随通道数变化（2ch=2，1ch=0xf），1ch 仅验证了默认 OMC0 路径；OMC1 仍需按第 3 节完成 CMN600 映射/板级验证后才能宣称支持。
-- **完整 `<2GB`**：本轮完成 `orbit_config` 单 region0 与 `system_mmap.h` 顶部计算，并确认构建生成值正确；但 `arise2_config.h` TZC/固件保留区、视频/GPU 保留区、内核/ramdisk 固定地址（`KERNEL_LOAD_ADDR=0x90000000` 等）、TF-A/U-Boot/EDK2 低容量布局尚未改造；`TARGET_DDRSIZE=1024` 的 SCP 编译已复现固定布局冲突。需完成跨启动链低容量内存布局设计后再开放 `<2GB` 产品支持。
-- 当前板卡停留在已验证的 1ch OMC0 4GB 全栈固件（`fip.bin` MD5 `fdf459c99b8f2cc8d0cd873586fd31d4`，6000MT/s 档）。
-- 若需恢复 2ch 8GB：可刷回已验证的 `ddr_capacity_20261229` hybrid（`fip.bin` MD5 `84aca5425ee2eea0cdd3289eeaaa23cd`，启动分区备份在 `backup_20261229/fip_2ch_capacity_boot*.bin`）或更早的 `soc_6369_gpu` 目录（`fip.bin` MD5 `56de62012488fe202a5328b4cf765954`）/ `orig_20261204` 原始备份，通过 `flash_fip_auto.sh` 刷回即可。
+- **1ch OMC1 4GB（6000MT/s）**：见 3.3；产物目录 `fw_1ch_4gb_omc1_verified/`，`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`，`arise2-bl2_lpddr5.bin` MD5 `9b3053e909810b5bd553f880a6da4871`（125784B），`ddr_timing_table_lpddr5.bin` MD5 `9bb7b6196c254d719465d9b876cdf9c5`；SCP `BUILD OPTIONS: lp5 1ch!` / `[DMC] DDR FREQ: 6000 MHz` / `[FWK] Module initialization complete!`；AP 到 Linux，`SwInfo` 1024MB 通道1/16 总 4096MB/6000 档，`MemTotal=3394088 kB`；`highmem_probe` 低/高物理区使用且 `other=0`；`soc_memstress 1536 1 5` PASS；`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；重启复测 PASS；`/dev/mmcblk0boot0/1` 回读 MD5 一致。
+- **仅替换 timing table**：保持已编译 SCP/TF-A/U-Boot/EDK2/OP-TEE 不变，只生成并替换 `scp_timing` 的 LP5 4KiB blob（level4，3200MHz；density16/DQ16/rank1/1ch/target4096）：
+  - LP5 blob MD5 `dc41896858477eb9a2c4a13d0e938c0d`；与 level1 blob 仅 timing/ddr_config 内容不同；
+  - 重打包 `scp_timing_l4.bin` MD5 `bd471432f0880df908b5ad413b8e5ceb`（header/TOC/LP4 与原 pack 相同，仅 LP5 payload 替换）；
+  - `fiptool update --align 512 --scp-timing` 得到 `fip_l4.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（补零到 4MB；与已验证 OMC1 FIP 仅 617 字节不同，全部位于 `scp-timing` 区域 `[0x5627c,0x56b41]`，其它组件一致）；
+  - 板测：AP BL2 仍搬运 4096B timing 与 125784B scp-bl2；SCP 日志 `Get Power-Board Type: 20A3` 后 `[DMC] DDR FREQ: 3200 MHz`；Linux 启动，`MemTotal=3394088 kB`，`highmem_probe 1024`，`soc_memstress 1536 1 5` PASS，`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS。
+  - 产物/日志目录 `/home/se/proj/arise2/soc_fw/timing_only_l4_20261229/`。
+  - 约束：仅支持同一 `TARGET_DDRSIZE`/通道/DRAM 类型的 timing/频率替换；改变总容量仍需重编全套固件。
+
+### 9.6 低容量布局板级验证（1GB / 2GB，2026-12-29）
+
+> 验证方式：当前板为 1ch 4GB 物理颗粒；构建时保持 lpbddr5/16Gb/dq16/rank1 物理 timing，显式设置 `TARGET_DDRSIZE=1024` 或 `2048` 限制 OMC region 与整机内存映射；SCP/TF-A/EDK2/OP-TEE 全栈均按该容量重编（非仅替换 timing）。
+
+#### 9.6.1 1GB（`TARGET_DDRSIZE=1024`）最终构建与板测
+
+- 最终产物：`/home/se/proj/arise2/soc_fw/fw_1ch_1gb_layout_20261229/`
+  - `fip.bin` MD5 `fcc3d9bccd5bd6f09899d8ac0e578e83`
+  - `arise2-bl2_lpddr5.bin` MD5 `c36888f7602c47c0bacd80f50a26fbb7`
+  - `ddr_timing_table_lpddr5.bin` MD5 `ebbb02081fad21a78c8a9874bd832c6c`（orbit_config：`num_of_region=1`, `region_start=[0x80000000,0]`, `region_end=[0xBFFFFFFF,0]`, `omc_channel=1`）
+  - 生成配置：`DRAM_HIGH_SIZE=0`、`GPU_RESVED_BASE=0xA0000000`、`VIDEO_PROTECTED_BASE=0xB6800000`、`TZC_DRAM0_BASE=0x9E000000`、`MEM_RESVED_REGION0_BASE=0x9DA5F000`、FD/FV base `0x88000000`、`PcdSystemMemoryBase=0x83000000`、`PcdSystemMemorySize=447082496`（426MB）、`PcdSystemMemory01Size=0`。
+- 过程中发现并修复两个低容量问题：
+  1. SCP 部分模块（`arise2_ec` 等 33 个编译单元）未收到 `TARGET_DDRSIZE`，使用回退 4096 访问旧布局 ACPI 地址 `0xFDB7F108` 导致 bus fault；改为 SCP 顶层全局 `add_compile_definitions(TARGET_DDRSIZE=...)` 后 100/100 编译单元均带 `-DTARGET_DDRSIZE=1024`，SCP 正常初始化。
+  2. 低容量下 GPU 保留区位于 UEFI SystemMemory 之外，UEFI MMU 未映射且无 reserved HOB，GFGop 访问 `0xA0000000` 触发 translation fault；在 `RTSMMem.c` 为低容量 GPU 保留区建立 cacheable 映射 + `EFI_RESOURCE_SYSTEM_MEMORY`/`EfiReservedMemoryType` HOB 后修复；Linux `/proc/iomem` 显示 `a0000000-bfffffff : reserved`。
+- 板测结果（日志目录中 `ap_boot3.log`/`scp_boot3.log`/`board_1gb_info.log`/`board_1gb_memtest.log`）：
+  - SCP：`BUILD OPTIONS: lp5 1ch!`，`[DMC] DDR FREQ: 6000 MHz`，`[FWK] Module initialization complete!`。
+  - BL2/EDK2：SCP/OP-TEE/TF-A 启动正常；FV 起始地址 `0x88000000`；`PeiInstallPeiMemory MemoryBegin 0x95A5F000, MemoryLength 0x8000000`；GFGop/GraphicsConsoleDxe/GDM 正常，无异常。
+  - Linux：`Memory: 258216K/960892K available`（UEFI 暴露物理有效内存 938MB = AP 426MB + GPU reserved 512MB）；`MemTotal=373284 kB`；`/proc/iomem` System RAM `0x83000000..0x9DA5EFFF`，reserved `0xA0000000..0xBFFFFFFF`；`DDR devfreq ready: 6000 MT/s`；`SwInfo.MemInfo.ChannelInfo.ChannelSize=0x400`(1024MB)、`ChannelNum=0x1`、`TotalMemSize=0x400`(1024MB)、`DdrFreqIdx=0xf`、`UmaMode=0x1`；GDM `active`。
+  - 内存验证：`highmem_probe 128` → `present=32768 low_dram0=32768 high_dram1=0 other=0 min_phys=0x834b4000 max_phys=0x9d96b000`；`soc_memstress 128 1 5` 5 patterns 全 `bad1=0 bad2=0` `RESULT total_bad=0 ... PASS`；`stress-ng --vm 1 --vm-bytes 96M --vm-method all --timeout 15s --metrics` exit 0；重启后 SSH 返回且 `MemTotal=373284 kB`、iomem 范围一致。
+  - 备注：1GB 下 GDM 空闲时 `MemAvailable` 约 64MB，重负载测试前停止了 Xorg/会话进程以释放内存；桌面正常工作但可用内存紧张。
+
+#### 9.6.2 2GB 边界（`TARGET_DDRSIZE=2048`）构建与板测
+
+- 产物：`/home/se/proj/arise2/soc_fw/fw_1ch_2gb_layout_20261229/`，`fip.bin` MD5 `644f849e600b506ad3f1c3858db30212`，`arise2-bl2_lpddr5.bin` MD5 `00532d8e81f1336ae8bc5092bbf91b8a`；orbit_config `num_of_region=1`, `region_start=[0x80000000,0]`, `region_end=[0xFFFFFFFF,0]`, `omc_channel=1`。
+- 配置：`DRAM_HIGH_SIZE=0`、`GPU_RESVED_BASE=0xE0000000`、`VIDEO_PROTECTED_BASE=0xF6800000`、`TZC_DRAM0_BASE=0xDE000000`、`MEM_RESVED_REGION0_BASE=0xDDA5F000`、`FD base=0x88000000`、`PcdSystemMemorySize=1520824320`（0x5AA5F000 ≈1.39GB）、`PcdSystemMemory01Size=0`。
+- 板测（`ap_boot.log`/`scp_boot.log`/`board_2gb_test.log`）：
+  - SCP `lp5 1ch!`/`6000 MHz`/模块初始化完成；EDK2 FV `0x88000000`，PEI memory `0xD5A5F000`；GDM active。
+  - Linux `Memory: 1285648K/2009468K available`、`MemTotal=1401116 kB`；`/proc/iomem` System RAM 至 `0xDDA5EFFF`，GPU reserved `0xE0000000..0xFFFFFFFF`；SwInfo `ChannelSize=0x800`(2048MB)、`ChannelNum=0x1`、`TotalMemSize=0x800`、`DdrFreqIdx=0xf`；devfreq 6000。
+  - `highmem_probe 256` → `present=65536 low_dram0=65536 high_dram1=0 other=0 min_phys=0xa1000000 max_phys=0xb0fff000`；`soc_memstress 256 1 5` PASS `total_bad=0`；`stress-ng --vm 2 --vm-bytes 128M --vm-method all --timeout 15s` exit 0。
+
+#### 9.6.3 `>=4GB` 回归与最终板卡恢复
+
+- 4GB 派生拓扑全栈构建（不显式传 `TARGET_DDRSIZE`，1ch/16Gb/dq16/rank1 自动推导 4096）：产物 `/home/se/proj/arise2/soc_fw/fw_1ch_4gb_derived_20261229/`，`fip.bin` MD5 `07bd25f2167bf8704ccf8959ab85ed7e`；配置 `GPU_RESVED_BASE=0x8E0000000`、`TZC_DRAM0_BASE=0xFE000000`、`MEM_RESVED_REGION0_BASE=0xFDA5F000`、`FD base=0xA0000000`、`PcdSystemMemorySize=2057695232`（0x7AA5F000）、`PcdSystemMemory01Size=0x80000000`（2GB）；timing table MD5 与已验证 OMC1 一致 `9bb7b6196c254d719465d9b876cdf9c5`。板测：SCP 1ch 6000 完成；EDK2 FV `0xA0000000`；Linux `Memory: 3278700K/4106620K available`、`MemTotal=3394088 kB`；GPU reserved `0x8E0000000..0x8FFFFFFF`；devfreq 6000；GDM active。证明 `>=4GB` 行为未回归。
+- 最终已将板卡恢复为已验证的 1ch OMC1 6000MT/s 固件：`fw_1ch_4gb_omc1_verified/fip.bin`（MD5 `81a61f7d633b193226b1a40a4a3ecc68`）；回读 `/dev/mmcblk0boot0`/`boot1` MD5 均为 `81a61f7d633b193226b1a40a4a3ecc68`；SSH 正常，`MemTotal=3394088 kB`，devfreq `6000000000`。
+- 最终 2ch 8GB 默认拓扑全栈构建也通过（`out/Arise2-chip/bin/fip.bin` MD5 `23cce865ebe05615295eb7b01f01fd13`，未上板因当前板为 4GB；`GPU_RESVED_BASE=0x9E0000000`）。生成器 `make test` 146 tests OK。
+
+### 9.7 当前边界与未覆盖项
+
+- 低容量全栈最低支持 **1024MB**；512MB 拓扑会被 `Arise2_soc.mk` 拒绝（512MB GPU + video 152MB + DSP/NPU/TZC 固定保留无法容纳）。
+- 物理验证使用 4GB 1ch 实板通过 `TARGET_DDRSIZE` 覆盖验证 1GB/2GB 布局；尚无真实 1GB/2GB 颗粒板验证；对应 1GB/2GB 的 timing/density 拓扑构建与工具推导测试已通过。
+- U-Boot DT 启动路径：当前 U-Boot 仓库快照缺少当前板型 DTS 模板，未完成 U-Boot 编译/板测；代码已同步使用共享 `AP_SYSTEM_MEM_*`/`GPU_RESVED_BASE`/`DRAM0_ACTUAL_SIZE`/`DRAM_HIGH_SIZE` 宏。EDK2/ACPI 路径已完整板测。
+- 低容量下 `BOOT_WITH_RAMDISK=1` 未板测（地址已调整到 AP 窗口内，默认 eMMC 启动已板测）。
+- 1ch OMC0/OMC1 仍为编译期二选一，客户 blob 的 `omc_channel` 必须匹配固件 `DDR_DEFAULT_CH`；不支持同一固件运行时切换 OMC。
+- 仅替换 timing table 仅支持同一 `TARGET_DDRSIZE`/通道/LP4-LP5 类型下的 timing/频率/DFS 调整；容量变化必须重编整套固件。
+- 低容量 GDM 桌面空闲可用内存约 63MB（1GB）／约 1GB（2GB），重负载需按内存预算评估。
