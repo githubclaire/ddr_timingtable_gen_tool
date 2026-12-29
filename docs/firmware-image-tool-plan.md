@@ -18,7 +18,7 @@
 - 生成 LP5 level4/3200MHz 4 KiB timing table：MD5 `dc41896858477eb9a2c4a13d0e938c0d`
 - 与原 LP4 表合并为 8316B `scp_timing_l4.bin`（FWPK）：MD5 `bd471432f0880df908b5ad413b8e5ceb`
 - 替换 FIP 中 `scp-timing` 得到 `fip_l4.bin`：MD5 `c0352e195ee0903ecae0a7203c1b5245`
-- 实板验证：SCP 以 3200MHz 启动，Linux 正常，`highmem_probe 1024`、`soc_memstress 1536`、`stress-ng` PASS。
+- 实板验证：SCP 以 3200MHz 启动，Linux 正常，`highmem_probe 1024`、`soc_memstress 1536`、`stress-ng` PASS。（后续 4K 测试发现旧 OMC1 固件的 GDM/GPU hang 是 OMC1 hash/remap `+0xC=0` 导致；修复为 `+0xC=1` 后 3200MHz 固件 4K 桌面 PASS，见第 9 节与 4K 矩阵。）
 
 但当时是手工/脚本组合（`gen_timing_params`/`gen_ddr_config` → `pack_configs_tool.py` → `fiptool update --scp-timing`），不是工具内置能力；`fwu_fip.bin` 也没有替换验证。
 
@@ -334,7 +334,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
     - 不兼容表（dram_type/two_channel/omc_channel/region 不一致、大小不对、无效表）拒绝；
     - `--dry-run` 不写文件；in-place/已存在输出拒绝；no-op 行为。
 32. 与现有工具回归：`make test` 146 项不得回归；新增测试加入 `tests/` 自动发现。
-33. 上板验证：用新工具生成的新 FIP 走 `flash_fip_auto.sh -m optee` 刷写（使用已知良好 `fwu_fip.bin`），确认 SCP `BUILD OPTIONS: lp5 1ch!`、`DDR FREQ: 6000 MHz`（或替换后的目标频率）、Linux 启动、`SwInfo`、内存压测 PASS；测试后恢复已验证的 1ch OMC1 4GB 固件。
+33. 上板验证：用新工具生成的新 FIP 走 `flash_fip_auto.sh -m optee` 刷写（使用已知良好 `fwu_fip.bin`），确认 SCP `BUILD OPTIONS: lp5 1ch!`、`DDR FREQ: 6000 MHz`（或替换后的目标频率）、Linux 启动、`SwInfo`、内存压测 PASS；测试后恢复已验证的 1ch OMC1 4GB 固件（含 OMC1 hash/remap 修复的 `a4f2d1c086d8fe00b2d3d042d730de12`）。
 34. 如果需要同时更新 `fip.bin` 和 `fwu_fip.bin`，分别验证正常启动路径与 FWU 更新路径；当前 `fwu_fip` 替换后的升级路径尚未板测，需单独列入验收。
 
 ### 6.4 其他易漏边界
@@ -378,7 +378,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 | 兼容性校验 | 11, 20, 21, 22, 23 | 独立 `validate_replacement(old_table, new_table)`：dram_type/two_channel/omc_channel/regions 硬拒绝；density/rank/dq/freq 警告；orbit 不可用降级警告；显式 override 记录风险 | 矩阵测试：各硬拒绝字段逐一触发；1ch OMC1 配默认 `default-ch=0` 生成表拒绝；不同容量/region 拒绝；合法 density/freq 调整通过；timing-only 旧表降级 |
 | 签名/FWU/目标区分 | 24, 25, 34 | 报告/元数据区分 FIP/FWU_FIP；检测证书/updater 条目并输出签名风险警告；绝不修改证书条目；不自动同步 fip/fwu_fip | 断言只改目标 timing entry、证书/其他条目字节完全不变；警告/标签存在；`fwu_fip` 替换单独做升级路径验收（未验证前明确标注） |
 | GUI/CLI 一致性 | 6.4 | GUI 不另写解析/替换逻辑，统一调用 `firmware_image.py`；多表选择、来源展示、Extract、Replace 向导复用同一校验和报告 | GUI/server 测试：Load FIP/FWU_FIP/FWPK、切换表、Extract、Replace 输出校验；CLI 与 GUI 输出/报告一致 |
-| 回归与上板 | 29~34 | 新增测试基于真实 fixture + 运行时合成最小 FIP/FWPK fixture；保留已有 146 测试不回归；替换后的 FIP 走 `flash_fip_auto.sh` 板测 | 全量 `make test`；工具生成新 FIP 上板启动/内存压测 PASS；测后恢复已验证 1ch OMC1 4GB 固件 |
+| 回归与上板 | 29~34 | 新增测试基于真实 fixture + 运行时合成最小 FIP/FWPK fixture；保留已有 146 测试不回归；替换后的 FIP 走 `flash_fip_auto.sh` 板测 | 全量 `make test`；工具生成新 FIP 上板启动/4K 桌面与内存压测 PASS；测后恢复修复后 1ch OMC1 4GB 固件 |
 
 实施顺序对应调整：
 
@@ -401,8 +401,14 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 - `python3 -m unittest tests.test_firmware_image -v`：17/17 PASS。
 - 完整 `make test`：新增后总数为 **163 tests**；本机 `out/Arise2-chip/bin` 若为 1ch 产物需恢复默认 2ch timing 产物后再运行（原 146 项行为保持）。
 - 真实镜像 smoke：`ddr_image_tool.py parse` 可解析现有 4GiB FIP（`scp-timing` 8316B FWPK）与 FWU_FIP（`scp-timing` 4096B raw LP5 2ch）；用 `ddr_image_tool.py replace` 以已验证的 4GiB FIP + level4/3200MHz LP5 表生成的新 FIP，MD5 为 `c0352e195ee0903ecae0a7203c1b5245`，与此前实板验证过的 `timing_only_l4_20261229/fip_l4.bin` **逐字节一致**，且其余字节零变化。
-- **工具生成的 FIP 板测（3200MHz level4）**：用本工具对 `restore_omc1_verified_20261229/fip.bin` 替换 LP5电平表得到 `fip.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（与旧 `fip_l4.bin` 逐字节一致），使用已知良好 `fwu_fip.bin` 刷写。SCP 日志 `BUILD OPTIONS: lp5 1ch!` / `DDR FREQ: 3200 MHz` / `Module initialization complete!`；Linux 启动 `SwInfo.ChannelSize=0x1000`、`DdrFreqIdx=0x7`、`MemTotal=3394088 kB`、devfreq `3200000000`；停 GDM 后 `highmem_probe 1024`（`other=0`）、`soc_memstress 1536` PASS、`stress-ng` PASS。日志目录 `/home/se/proj/arise2/soc_fw/tool_fip_l4_verify_20261229/`。
-  - 观察限制：3200MHz + GDM 运行时 `arise2` 驱动持续 `hang detect` 并周期打印寄存器/watermark，GDM 停止后循环消失；此前 6000MHz 固件 GDM 正常。说明该低速档在桌面/GPU 场景仍需单独评估，不能把内存压测 PASS 等同于 GDM/GPU 渲染稳定。本轮板测需要临时静态 IP（主机无 DHCP 服务）；该现象与 timing 替换无关。
+- **工具生成的 FIP 板测（3200MHz level4，旧 OMC1 固件）**：用本工具对 `restore_omc1_verified_20261229/fip.bin`（MD5 `81a61f...`，未包含 OMC1 hash 修复）替换 LP5 电平表得到 `fip.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（与旧 `fip_l4.bin` 逐字节一致），使用已知良好 `fwu_fip.bin` 刷写。SCP 日志 `BUILD OPTIONS: lp5 1ch!` / `DDR FREQ: 3200 MHz` / `Module initialization complete!`；Linux 启动 `SwInfo.ChannelSize=0x1000`、`DdrFreqIdx=0x7`、`MemTotal=3394088 kB`、devfreq `3200000000`；停 GDM 后 `highmem_probe 1024`（`other=0`）、`soc_memstress 1536` PASS、`stress-ng` PASS；但 GDM 运行时 `arise2` 驱动持续 `hang detect`。日志目录 `/home/se/proj/arise2/soc_fw/tool_fip_l4_verify_20261229/`。
+  - **后续更正（2026-12-29 4K 诊断）**：该 `hang detect` 并非 3200MHz 低速档固有问题，而是旧 OMC1 固件 `VMM_HASH/VMEM_HASH +0xC=0` 把 hash/remap 流量指向未初始化 OMC0 导致；修复 `DDR_DEFAULT_CH==1` 时写 `+0xC=1`（提交 `4bb35094`）后，用本工具对新 OMC1 4GB FIP 替换同一 3200MHz 表得到 `306f436043b12ba8bfb8835636cbc2bc`，4K 桌面 PASS（DRM enabled、`gnome-shell` 3840x2160 primary plane、Wayland active、`hang detect` 等计数全 0）。旧 `fip_l4.bin` 在 4K 矩阵中仍 FAIL（原因同其他旧 OMC1 固件）。
+  - 本轮早期板测需要临时静态 IP（主机无 DHCP 服务）。
 - **工具生成的 FWU_FIP 板测（FWU raw slot 替换路径）**：对已知良好 `fwu_fip.bin` 的 4096B raw `scp-timing` 条目做 1 字节差异替换（padding 字节 0→1，保持时序行为不变；工具报告 changed=1、目标范围外 changed=0、新 MD5 `449f158aa4dfbc62e79c4dabcd7ae022`），配合已验证 `fip.bin` 走完整 `fastboot flash fwu_fip` → `NS_BL2U` → `flash fip` → 重启流程：fastboot 写入成功，SCP 日志先 FWU 阶段 `lp5 2ch!`/`DDR FREQ: 5500 MHz`/模块初始化完成，再正常启动 `lp5 1ch!`/`6000 MHz`；板卡返回 SSH，`boot0/1` MD5 恢复为 `81a61f7d633b193226b1a40a4a3ecc68`。日志目录 `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229b/`。
-  - 反例记录：尝试把 `fwu_fip` 的 raw timing 从 5500 改为 4800（`dram_t_ck=1672`, `timingtable_size=3`, `dfs=[2512,5000]`）虽通过字段级兼容性检查，但实板 `SCP_BL2U` 报 `[DMC] init fail: 1`，fastboot 停留；经 J-Link 恢复 magic + 已知良好 `fwu_fip`/`fip` 刷回。说明字段兼容性检查不能替代 SCP `orbit_init`/rate-map/JEDEC 语义校验，后续可把 SCP DFS/波表约束纳入替换前校验；该反例日志在 `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229/`。
+  - 反例记录：尝试把 `fwu_fip` 的 raw timing 从 5500 改为 4800（`dram_t_ck=1672`, `timingtable_size=3`, `dfs=[2512,5000]`）虽通过字段级兼容性检查，但实板 `SCP_BL2U` 报 `[DMC] init fail: 1`，fastboot 停留；经 J-Link 恢复 magic + 已知良好 `fwu_fip`/`fip` 刷回。后续确认该反例只改了 orbit 字段而未重建 timing entries（entry0 仍为 1456）；说明字段兼容性检查不能替代完整 timing 语义校验，该反例日志在 `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229/`。
+- **`fwu_fip` 合法实际 timing 修改板测（非 padding，2026-12-29）**：
+  - 用 `gen_timing_params` 按 `--orbit-freq-level 2`（5500）+ 2ch/16Gb/dq16/rank1/`--target-ddr-size 32768` 重建的 4KiB 表与旧 `fwu_fip` raw 表逐字节一致（MD5 `9509448b51255d13cc4fb571cf0aaa4d`）。
+  - 用同一参数按 `--orbit-freq-level 3`（4800，periods `418 628 2500`）生成完整合法 2ch LP5 4800 表 MD5 `50596df8b4882c40dac9125ce1d6947f`；`ddr_image_tool.py replace` 替换到已知良好 `fwu_fip` 得到 MD5 `3f33879a4ce6793ccf69b318499f8e85`（`compatible=true`，目标槽内 changed=566，目标外 changed=0）。
+  - 完整实板流程（J-Link → fastboot flash fwu_fip → NS_BL2U → flash fip → reboot，日志 `/home/se/proj/arise2/soc_fw/fwu_legal_timing_20261229/run/`）：FWU 阶段 SCP_BL2U `BUILD OPTIONS: lp5 2ch!` / `[DMC] DDR FREQ: 4800 MHz` / `[FWK] Module initialization complete!`，随后正常启动 `lp5 1ch!` / `DDR FREQ: 6000 MHz`，SSH 返回，最终 `fip` MD5 `a4f2d1c086d8fe00b2d3d042d730de12`，4K 桌面 PASS。说明生成器生成完整表后的实际 timing 修改可被 FWU 流程接受；字段级检查仍非充分条件，工具后续应加入 entries/rate-map/JEDEC 语义校验。
+- **1ch OMC1 4K 缺陷与 4K 矩阵**：工具生成的 `fip_l4.bin` 及 OMC1 历史 bin 4K 桌面失败根因定位为 `DDR_DEFAULT_CH` 未控制 `VMM_HASH/VMEM_HASH +0xC` 通道选择；已在 SCP-firmware 本地提交 `4bb35094` 修复并重编 1GB/2GB/4GB derived 固件，4K 桌面检查脚本见全局 skill `arise2-soc-ddr-layout`（`board_4k_check.sh`/`run_4k_matrix.sh`，日志 `/home/se/proj/arise2/soc_fw/4k_matrix_20261229/`）。1GB 低容量因仅 373MB `MemTotal`，4K 下 DRM/fbcon 正常且无 GPU hang，但 GNOME 会话无法稳定启动，记录为 4K 桌面 FAIL（内存限制）；2GB/4GB/3200MHz 均 PASS。
 - 未完成：签名/安全启动镜像的实板验签路径未验证（当前调试固件 `EDKSECURE_BOOT=0`，工具仅验证警告和不修改证书条目）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。

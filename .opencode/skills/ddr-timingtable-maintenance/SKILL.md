@@ -164,26 +164,44 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
     `c0352e195ee0903ecae0a7203c1b5245`). Board booted SCP 1ch 3200MHz / Linux
     (`MemTotal=3394088`, `DdrFreqIdx=0x7`, devfreq 3200000000);
     `highmem_probe 1024`, `soc_memstress 1536`, `stress-ng` PASS after stopping
-    GDM. With GDM running at 3200MHz the GPU driver loops `hang detect` register
-    dumps; this low-speed desktop/GPU stability issue is separate from the tool
-    and needs follow-up.
+    GDM. The GDM `hang detect` loop seen with that old image was later traced to
+    the old 1ch OMC1 hash/remap bug (`DDR_DEFAULT_CH` not setting
+    `VMM_HASH/VMEM_HASH +0xC=1`, SCP commit `4bb35094`), not the 3200MHz table:
+    replacing the same 3200MHz table into the fixed OMC1 FIP (MD5
+    `306f436043b12ba8bfb8835636cbc2bc`) passes the full 4K Wayland desktop check
+    with zero GPU hang counters. Old OMC1 images still fail 4K (DRM disabled/GPU
+    resets); use `arise2-soc-ddr-layout` skill scripts `board_4k_check.sh` and
+    `run_4k_matrix.sh` for 4K regression.
   - `fwu_fip` raw-slot replacement board flow verified: 1-byte padding change in
     raw `scp-timing` (tool reported changed=1, zero outside target), full
     `fastboot flash fwu_fip` -> `NS_BL2U` -> `flash fip` -> reboot succeeded;
     SCP logged FWU `2ch/5500` then normal `1ch/6000`, board returned SSH and
-    `boot0/1` MD5 restored to `81a61f...`. Logs in
+    `boot0/1` MD5 restored to `81a61f...` (historical log). Logs in
     `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229b/`.
-  - Counterexample: changing `fwu_fip` timing to 4800/3 levels passed field-level
-    compatibility but `SCP_BL2U` printed `[DMC] init fail: 1` and fastboot hung;
-    recovered via J-Link magic + known-good fastboot. Field compatibility is not
-    full SCP `orbit_init`/rate-map/JEDEC semantic validation; avoid arbitrary
-    DFS/table edits in `fwu_fip` without generator/board validation.
+  - Real (non-padding) legal timing change verified: regenerating the old 2ch
+    LP5 5500 4KiB table with `gen_timing_params` (`--orbit-freq-level 2`,
+    2ch/16Gb/dq16/rank1/`--target-ddr-size 32768`, periods `364 418 628 2500`)
+    reproduces the existing `fwu_fip` raw table byte-for-byte (MD5
+    `9509448b51255d13cc4fb571cf0aaa4d`). A full 4800 table
+    (`--orbit-freq-level 3`, periods `418 628 2500`, MD5
+    `50596df8b4882c40dac9125ce1d6947f`) replaced into `fwu_fip` (output MD5
+    `3f33879a4ce6793ccf69b318499f8e85`, compatible, only 566 bytes changed in
+    slot) completed FWU: SCP_BL2U logged `lp5 2ch!` / `DDR FREQ: 4800 MHz` /
+    `Module initialization complete!`, then normal boot `lp5 1ch!` / `6000 MHz`;
+    board returned SSH and final 4K desktop PASS. Logs in
+    `/home/se/proj/arise2/soc_fw/fwu_legal_timing_20261229/run/`.
+  - Counterexample: manually editing `fwu_fip` orbit fields to 4800/3 levels
+    without rebuilding timing entries passed field-level compatibility but
+    `SCP_BL2U` printed `[DMC] init fail: 1` and fastboot hung; recovered via
+    J-Link magic + known-good fastboot. Field compatibility is not full SCP
+    `orbit_init`/rate-map/JEDEC semantic validation; always regenerate full
+    tables with the generator and validate on board.
 - Board environment notes (2026-12-29): serial console `/dev/ttyACM0` login
   `glf`/`root` password `123` (sudo password `123`); if `NetworkManager` shows
   `connecting (getting IP configuration)` there may be no DHCP server on host:
   check `nmcli device status`, use `sudo ip addr add 192.168.1.123/24 dev
   enaglf13i0` or set `Wired connection 1` manual (currently static 192.168.1.123).
-  Keep GDM stopped for low-memory/3200MHz memory tests; reboot restores it.
+  Keep GDM stopped for 1GB low-memory tests; reboot restores it. 1GB cannot sustain a 4K GNOME desktop (373MB MemTotal) but 2GB/4GB/3200MHz fixed OMC1 images pass 4K desktop. Current final board firmware is `verify_hashfix_20261229/4gb_derived/fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12` (1ch OMC1 4GB 6000, boot0/1 same, 4K PASS).
 
 ## Sync workflow
 

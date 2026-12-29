@@ -3,7 +3,7 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB 均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。
+> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB（含 hash/remap 通道选择修复后的 OMC1 4K 桌面）均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---
@@ -26,7 +26,7 @@
 | R2 | 客户可调整支持的频率点/DFS 配置 | 生成的 `dram_t_ck`、`dfs_lvl_t_ck[]`、Periods 全部能通过 PLL、rate map、memcfg 及 `orbit_init()` 精确查找 |
 | R3 | 客户可按目标颗粒调整 density/rank/byte mode/mixed/dq_width | orbit_config 中 chip geometry、density_code、chip size 与 timing density array 一致 |
 | R4 | 客户可调整总容量配置 | 生成/构建出的 `TARGET_DDRSIZE` 与 SCP/TF-A/U-Boot/EDK2 内存映射及 sw_info 报告一致 |
-| R5 | 1ch 支持 OMC0/OMC1 选择 | 1ch 固件使用 OMC1 时 CMN600、hash/remap、复位、PLL、PHY 路径全部验证通过 |
+| R5 | 1ch 支持 OMC0/OMC1 选择 | 1ch 固件使用 OMC1 时 CMN600、hash/remap（含 `+0xC` 通道选择）、复位、PLL、PHY 路径与 4K 桌面全部验证通过 |
 | R6 | 约束检查前移到工具 | 工具在生成前拦截非法密度/频点/组合，而不是等固件启动失败 |
 | R7 | 可追溯/可验证 | 每个生成物有 manifest（DRAM 类型、通道、density、rank、频率集合、目标固件版本/宏），并有自动化测试和板级验证记录 |
 
@@ -49,7 +49,7 @@
 | 修改 Byte Mode（x16/x8） | 支持 | 影响 chip `num_row`；应与 `dq-width` 物理配置保持语义一致 |
 | 修改 Mixed Mode | 支持（rank2 下 rank1 密度 ×2） | `orbit_update_chips()` 已按每个 rank 的实际 density 计算 `chip[i].size`，rank1 mixed 为 2×；仍仅支持两 rank 与 2× 规则 |
 | 修改 DQ Width（4/8/16/32） | 支持但需与板级一致 | 影响 `chip[i].size`、`mrr_byte_lane`，以及 timing 生成中的 byte mode 计算 |
-| 修改 1ch 下的 Default OMC（OMC0/OMC1） | 支持（编译期二选一，OMC0/OMC1 均已实板验证） | `DDR_DEFAULT_CH=0/1` 同时传入 SCP 编译与 `gen_ddr_config`；`config_cmn600.c` 将两个 HN-F 节点映射到对应 DMC（见第 3/9 节） |
+| 修改 1ch 下的 Default OMC（OMC0/OMC1） | 支持（编译期二选一，OMC0/OMC1 均已实板验证，含 4K 桌面） | `DDR_DEFAULT_CH=0/1` 同时传入 SCP 编译与 `gen_ddr_config`；`config_cmn600.c` 将两个 HN-F 节点映射到对应 DMC；`VMM_HASH/VMEM_HASH +0xC` 按通道写 0/1（见第 3/9 节） |
 | 从 1ch 切到 2ch（同一固件） | 不支持 | 结构体布局/编译期宏不同，必须换 2ch 固件 |
 | 从 LP4 切到 LP5（同一固件） | 不支持 | `DRAM_TYPE` 编译宏决定 layout 和 timing entry 格式，必须换固件 |
 | 修改总容量 `TARGET_DDRSIZE`（同一固件） | **不支持仅替换 timing table** | 影响 SCP/ATF/U-Boot/EDK2/OP-TEE/内存映射，必须按容量重新编译整套固件（见第 4 节；1GB/2GB/4GB/8GB 构建已验证） |
@@ -73,7 +73,7 @@
 
 ## 3. 1ch 下 OMC0/OMC1 选择的限制与改动
 
-### 3.1 现状
+### 3.1 修复前现状（以下缺口已于 2026-12-29 修复，见 3.3）
 
 **生成器侧支持：**
 
@@ -91,7 +91,7 @@
   - MEM PLL0/1（OMC0）与 PLL2/3（OMC1）
   - `MEM_SUB_RST_*` / `DDRPHY_DRAMCEN_MASK` 的 per-OMC 位
   - PHY `base_addr_id` 访问
-- `DDR_DEFAULT_CH` 不是运行时代码的 `#if` 分支，主要影响生成 `orbit_config` blob；单通道 1ch 的 0/1 结构布局相同，因此切换 OMC0/OMC1 不需要改变 1ch 结构布局。
+- `DDR_DEFAULT_CH` 原先未传入 SCP 模块；修复后它除影响生成 `orbit_config` blob 外，也作为编译宏控制 CMN600 单通道 DMC 目标与 VMM/VMEM hash/remap 的 `+0xC` 通道选择。单通道 1ch 的 0/1 结构布局相同，因此切换 OMC0/OMC1 不需要改变 1ch 结构布局。
 
 **当前缺口：**
 
@@ -159,8 +159,8 @@
   - `product/arise2/scp_ramfw/CMakeLists.txt`、`product/arise2/module/arise2_omc/CMakeLists.txt` 增加 `-DDDR_DEFAULT_CH=${DDR_DEFAULT_CH}`；
   - `product/arise2/scp_ramfw/config_cmn600.c` 的单通道 `snf_table` 按编译期 `DDR_DEFAULT_CH` 将两个 HN-F 逻辑节点都指向 `DMC1_ID`（OMC1）或 `DMC0_ID`（OMC0）。
   - `build/Arise2_soc.mk` 对 1ch 的 `DDR_DEFAULT_CH` 做 0/1 合法性检查（提交 `fdcc82c`）。
-- **hash/remap/VMM 结论**：`vmem_hash_remap_setup()` 与 `mod_arise2_misc_setting_ram.c` 的单通道路径（`+0x8=1 / +0xC=0`）不区分 OMC0/OMC1；`DDR_RM_TYPE` 仍只随 1ch/2ch 变化（1ch=`0xf`，2ch=2）。实验性修改 `+0xC=1` 无必要且已回退。OMC1-only 实板启动、Linux 引导、GDM、内存压测与重启均通过，说明当前单通道 hash/remap 配置对 OMC1 同样有效。
-- **验证**：1ch OMC1 4GB 固件 `arise2-bl2_lpddr5.bin` MD5 `9b3053e909810b5bd553f880a6da4871`、`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`（目录 `/home/se/proj/arise2/soc_fw/fw_1ch_4gb_omc1_verified/`）；SCP 日志 `BUILD OPTIONS: lp5 1ch!`、`[DMC] DDR FREQ: 6000 MHz`、`[FWK] Module initialization complete!`；AP 启动至 GRUB/Linux；`SwInfo.ChannelSize=0x1000`、`ChannelNum=0x1`、`TotalMemSize=0x1000`、`DdrFreqIdx=0xf`；`MemTotal=3394088 kB`；`highmem_probe` 低/高物理区均使用且 `other=0`；`soc_memstress 1536 1 5` PASS；`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；重启后复测 PASS。
+- **hash/remap/VMM 结论（2026-12-29 更正）**：`vmem_hash_remap_setup()` 与 `mod_arise2_misc_setting_ram.c` 的单通道路径原先固定写 `+0x8=1 / +0xC=0`，`+0xC=0` 实际选择 OMC0；1ch OMC1-only 时这会把经 hash/remap 的流量发往未初始化的 OMC0，导致启动/内存测试可过但 4K 桌面黑屏（旧 OMC1 固件 GPU 循环 `hang detect`/`only reset 3d engine!`/`noc hang must reset all engine!`、DRM disabled）。修复（本地提交 `4bb35094`）：将 `DDR_DEFAULT_CH` 传入 `arise2_misc_setting_ram`；两个模块在 `DDR_DEFAULT_CH==1` 时写 `+0xC=1`（选 OMC1），OMC0/2ch 保持原值 0；`DDR_RM_TYPE` 仍只随 1ch/2ch 变化（1ch=`0xf`，2ch=2），不用于通道选择。旧调试固件 `test_omc1_hashc1` 开启路径错误导致 SCP 超时，已被正式修复构建取代。
+- **4K 桌面验证**：修复后 1ch OMC1 4GB 6000MT/s 固件 `fip.bin` MD5 `3ad69562557e69c52fbaf6c102d08424` 在 4K 显示器下 PASS：HDMI `connected`、DRM `enabled`、主 plane `3840x2160` 由 `gnome-shell` 分配、Wayland 会话 active、`org.gnome.Shell` bus owner 为 true、`hang detect=0`/`only reset=0`/`noc hang=0`/reset timeout=0。修复前旧 OMC1 固件 `81a61f7d633b193226b1a40a4a3ecc68` 以及所有基于它的 1GB/2GB/4GB/derived/3200 构建在同一 4K 场景均 FAIL；OMC0 `fdf459...` 与 2ch 6369 基线 `56de...` PASS（矩阵见 9.8）。
 - 限制：同一份 1ch 固件仍为编译期二选一（OMC0 或 OMC1），不支持运行时切换；生成 blob 的 `omc_channel` 必须与固件 `DDR_DEFAULT_CH` 一致。
 
 ---
@@ -342,9 +342,9 @@ endif
 | 位置 | 条件 | 行为 |
 |---|---|---|
 | `mod_arise2_omc.c::vmem_hash_remap_setup()` | `DDR_TWO_CHANNEL == 1` | 写 `VMEM_HASH_BASE+0x8=0`、`+0x14=DDR_RM_TYPE`（2） |
-| `mod_arise2_omc.c::vmem_hash_remap_setup()` | 1ch | 写 `VMEM_HASH_BASE+0x8=1`、`+0xC=0`；**不使用 `DDR_RM_TYPE`** |
+| `mod_arise2_omc.c::vmem_hash_remap_setup()` | 1ch | 写 `VMEM_HASH_BASE+0x8=1`、`+0xC=(DDR_DEFAULT_CH==1 ? 1 : 0)`；**不使用 `DDR_RM_TYPE`** |
 | `mod_arise2_misc_setting_ram.c` | 2ch | 写 `FB_CHI_ID_CTRL=0x7`、`VMM_HASH_BASE+0x8=0`、`+0x14=DDR_RM_TYPE`（2） |
-| `mod_arise2_misc_setting_ram.c` | 1ch | 写 `VMM_HASH_BASE+0x8=1`、`+0xC=0`；**不使用 `DDR_RM_TYPE`** |
+| `mod_arise2_misc_setting_ram.c` | 1ch | 写 `VMM_HASH_BASE+0x8=1`、`+0xC=(DDR_DEFAULT_CH==1 ? 1 : 0)`；**不使用 `DDR_RM_TYPE`** |
 | `module/cmn600/src/mod_cmn600.c` | `#if DDR_TWO_CHANNEL` | `for (i=0; i<=DDR_RM_TYPE; i++) RNSAM_HASH_ADDR_MASK &= ~(1<<(5+i));`；1ch 分支不执行该循环 |
 
 #### 结论
@@ -352,13 +352,12 @@ endif
 1. **`DDR_RM_TYPE` 当前只跟着 `DDR_TWO_CHANNEL`（1ch/2ch）走，不跟着 density、rank、mixed、OMC0/1 走**：
    - 2ch → `2`
    - 1ch → `0xf`（但当前 1ch 运行分支基本未实际使用该宏，只有 2ch 分支和 CMN600 2ch 分支消费它）。
-2. **1ch 自由选择 OMC0 或 OMC1 时，理论上 `DDR_RM_TYPE` 不需要因为 OMC0/1 改变**：当前 1ch 代码走的是 `+0x8=1 / +0xC=0` 的单通道 hash/remap 配置，不含 OMC0/1 字段；`DDR_RM_TYPE` 也不是 OMC0/1 的编码。
-3. **但不能据此直接认为 1ch OMC1 完全可用**：必须验证与通道选择真正相关的硬件配置：
-   - `config_cmn600.c::snf_table` 单通道目前固定 `DMC0_ID`，OMC1-only 需要按 `DDR_DEFAULT_CH==1` 或运行时 `omc_channel` 映射到 `DMC1_ID`；
-   - `VMEM_HASH_BASE` / `VMM_HASH_BASE` 的单通道 `+0x8/+0xC` 值是否与 OMC1 地址路由兼容，需要用 SoC 手册/实板确认；
-   - `RNSAM_HASH_ADDR_MASK` 1ch 路径是否需要清除某些 bit，以及 `FB_CHI_ID_CTRL` 是否只在 2ch 设置；
-   - `DDR_DEFAULT_CH` 需与工具生成的 `omc_channel` 一致（当前 `Arise2_soc.mk` 默认 1ch `DDR_DEFAULT_CH=0`）。
-4. **如果 1ch OMC0/OMC1 需要不同 hash/remap 配置，未来可增加独立宏/字段**（例如 `DDR_HASH_OMC_SEL`），而不要复用 `DDR_RM_TYPE` 的 1ch/2ch 语义；是否必要以硬件验证为准。
+2. **`DDR_RM_TYPE` 不随 OMC0/OMC1 改变**：1ch 走 `+0x8=1 / +0xC` 单通道 hash/remap 配置；`DDR_RM_TYPE` 只表示 1ch/2ch 的 remap 类型，不是 OMC0/1 的编码。
+3. **1ch OMC1 必须同时满足三项通道配置**（均已实板验证）：
+   - `config_cmn600.c::snf_table` 双 HN-F 按 `DDR_DEFAULT_CH==1` 映射到 `DMC1_ID`（修复提交 `1c962828`）；
+   - `VMEM_HASH_BASE+0xC` 与 `VMM_HASH_BASE+0xC` 按 `DDR_DEFAULT_CH` 写 1/0（修复提交 `4bb35094`）；原先固定 0 会导致 OMC1 下 4K/GPU 负载出现 GPU hang 与黑屏；
+   - `DDR_DEFAULT_CH` 必须与工具生成 blob 的 `omc_channel` 一致（`Arise2_soc.mk` 默认 1ch `DDR_DEFAULT_CH=0`，1ch OMC1 构建显式传 1，工具传 `--orbit-default-ch 1`）。
+4. **当前仍为编译期二选一**：同一固件不支持运行时切换 OMC；单通道 `+0xC` 已直接复用 `DDR_DEFAULT_CH`，暂不需要额外 `DDR_HASH_OMC_SEL` 宏。
 
 ### 4.6 仅替换 timing table 能否改变 `TARGET_DDRSIZE`
 
@@ -633,7 +632,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 
 2. **1ch Default OMC**
    - OMC0 当前完整；
-   - OMC1 生成器可用，但 SCP `config_cmn600.c` 单通道固定 DMC0，且 hash/remap/VMM 和底板位序需验证；建议 P0 修复前发布说明中限制 1ch 仅 OMC0。
+   - OMC1 生成器与 SCP 均已修复并验证（`config_cmn600.c` 单通道路由、VMM/VMEM hash `+0xC` 通道选择、4K 桌面与内存压测）；仍为编译期二选一固件，客户 blob 的 `omc_channel` 必须匹配 `DDR_DEFAULT_CH`。
 
 3. **Orbit 字段/硬件固定项**
    - `ctrl_dq_width=16`、`ch_intr_size=CH_256`、`reqq_depth=40`、`int_cpipe_depth=1`、`dram_boot=BY_MC` 等为当前默认/硬件假设；
@@ -670,7 +669,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 
 - 明确客户可选范围：
   - DRAM 类型：LP4/LP5 分别固件；
-  - 通道：1ch（OMC0 先支持，OMC1 需补齐后支持）/2ch；
+  - 通道：1ch（OMC0/OMC1 均已支持，客户 blob 的 `omc_channel` 必须匹配固件 `DDR_DEFAULT_CH`）/2ch；
   - 容量组合：列出各 density × rank × byte_mode/dq_width × channel 对应的 `TARGET_DDRSIZE`；
   - 频率组合：列出受支持的 `(dram_t_ck, dfs_lvl_t_ck, tWCK periods)` 与 PLL/rate map 对应关系；
   - Mixed 是否必须支持（若不支持，工具禁用/拒绝）。
@@ -724,7 +723,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 如果当前阶段暂不改 SCP 架构，建议先采用**受限交付**：
 
 1. 明确只提供预编译固件对应支持的 `DRAM_TYPE`/`1ch|2ch`/`OMC0`/`TARGET_DDRSIZE` 组合；
-2. 1ch **OMC0/OMC1** 均作为独立编译期固件发布（已分别实板验证）；客户 blob 的 `omc_channel` 必须与固件 `DDR_DEFAULT_CH` 一致；
+2. 1ch **OMC0/OMC1** 均作为独立编译期固件发布（已分别实板验证，含 OMC1 4K 桌面）；客户 blob 的 `omc_channel` 必须与固件 `DDR_DEFAULT_CH` 一致；
 3. 容量只在预先编译的 `TARGET_DDRSIZE` 档位内调整 density/rank 组合（总容量变化必须换固件；低容量最低 1024MB）；
 4. 频率限定在内置 `DDR_FREQ_LEVEL` 集合及 PLL/rate map 已支持的 t_ck 范围内；
 5. 工具先增加 manifest 与支持矩阵校验，拒绝不匹配的 density/freq/通道/DRAM 类型组合；
@@ -745,6 +744,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 | `toolchains` | `ddr_timingtable_gen_tool/gen_ddr_config` | 新增 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size` 并传 `-D` 给 C 编译 |
 | `ddr_timingtable_gen_tool` | `ddr_config.h.template`、`ddr_config_init.py`、`gen_ddr_config`、`gen_timing_params`、GUI/测试/golden/docs | 与 SCP 同步；`calculate_target_ddr_size_mb()`；`--target-ddr-size`；修复 Python 路径 `--dq-width` 未传 orbit_config；增加容量/region/mixed parity 测试；更新文档 |
 | `SCP-firmware` | `product/arise2/scp_ramfw/config_cmn600.c`、`scp_ramfw/CMakeLists.txt`、`module/arise2_omc/CMakeLists.txt` | 修复 1ch OMC1：传递 `DDR_DEFAULT_CH` 编译定义，单通道 HN-F 映射 DMC0/DMC1（提交 `1c962828`） |
+| `SCP-firmware` | `module/arise2_omc/src/mod_arise2_omc.c`、`module/arise2_misc_setting_ram/{CMakeLists.txt,src/mod_arise2_misc_setting_ram.c}` | 修复 1ch OMC1 4K GPU hang：`DDR_DEFAULT_CH` 传入 `arise2_misc_setting_ram`，单通道 VMM/VMEM hash `+0xC` 按 `DDR_DEFAULT_CH` 写 0/1（提交 `4bb35094`） |
 | `SCP-firmware` | `CMakeLists.txt`、`product/arise2/include/system_mmap.h` | 全局传递 `TARGET_DDRSIZE` 到所有 SCP 模块；复用 `arise2_config.h` 的共享容量/顶部布局宏 |
 | `build` | `arise2/include/arise2_config.h` | 共享 DRAM 容量/顶部/GPU/video/TZC/AP 系统内存/DT memory 宏；`<=2048` 低容量布局（TZC 下移到 GPU 下、FD 基址变化）；修复 legacy generator include 顺序回退公式与 ld 脚本兼容 |
 | `build` | `edk2.mk`、`generate_dsc_inc.pl`、`optee.mk`、`Arise2_soc.mk` | EDK2 生成/编译传入 `TARGET_DDRSIZE` 与可配置 `FD_BASE_ADDR`；OP-TEE 传入 `TARGET_DDRSIZE`；低容量最低 1024MB 检查与内核/ramdisk 地址调整 |
@@ -810,15 +810,16 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 
 ### 9.5 1ch OMC1 与仅替换 timing table 板测记录（2026-12-29）
 
-- **1ch OMC1 4GB（6000MT/s）**：见 3.3；产物目录 `fw_1ch_4gb_omc1_verified/`，`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`，`arise2-bl2_lpddr5.bin` MD5 `9b3053e909810b5bd553f880a6da4871`（125784B），`ddr_timing_table_lpddr5.bin` MD5 `9bb7b6196c254d719465d9b876cdf9c5`；SCP `BUILD OPTIONS: lp5 1ch!` / `[DMC] DDR FREQ: 6000 MHz` / `[FWK] Module initialization complete!`；AP 到 Linux，`SwInfo` 1024MB 通道1/16 总 4096MB/6000 档，`MemTotal=3394088 kB`；`highmem_probe` 低/高物理区使用且 `other=0`；`soc_memstress 1536 1 5` PASS；`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；重启复测 PASS；`/dev/mmcblk0boot0/1` 回读 MD5 一致。
+- **1ch OMC1 4GB（6000MT/s，旧构建）**：见 3.3；产物目录 `fw_1ch_4gb_omc1_verified/`，`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`，`arise2-bl2_lpddr5.bin` MD5 `9b3053e909810b5bd553f880a6da4871`（125784B），`ddr_timing_table_lpddr5.bin` MD5 `9bb7b6196c254d719465d9b876cdf9c5`；SCP `BUILD OPTIONS: lp5 1ch!` / `[DMC] DDR FREQ: 6000 MHz` / `[FWK] Module initialization complete!`；AP 到 Linux，`SwInfo` 1024MB 通道1/16 总 4096MB/6000 档，`MemTotal=3394088 kB`；`highmem_probe` 低/高物理区使用且 `other=0`；`soc_memstress 1536 1 5` PASS；`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；重启复测 PASS；`/dev/mmcblk0boot0/1` 回读 MD5 一致。
+  - **2026-12-29 4K 复测更正**：旧固件 `81a61...`（含未修复的 `DDR_DEFAULT_CH` hash/remap `+0xC=0`）在 4K 桌面场景 FAIL（DRM disabled、黑屏、GPU 循环 hang/reset）。这不是内存/引导问题；修复提交 `4bb35094` 后重编的 1ch OMC1 4GB 固件 `3ad69562557e69c52fbaf6c102d08424`（显式 TARGET_DDRSIZE=4096）与 `a4f2d1c086d8fe00b2d3d042d730de12`（4GB 派生拓扑）均通过 4K Wayland 桌面检查；旧 `81a61...` 仅保留作历史非 4K 验证记录，不再作为推荐回退固件。
 - **仅替换 timing table**：保持已编译 SCP/TF-A/U-Boot/EDK2/OP-TEE 不变，只生成并替换 `scp_timing` 的 LP5 4KiB blob（level4，3200MHz；density16/DQ16/rank1/1ch/target4096）：
   - LP5 blob MD5 `dc41896858477eb9a2c4a13d0e938c0d`；与 level1 blob 仅 timing/ddr_config 内容不同；
   - 重打包 `scp_timing_l4.bin` MD5 `bd471432f0880df908b5ad413b8e5ceb`（header/TOC/LP4 与原 pack 相同，仅 LP5 payload 替换）；
   - `fiptool update --align 512 --scp-timing` 得到 `fip_l4.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（补零到 4MB；与已验证 OMC1 FIP 仅 617 字节不同，全部位于 `scp-timing` 区域 `[0x5627c,0x56b41]`，其它组件一致）；
-  - 板测：AP BL2 仍搬运 4096B timing 与 125784B scp-bl2；SCP 日志 `Get Power-Board Type: 20A3` 后 `[DMC] DDR FREQ: 3200 MHz`；Linux 启动，`MemTotal=3394088 kB`，`highmem_probe 1024`，`soc_memstress 1536 1 5` PASS，`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS。
+  - 板测（旧 OMC1 固件 `81a61...` 基线）：AP BL2 仍搬运 4096B timing 与 125784B scp-bl2；SCP 日志 `Get Power-Board Type: 20A3` 后 `[DMC] DDR FREQ: 3200 MHz`；Linux 启动，`MemTotal=3394088 kB`，`highmem_probe 1024`，`soc_memstress 1536 1 5` PASS，`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS；4K 桌面 FAIL（同旧 OMC1 hash bug）。修复后以同一 3200MHz 表构建的 `306f436043b12ba8bfb8835636cbc2bc` 4K 桌面 PASS（见 9.8）。
   - 产物/日志目录 `/home/se/proj/arise2/soc_fw/timing_only_l4_20261229/`。
   - 约束：仅支持同一 `TARGET_DDRSIZE`/通道/DRAM 类型的 timing/频率替换；改变总容量仍需重编全套固件。
-- **工具化实现（2026-12-29）**：新增 `firmware_image.py` + `ddr_image_tool.py`，支持 raw 4KiB timing table、FWPK 容器、`fip.bin`、`fwu_fip.bin` 解析与同尺寸替换；GUI 增加 FIP/FWU_FIP Load 和 Replace Timing 向导。工具生成的 3200MHz FIP 已上板验证（SCP 1ch/3200MHz、Linux/SwInfo、停 GDM 后内存遍历/压测 PASS；3200MHz 下 GDM/GPU 持续 hang detect 的桌面稳定性问题需单独评估）；工具替换后的 `fwu_fip.bin` 也已完成实板 fastboot FWU 流程验证（已知良好 `fwu_fip` 的 raw timing slot 1 字节替换，FWU 2ch/5500 阶段 + 正常 1ch/6000 启动均通过）。设计/覆盖范围/corner cases 与完整日志路径见 [firmware-image-tool-plan.md](firmware-image-tool-plan.md) 第 6/8/9 节。
+- **工具化实现（2026-12-29）**：新增 `firmware_image.py` + `ddr_image_tool.py`，支持 raw 4KiB timing table、FWPK 容器、`fip.bin`、`fwu_fip.bin` 解析与同尺寸替换；GUI 增加 FIP/FWU_FIP Load 和 Replace Timing 向导。工具生成的 3200MHz FIP 已上板验证（SCP 1ch/3200MHz、Linux/SwInfo、停 GDM 后内存遍历/压测 PASS）；当时 3200MHz 下 GDM/GPU 持续 hang detect 后经 4K 诊断确认是旧 OMC1 hash/remap `+0xC=0` 导致，修复后 3200MHz 4K 桌面 PASS；工具替换后的 `fwu_fip.bin` 也已完成实板 fastboot FWU 流程验证（已知良好 `fwu_fip` 的 raw timing slot 1 字节替换，FWU 2ch/5500 阶段 + 正常 1ch/6000 启动均通过）。设计/覆盖范围/corner cases 与完整日志路径见 [firmware-image-tool-plan.md](firmware-image-tool-plan.md) 第 6/8/9 节。
 
 ### 9.6 低容量布局板级验证（1GB / 2GB，2026-12-29）
 
@@ -853,7 +854,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 #### 9.6.3 `>=4GB` 回归与最终板卡恢复
 
 - 4GB 派生拓扑全栈构建（不显式传 `TARGET_DDRSIZE`，1ch/16Gb/dq16/rank1 自动推导 4096）：产物 `/home/se/proj/arise2/soc_fw/fw_1ch_4gb_derived_20261229/`，`fip.bin` MD5 `07bd25f2167bf8704ccf8959ab85ed7e`；配置 `GPU_RESVED_BASE=0x8E0000000`、`TZC_DRAM0_BASE=0xFE000000`、`MEM_RESVED_REGION0_BASE=0xFDA5F000`、`FD base=0xA0000000`、`PcdSystemMemorySize=2057695232`（0x7AA5F000）、`PcdSystemMemory01Size=0x80000000`（2GB）；timing table MD5 与已验证 OMC1 一致 `9bb7b6196c254d719465d9b876cdf9c5`。板测：SCP 1ch 6000 完成；EDK2 FV `0xA0000000`；Linux `Memory: 3278700K/4106620K available`、`MemTotal=3394088 kB`；GPU reserved `0x8E0000000..0x8FFFFFFF`；devfreq 6000；GDM active。证明 `>=4GB` 行为未回归。
-- 最终已将板卡恢复为已验证的 1ch OMC1 6000MT/s 固件：`fw_1ch_4gb_omc1_verified/fip.bin`（MD5 `81a61f7d633b193226b1a40a4a3ecc68`）；回读 `/dev/mmcblk0boot0`/`boot1` MD5 均为 `81a61f7d633b193226b1a40a4a3ecc68`；SSH 正常，`MemTotal=3394088 kB`，devfreq `6000000000`。
+- 当时阶段（4K 问题发现前）已将板卡恢复为 1ch OMC1 6000MT/s 固件 `81a61...`；后续 4K 矩阵发现该旧固件 FAIL，最终板卡已恢复为修复后 4GB 固件（见 9.8）。
 - 最终 2ch 8GB 默认拓扑全栈构建也通过（`out/Arise2-chip/bin/fip.bin` MD5 `23cce865ebe05615295eb7b01f01fd13`，未上板因当前板为 4GB；`GPU_RESVED_BASE=0x9E0000000`）。生成器 `make test` 146 tests OK。
 
 #### 9.6.4 最终提交后干净重编复测（2026-12-29）
@@ -863,7 +864,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - **1GB** (`TARGET_DDRSIZE=1024`): `fip.bin` MD5 `44f24a9a62f25b6a24c0b90995f33481`；100/100 SCP 编译单元带 `-DTARGET_DDRSIZE=1024`；orbit `num_of_region=1`、`0x80000000..0xBFFFFFFF`、`omc_channel=1`；FV `0x88000000`、PEI `0x95A5F000`、SwInfo `0x400`/1ch/6000、`MemTotal=373284 kB`、GPU reserved `0xA0000000..0xBFFFFFFF`；`highmem_probe 128` 全低区 `other=0`（`min=0x834CE000 max=0x9D96C000`）；`soc_memstress 128` PASS；`stress-ng` PASS；重启后 `MemTotal`/iomem/SwInfo 启动日志保持一致。
 - **2GB** (`TARGET_DDRSIZE=2048`): `fip.bin` MD5 `bc1764ca6879b849ebbcc38f12fb9723`；orbit `num_of_region=1`、`0x80000000..0xFFFFFFFF`；FV `0x88000000`、PEI `0xD5A5F000`、SwInfo `0x800`/6000、`MemTotal=1401116 kB`、GPU reserved `0xE0000000..0xFFFFFFFF`；`highmem_probe 256` 全低区 `other=0`（`min=0x9FE00000 max=0xAFDFF000`）；`soc_memstress 256` PASS；`stress-ng` PASS；重启复测一致。
 - **4GB 派生拓扑**（不传 `TARGET_DDRSIZE`，1ch/16Gb/dq16/rank1 推导 4096）: `fip.bin` MD5 `3258a99ad8e4da3510d38545e710714b`；配置原高区布局不变；orbit `num_of_region=2`、`0x80000000..0xFFFFFFFF` + `0x880000000..0x8FFFFFFFF`、`omc_channel=1`；FV `0xA0000000`、PEI `0xF5A5F000`、SwInfo `0x1000`/6000、`MemTotal=3394088 kB`；`highmem_probe 1024` → `low_dram0=27136 high_dram1=235008 other=0 min=0x83000000 max=0x8dafff000`；`soc_memstress 1024` PASS；`stress-ng` PASS；重启复测一致。
-- **恢复**：刷回已验证 1ch OMC1 4GB 固件（`fip.bin` MD5 `81a61f7d633b193226b1a40a4a3ecc68`），回读 `boot0/1` MD5 一致，`MemTotal=3394088 kB`、6000MT/s、GDM active，板端测试工具已清理。
+- **恢复**：当时刷回旧 1ch OMC1 4GB 固件 `81a61f7d633b193226b1a40a4a3ecc68`，回读 `boot0/1` MD5 一致，`MemTotal=3394088 kB`、6000MT/s、GDM active，板端测试工具已清理；4K 诊断后的最终恢复见 9.8。
 - 相关流程与踩坑已整理到全局 skill `arise2-soc-ddr-layout`，生成器仓库内 `ddr-timingtable-maintenance` skill 同步更新容量/region/测试说明。
 
 ### 9.7 当前边界与未覆盖项
@@ -874,4 +875,48 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - 低容量下 `BOOT_WITH_RAMDISK=1` 未板测（地址已调整到 AP 窗口内，默认 eMMC 启动已板测）。
 - 1ch OMC0/OMC1 仍为编译期二选一，客户 blob 的 `omc_channel` 必须匹配固件 `DDR_DEFAULT_CH`；不支持同一固件运行时切换 OMC。
 - 仅替换 timing table 仅支持同一 `TARGET_DDRSIZE`/通道/LP4-LP5 类型下的 timing/频率/DFS 调整；容量变化必须重编整套固件。
-- 低容量 GDM 桌面空闲可用内存约 63MB（1GB）／约 1GB（2GB），重负载需按内存预算评估。
+- 低容量 GDM 桌面空闲可用内存约 63MB（1GB）／约 1GB（2GB），重负载需按内存预算评估；**1GB 无法稳定运行 4K GNOME 桌面（373MB MemTotal，DRM/fbcon 4K 正常且无 GPU hang），4K 桌面要求 >=2GB**。
+- 1ch OMC1 4K 依赖 SCP-firmware 本地提交 `4bb35094`（`DDR_DEFAULT_CH` 控制 `VMM_HASH/VMEM_HASH +0xC`）；旧 OMC1 固件不可用于 4K 桌面。
+- 安全启动/签名镜像（`EDKSECURE_BOOT=1`）仍缺签名镜像/密钥，未做实板验签验证（见 9.8.4）。
+
+### 9.8 4K 桌面补测、OMC1 hash/remap 缺陷修复与最终板卡状态（2026-12-29）
+
+#### 9.8.1 4K 桌面测试用例与历史 bin 矩阵
+
+- 正式测试脚本已放入全局 skill `arise2-soc-ddr-layout`：
+  - `scripts/board_4k_check.sh <out_log>`：判定 `HDMI connected`、`DRM enabled`、DRM debugfs 主 plane（`IGA1-PS`：`PRIMARY_CRTC=IGA1`/`PRIMARY_ALLOC=gnome-shell`/`PRIMARY_SIZE=3840x2160`）、用户会话 `SESSION_STATE=active`、`org.gnome.Shell` session dbus owner=true，以及 kernel 日志 `hang detect`/`only reset 3d engine`/`noc hang must reset all engine`/`Reset engine wait time out` 计数全 0；全部满足才 PASS。
+  - `scripts/run_4k_matrix.sh [case_id ...]` + `scripts/4k_cases.tsv`：逐 bin 复制固件与已知良好 `fwu_fip.bin`，抓 AP/SCP 串口，支持 `-m optee` 与 `FLASH_METHOD=jlink` 刷写，运行 `board_4k_check.sh` 并增量更新 `summary.tsv`。
+  - 矩阵日志/结果：`/home/se/proj/arise2/soc_fw/4k_matrix_20261229/summary.tsv`。
+- 历史 OMC1 结论更正：旧 OMC1 固件（`81a61f...` 及 1GB/2GB/4GB derived/`verify_20261229`/3200MHz timing-only 等所有旧构建）在 4K 场景**全部 FAIL**，原因字段一致：`DRM_ENABLED=disabled;PRIMARY_CRTC=(null);PRIMARY_SIZE=;PRIMARY_ALLOC=;SHELL_BUS_OWNER=false;HANG_DETECT=4;ONLY_RESET=1;NOC_HANG=3;RESET_TIMEOUT=8`。此前只验证了 SSH/Linux/GDM active/内存压测，未覆盖 4K GPU 渲染与显示扫描出。
+- **根因与修复（本地提交 `4bb35094`）**：
+  - 1ch OMC1 单通道模式写 `VMEM_HASH_BASE+0x8=1`、`VMEM_HASH_BASE+0xC=0` 以及 `VMM_HASH_BASE+0x8=1`、`VMM_HASH_BASE+0xC=0`；`+0xC` 是 hash/remap 的目标通道选择，固定 0 选到 OMC0，而 OMC1-only 时 OMC0 未初始化；低负载/内存压测可过，高带宽 4K 桌面/GPU 渲染触发 GPU hang/reset 与 DRM disabled。
+  - 修复：`DDR_DEFAULT_CH` 编译宏传入 `arise2_misc_setting_ram`；`mod_arise2_omc.c::vmem_hash_remap_setup()` 与 `mod_arise2_misc_setting_ram.c` 在 `DDR_DEFAULT_CH==1` 时写 `+0xC=1`，OMC0/2ch 保持 0；`DDR_RM_TYPE` 仍只按 1ch/2ch 变化（1ch=0xf，2ch=2）。旧调试 `test_omc1_hashc1`（错误开启路径导致 SCP 超时）已废弃。
+- 修复后重编并测试的固件（`/home/se/proj/arise2/soc_fw/verify_hashfix_20261229/`）：
+  - 1GB：`fip.bin` MD5 `8d37e8a5b832a73f363ea1f40252cf50`；4K 检查 FAIL，但原因变为会话未启动（`SESSION_STATE=;SHELL_BUS_OWNER=no_session`）：`MemTotal=373284 kB`，DRM enabled、fbcon 3840x2160 正常、GPU hang 计数 0；低内存无法维持 GNOME 4K 桌面，非 hash 缺陷。
+  - 2GB：`fip.bin` MD5 `31c9c99b334601c6bbb1b692a17e2919`；4K PASS（Wayland、gnome-shell 3840x2160、hang=0）。
+  - 4GB 派生拓扑：`fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12`；4K PASS。
+  - 显式 4GB：`fip.bin` MD5 `3ad69562557e69c52fbaf6c102d08424`（目录 `fw_1ch_4gb_omc1_hashc1_20261229/`）；4K PASS。
+  - 3200MHz timing-only（用工具替换同一 3200MHz LP5 表到修复后的 OMC1 FIP 得到）：`fip.bin` MD5 `306f436043b12ba8bfb8835636cbc2bc`；SCP `lp5 1ch!`/`DDR FREQ: 3200 MHz`、`MemTotal=3394088 kB`、devfreq `3200000000`；4K PASS、hang 计数 0。此前 3200MHz GDM hang 结论被证明是旧 OMC1 hash 缺陷混淆所致，并非 3200MHz 档位本体问题。
+  - 2ch 8GB 容量派生 hybrid：`fip.bin` MD5 `84aca5425ee2eea0cdd3289eeaaa23cd`；4K PASS（`MemTotal=6461980 kB`、6000MT/s）。
+  - 老 2ch 6369 基线：`fip.bin` MD5 `56de62012488fe202a5328b4cf765954`；4K PASS；1ch OMC0 4GB：`fip.bin` MD5 `fdf459c99b8f2cc8d0cd873586fd31d4`；4K PASS。
+
+#### 9.8.2 `fwu_fip.bin` 合法实际 timing 修改（非 padding）FWU 板测
+
+- 生成器重建了旧 `fwu_fip` 原始 2ch LP5 5500 4KiB timing 表：`gen_timing_params --dram-type lpddr5 --speed-bin 6400 --dq-width 16 --wire-length 10 ... --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 0 --orbit-freq-level 2 --two-channel --target-ddr-size 32768 --orbit-config-use-python ... 364 418 628 2500` 输出与 `fwu_fip` 原始表 **逐字节一致**（MD5 `9509448b51255d13cc4fb571cf0aaa4d`）。
+- 用同一参数、`--orbit-freq-level 3`、periods `418 628 2500` 生成完整合法的 2ch LP5 4800 timing 表（MD5 `50596df8b4882c40dac9125ce1d6947f`，orbit `timingtable_size=3`、`dram_t_ck=1672`、`dfs=[2512,5000,0]`、`periods=[418,628,2500]`），用 `ddr_image_tool.py replace` 替换到已知良好 `fwu_fip.bin` 得到 `fwu_fip.bin` MD5 `3f33879a4ce6793ccf69b318499f8e85`（`compatible=true`，仅修改 `scp-timing` 目标 4KiB 槽内 566 字节，目标范围外 0 字节变化；报告 `fwu_legal_timing_20261229/replace_4800.json`）。
+- 实板完整流程（`fwu_legal_timing_20261229/run/`）：J-Link 进入 fastboot → `fastboot flash fwu_fip`（新 4800 表）→ `NS_BL2U` → `fastboot flash fip`（最终修复 4GB 固件 `a4f2...`）→ 重启。串口日志：FWU 阶段 SCP_BL2U `BUILD OPTIONS: lp5 2ch!` / `[DMC] DDR FREQ: 4800 MHz` / `[FWK] Module initialization complete!`，随后正常启动 `BUILD OPTIONS: lp5 1ch!` / `[DMC] DDR FREQ: 6000 MHz`，板卡回 SSH，`boot0/1` MD5 为 `a4f2d1c086d8fe00b2d3d042d730de12`，4K 检查 PASS。
+- 与 16:47 失败反例（`fwu_timing_4800.bin`，手动只改 orbit 字段而 timing entries 未重建，`dram_t_ck=1672` 但 entry0 仍是 `1456`，`SCP_BL2U` `[DMC] init fail: 1`）对比：使用生成器按目标档位完整重建 4800 timing 表后 FWU 板测通过。说明字段级兼容检查仍不能替代完整 timing 语义检查，后续应在工具侧补充 rate-map/JEDEC/entries 一致性校验；不要把“字段兼容”当成 FWU 合法性的充分条件。
+
+#### 9.8.3 最终板卡状态与回归
+
+- 最终板卡运行 `/home/se/proj/arise2/soc_fw/verify_hashfix_20261229/4gb_derived/fip.bin`（MD5 `a4f2d1c086d8fe00b2d3d042d730de12`，1ch OMC1 4GB 6000MT/s，含 `4bb35094`）。
+- 回读 `/dev/mmcblk0boot0`/`boot1` MD5 均为 `a4f2d1c086d8fe00b2d3d042d730de12`；`MemTotal=3394088 kB`；devfreq `6000000000`；4K 检查 PASS（Wayland、gnome-shell 3840x2160 primary plane、hang/reset 计数全 0）。
+- 最终固件内存回归：`highmem_probe 1024` → `present=262144 low_dram0=233984 high_dram1=28160 other=0 min=0x83000000 max=0x8dafff000`；`soc_memstress 1024 1` 5 patterns 全 `bad1=0 bad2=0`，`RESULT total_bad=0 ... PASS`。
+- 板端测试工具 `/root/verify_tools` 与 `/tmp` 临时文件已清理。
+
+#### 9.8.4 历史 bin 覆盖与未覆盖项
+
+- 4K 矩阵覆盖所有唯一历史验证/发布候选 bin：OMC0 4GB、老 2ch 6369 基线、2ch 8GB 容量派生 hybrid、旧 OMC1 4GB/1GB/2GB/derived、旧 `verify_20261229` 1GB/2GB/4GB derived、旧 3200MHz `fip_l4`、修复后显式 4GB/1GB/2GB/4GB derived/3200MHz；初始 OMC1 构建 `fw_1ch_4gb_omc1_20261229/fip.bin`（MD5 `7761abab3ce4fe401c5367727e86f0a3`）记录为 `FLASH_FAIL`：AP 串口 `Timeout of 20000 ms expired waiting for SCP RAM Ready flag`（预-CMN 路由修复构建，未到 4K）。重复 MD5 的目录（`restore_omc1_verified`、`flash_omc1_final`、`tool_fwu_verify*`、`flash_timing_l4`、`tool_fip_l4_verify` 等）按其相同 MD5 结果覆盖，不重复刷写。
+- 历史调试中间产物（`debug_1ch_omc1*`、`test_omc1_hashc1`、`test_omc1_cmakefix`、`4k_diag_20261229/omc1_hashc1`）是 OMC1 启动问题排查阶段构建，其中 `test_omc1_hashc1` 已知 SCP 超时；不作为 4K 发布候选，不重复执行破坏性刷写。
+- **仍未验证**：安全启动/签名镜像（`EDKSECURE_BOOT=1`）缺签名镜像与密钥，无法实板验签；当前所有板测使用 `EDKSECURE_BOOT=0` 调试固件，工具仅验证签名警告且不修改证书条目。
+- **硬件限制**：1GB 低容量（物理为 4GB 颗粒 + `TARGET_DDRSIZE=1024`）可启动 Linux/内存压测，但 373MB `MemTotal` 无法稳定运行 4K GNOME 桌面；4K 桌面最低 2GB 档位。
