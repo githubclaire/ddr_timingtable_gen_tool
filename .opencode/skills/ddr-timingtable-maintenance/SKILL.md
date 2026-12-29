@@ -69,6 +69,15 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
 ## Generation invariants that must match the original toolchain
 
 - **4 KiB + prefix-only** serialization as above.
+- **DDR_FREQ_LEVEL** is 0-4 with per-level tables matching `build/scp.mk`
+  (`TIMING_FREQS_*`) and `ddr_config.h`: LP5 0=6400 {1256,1672,2512,5000},
+  1=6000 {1332,...}, 2=5500 {1456,...}, 3=4800 {1672,2512,5000},
+  4=3200 {2512,5000}; LP4 0/1={471,938,1631,2500}, 2={938,1631,2500},
+  3={1631,2500}, 4={2500}. `--orbit-lp5-freq-set` is deprecated/ignored.
+- **New SCP defaults (2026-12-24)**: `zq_calibration_period=160000`,
+  `periodic_training_period=164000` (uint16 truncates to 32928 in image),
+  `dynamic_self_refresh_threshold=32768`, `dynamic_power_down_threshold=65535`,
+  `regional_clock_gating=0`, `dram_clock_gating=0`, LP5 `bg_intr_size=PAGE_SIZE_16`.
 - **WCK always-on** uses the original semantics:
   `0` means unbounded (`1e6`), effective enabled range is
   `[wck_always_on_upto, wck_always_on_from]`.
@@ -144,8 +153,7 @@ python3 tools/refresh_golden_refs.py
 ## GUI behavior contract
 
 - `Load Binary` must restore: DRAM type, channel, density, byte mode, mixed,
-  rank/interleaving, freq level, LP5 frequency set (level 0), DFS, orbit
-  controls, and timing entries.
+  rank/interleaving, freq level, DFS, orbit controls, and timing entries.
 - Analyzer output must include `orbit.available`, `byte_mode`, `mixed`,
   `freq_level`, `lp5_freq_set`, `chip`, and full per-entry density arrays.
 - Timing-only 4 KiB images (zero config area) must parse entries and report

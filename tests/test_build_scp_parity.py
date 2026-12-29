@@ -74,6 +74,8 @@ def parse_scp_timing_commands(path):
         if not raw:
             continue
         raw = raw.replace('$(%s)' % freq_var, '__FREQS__')
+        # Expand the build's default topology variables used by scp.mk.
+        raw = raw.replace('$(DDR_DQ_WIDTH)', '16')
         base = shlex.split(raw)
         result[dt] = {'base_args': base, 'freqs': freq_tables[dt]}
     return result
@@ -87,7 +89,6 @@ def _args_to_gui_params(dt, args, freqs, level, two_channel, default_ch):
     p['orbit-config-density'] = '16'
     if two_channel:
         p['two-channel'] = '1'
-    p['orbit-lp5-freq-set'] = '6000'
     p['orbit-byte-mode'] = '0'
     p['orbit-mixed'] = '0'
     p['orbit-num-rank'] = '1'
@@ -147,8 +148,7 @@ class BuildVsUi(unittest.TestCase):
                 args.append(tok)
         args += ['--orbit-config-density', '16',
                  '--orbit-freq-level', str(level),
-                 '--orbit-default-ch', str(default_ch),
-                 '--orbit-lp5-freq-set', '6000']
+                 '--orbit-default-ch', str(default_ch)]
         if two_channel:
             args.append('--two-channel')
         # Build-style: no --orbit-config-use-python, so the C path runs.

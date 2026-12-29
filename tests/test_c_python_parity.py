@@ -17,13 +17,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXEC = os.path.join(ROOT, "ddr_config_bin_parity_exec")
 
 COMBINATIONS = [
-    # (dram_type, two_channel, density, periods)
-    ("lpddr4", False, 16, ["938", "1631", "2500"]),
-    ("lpddr4", False, 8,  ["938", "1631", "2500"]),
-    ("lpddr4", True,  16, ["938", "1631", "2500"]),
-    ("lpddr5", False, 16, ["314", "418", "556", "2500"]),
-    ("lpddr5", False, 8,  ["314", "418", "556", "2500"]),
-    ("lpddr5", True,  16, ["314", "418", "556", "2500"]),
+    # (dram_type, two_channel, density, periods, orbit_opts)
+    ("lpddr4", False, 16, ["938", "1631", "2500"], {}),
+    ("lpddr4", False, 8,  ["938", "1631", "2500"], {}),
+    ("lpddr4", True,  16, ["938", "1631", "2500"], {}),
+    ("lpddr4", True,  4,  ["938", "1631", "2500"], {}),   # 2 GiB boundary
+    ("lpddr5", False, 16, ["314", "418", "556", "2500"], {}),
+    ("lpddr5", False, 8,  ["314", "418", "556", "2500"], {}),  # 2 GiB boundary
+    ("lpddr5", True,  16, ["314", "418", "556", "2500"], {}),
+    ("lpddr5", True,  2,  ["314", "418", "556", "2500"], {}),  # 1 GiB <2GB
+    ("lpddr5", True,  8,  ["314", "418", "556", "2500"],
+     {"num_rank": 2}),
+    ("lpddr5", True,  8,  ["314", "418", "556", "2500"],
+     {"num_rank": 2, "mixed": 1}),
+    ("lpddr5", True,  16, ["314", "418", "556", "2500"],
+     {"dq_width": 8, "byte_mode": 1}),
+    ("lpddr5", False, 16, ["314", "418", "556", "2500"],
+     {"target_ddr_size": 6144}),
 ]
 
 
@@ -32,12 +42,13 @@ def _run(cmd, **kwargs):
                           stderr=subprocess.PIPE, text=True, check=True, **kwargs)
 
 
-def _python_args(dram_type, two_channel, density, periods):
+def _python_args(dram_type, two_channel, density, periods, opts):
+    dq_width = opts.get("dq_width", 16)
     args = [sys.executable, os.path.join(ROOT, "gen_timing_params"),
             "--dram-type", dram_type,
             "--phy-name", "sphy-v9r8",
             "--speed-bin", "4266" if dram_type == "lpddr4" else "6400",
-            "--dq-width", "16",
+            "--dq-width", str(dq_width),
             "--orbit-config-density", str(density),
             "--wire-length", "10",
             "--read-dbi-upto", "10000",
@@ -47,7 +58,12 @@ def _python_args(dram_type, two_channel, density, periods):
             "--cpipe-depth", "1",
             "--dpipe-depth", "1",
             "--omc-freq-ratio", "1" if dram_type == "lpddr5" else "2",
-            "--phy-freq-ratio", "1" if dram_type == "lpddr5" else "2"]
+            "--phy-freq-ratio", "1" if dram_type == "lpddr5" else "2",
+            "--orbit-num-rank", str(opts.get("num_rank", 1)),
+            "--orbit-mixed", str(opts.get("mixed", 0)),
+            "--orbit-byte-mode", str(opts.get("byte_mode", 0))]
+    if opts.get("target_ddr_size") is not None:
+        args += ["--target-ddr-size", str(opts["target_ddr_size"])]
     if dram_type == "lpddr5":
         args += ["--wck-1to4-upto", "625",
                  "--wck-always-on-from", "0",
@@ -59,7 +75,7 @@ def _python_args(dram_type, two_channel, density, periods):
     return args
 
 
-def _build_c(dram_type, two_channel, density):
+def _build_c(dram_type, two_channel, density, opts):
     if os.path.exists(EXEC):
         os.remove(EXEC)
     # ddr_config.h is generated from the checked-in template and gitignored.
@@ -68,17 +84,25 @@ def _build_c(dram_type, two_channel, density):
     if os.path.exists(template):
         import shutil
         shutil.copyfile(template, target)
-    _run(["gcc", "-std=c99",
-          "-D", "DDR_TYPE=%d" % (2 if dram_type == "lpddr4" else 3),
-          "-D", "DDR_TWO_CHANNEL=%d" % (1 if two_channel else 0),
-          "-D", "ORBIT_DENSITY=%d" % density,
-          "-I", ".",
-          "ddr_config_bin.c",
-          "-o", os.path.basename(EXEC)])
+    flags = [
+        "-D", "DDR_TYPE=%d" % (2 if dram_type == "lpddr4" else 3),
+        "-D", "DDR_TWO_CHANNEL=%d" % (1 if two_channel else 0),
+        "-D", "ORBIT_DENSITY=%d" % density,
+        "-D", "ORBIT_NUM_RANK=%d" % opts.get("num_rank", 1),
+        "-D", "ORBIT_MIXED=%d" % opts.get("mixed", 0),
+        "-D", "ORBIT_DQ_WIDTH=%d" % opts.get("dq_width", 16),
+        "-D", "ORBIT_BYTE_MODE=%d" % opts.get("byte_mode", 0),
+    ]
+    if opts.get("target_ddr_size") is not None:
+        flags += ["-D", "TARGET_DDRSIZE=%d" % opts["target_ddr_size"]]
+    _run(["gcc", "-std=c99"] + flags + [
+        "-I", ".",
+        "ddr_config_bin.c",
+        "-o", os.path.basename(EXEC)])
 
 
-def _check_combo(case, dram_type, two_channel, density, periods):
-    _run(_python_args(dram_type, two_channel, density, periods))
+def _check_combo(case, dram_type, two_channel, density, periods, opts):
+    _run(_python_args(dram_type, two_channel, density, periods, opts))
     bin_path = os.path.join(ROOT, "ddr_timing_table.bin")
     with open(bin_path, "rb") as f:
         py_data = f.read()
@@ -86,30 +110,30 @@ def _check_combo(case, dram_type, two_channel, density, periods):
     # flow writes the timing table first, then appends the orbit prefix.
     with open(bin_path, "wb") as f:
         f.write(py_data[:0x800])
-    _build_c(dram_type, two_channel, density)
+    _build_c(dram_type, two_channel, density, opts)
     _run([EXEC])
     with open(bin_path, "rb") as f:
         c_data = f.read()
+    label = "%s %s density=%d %s" % (
+        dram_type, "dual" if two_channel else "single", density, opts)
     case.assertEqual(
         len(c_data), len(py_data),
-        "%s %s density=%d size mismatch (Python=%d C=%d)" % (
-            dram_type, "dual" if two_channel else "single",
-            density, len(py_data), len(c_data),
+        "%s size mismatch (Python=%d C=%d)" % (
+            label, len(py_data), len(c_data),
         ),
     )
-    case.assertEqual(
-        c_data, py_data,
-        "%s %s density=%d Python/C byte mismatch" % (
-            dram_type, "dual" if two_channel else "single", density,
-        ),
-    )
+    case.assertEqual(c_data, py_data,
+                     "%s Python/C byte mismatch" % label)
 
 
-def _make_test(dram_type, two_channel, density, periods):
+def _make_test(dram_type, two_channel, density, periods, opts):
     def test(self):
-        _check_combo(self, dram_type, two_channel, density, periods)
-    test.__name__ = "test_parity_%s_%s_d%d" % (
-        dram_type, "dual" if two_channel else "single", density,
+        _check_combo(self, dram_type, two_channel, density, periods, opts)
+    suffix = ""
+    if opts:
+        suffix = "_" + "_".join("%s%d" % (k, v) for k, v in sorted(opts.items()))
+    test.__name__ = "test_parity_%s_%s_d%d%s" % (
+        dram_type, "dual" if two_channel else "single", density, suffix,
     )
     return test
 

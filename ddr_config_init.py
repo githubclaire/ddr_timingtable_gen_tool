@@ -3,7 +3,7 @@
 Python implementation of ddr_config_init() and orbit_update_chips().
 
 Reference: SCP-firmware/product/arise2/module/arise2_omc/include/ddr_config.h
-(2026-11-05) and arise2_omc.h (2026-10-26).
+(2026-12-29) and arise2_omc.h (2026-11-06).
 
 The generated binary is byte-identical to the C path (ddr_config_bin.c +
 ddr_config.h.template) for the same inputs; tests/test_c_python_parity.py
@@ -19,19 +19,26 @@ from orbit_config import (
     OMC_REGISTER_BASE1_0, OMC_REGISTER_BASE1_1,
     PHY_REGISTER_BASE0_0, PHY_REGISTER_BASE0_1,
     PHY_REGISTER_BASE1_0, PHY_REGISTER_BASE1_1,
-    CH_256, BG_NOINT, PAGE_SIZE_8, BY_MC, MAXSIZEOF_TIMINGTAB,
+    CH_256, BG_NOINT, PAGE_SIZE_16, BY_MC, MAXSIZEOF_TIMINGTAB,
     TIMING_TABLE_BIN_SIZE, EMMC_CM4_TIME_TB_SIZE, orbit_config_prefix_size,
 )
 
-# Frequency tables used by ddr_config.h.  The LP5 table defaults to the
-# "max6000" set currently compiled into SCP-firmware; the max6400 set is kept
-# for boards that still use the 6400 speed grade.  Both are ordered fastest
-# (smallest tCK) first and are indexed by DDR_FREQ_LEVEL.
+# Per-level tCK sets from ddr_config.h (entry 0 is the main frequency, the
+# rest are DFS tiers).  Keep in lockstep with build/scp.mk's TIMING_FREQS_*.
 LP5_T_CK_SETS = {
-    '6000': (1332, 1428, 1672, 2512),   # 6000/5600/4800/3200 MT/s
-    '6400': (1256, 1428, 1672, 2512),   # 6368/5600/4800/3200 MT/s
+    0: (1256, 1672, 2512, 5000),   # 6400 main + 4800/3200/800M
+    1: (1332, 1672, 2512, 5000),   # 6000 main + 4800/3200/800M
+    2: (1456, 1672, 2512, 5000),   # 5500 main + 4800/3200/800M
+    3: (1672, 2512, 5000),         # 4800 main + 3200/800M
+    4: (2512, 5000),               # 3200 main + 800M
 }
-LP4_T_CK_SET = (471, 938, 1631, 2500)
+LP4_T_CK_SETS = {
+    0: (471, 938, 1631, 2500),
+    1: (471, 938, 1631, 2500),
+    2: (938, 1631, 2500),
+    3: (1631, 2500),
+    4: (2500,),
+}
 
 # Positional density-code tables used by the original SCP toolchain.
 # LPDDR4 16 Gb is code 6 (not the canonical 7).
@@ -54,14 +61,46 @@ def safe_setattr(cfg, name, value):
         setattr(cfg, name, value)
 
 
+def calculate_target_ddr_size_mb(density, num_rank=1, mixed=0,
+                                 dq_width=16, two_channel=False,
+                                 ctrl_dq_width=16):
+    """Derive total DDR capacity in MB from topology.
+
+    Mirrors the ddr_config.h fallback formula:
+      total = 128 * chip_size_gb * NUM_OF_OMC * rank_density_factor
+    where chip_size_gb = density * ctrl_dq_width / dq_width,
+    NUM_OF_OMC = 2 * channel_count and rank_density_factor is
+    1 (rank1), 2 (rank2) or 3 (rank2 mixed: density + 2*density).
+    """
+    if int(num_rank) not in (1, 2):
+        raise ValueError("num_rank must be 1 or 2")
+    chip_size_gb = (int(density) * int(ctrl_dq_width)) // int(dq_width)
+    if chip_size_gb <= 0:
+        raise ValueError("invalid density/dq_width combination")
+    if int(num_rank) == 2:
+        rank_factor = 3 if mix_is_truthy(mixed) else 2
+    else:
+        rank_factor = 1
+    channels = 2 if two_channel else 1
+    num_of_omc = 2 * channels
+    return 128 * chip_size_gb * num_of_omc * rank_factor
+
+
+def mix_is_truthy(value):
+    try:
+        return int(value) == 1
+    except (TypeError, ValueError):
+        return bool(value)
+
+
 def orbit_update_chips(cfg, byte_mode, mixed, dram_type):
     """Update chip geometry (mirrors orbit_update_chips() in ddr_config.h)."""
-    density = cfg.density
+    base_density = cfg.density
     for i in range(cfg.num_rank):
-        if i == 1 and mixed:
-            density *= 2
+        density = base_density * 2 if (i == 1 and mix_is_truthy(mixed)) else base_density
         cfg.chip[i].num_col = 10
         cfg.chip[i].num_bg = 0
+        cfg.chip[i].size = density * cfg.ctrl_dq_width // cfg.dq_width
 
         if dram_type == 'lpddr4':
             cfg.chip[i].num_bank = 3
@@ -87,22 +126,21 @@ def orbit_update_chips(cfg, byte_mode, mixed, dram_type):
                 cfg.chip[i].num_row = 17 + (1 if byte_mode == 1 else 0)
 
 
-def _t_ck_set(dram_type, ddr_freq_level, lp5_freq_set):
-    if dram_type == 'lpddr5':
-        key = str(lp5_freq_set or '6000')
-        if key not in LP5_T_CK_SETS:
-            raise ValueError("lp5_freq_set must be '6000' or '6400', got %r" % lp5_freq_set)
-        table = LP5_T_CK_SETS[key]
-    else:
-        table = LP4_T_CK_SET
-    if not 0 <= int(ddr_freq_level) < MAXSIZEOF_TIMINGTAB:
-        raise ValueError("ddr_freq_level must be in [0, %d]" % (MAXSIZEOF_TIMINGTAB - 1))
-    return table
+def _t_ck_set(dram_type, ddr_freq_level, lp5_freq_set=None):
+    # lp5_freq_set is a legacy no-op: DDR_FREQ_LEVEL now selects the LP5
+    # boot set (0=6400, 1=6000, 2=5500, 3=4800, 4=3200).
+    if lp5_freq_set is not None and str(lp5_freq_set) not in ('6000', '6400'):
+        raise ValueError("lp5_freq_set must be '6000' or '6400', got %r" % lp5_freq_set)
+    level = int(ddr_freq_level)
+    if not 0 <= level <= 4:
+        raise ValueError("ddr_freq_level must be in [0, 4]")
+    sets = LP5_T_CK_SETS if dram_type == 'lpddr5' else LP4_T_CK_SETS
+    return sets[level]
 
 
 def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
                     byte_mode=0, mixed=0, default_ch=0, ddr_freq_level=0,
-                    lp5_freq_set='6000', **kwargs):
+                    lp5_freq_set=None, target_ddr_size_mb=None, **kwargs):
     """Initialize an orbit_config struct with SCP-firmware defaults.
 
     Parameters mirror ddr_config.h.  Any keyword argument matching a scalar
@@ -115,13 +153,11 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.boot_t_ck_low = 83333
 
     t_ck_set = _t_ck_set(dram_type, ddr_freq_level, lp5_freq_set)
-    level = int(ddr_freq_level)
-    cfg.timingtable_size = MAXSIZEOF_TIMINGTAB - level
-    cfg.dram_t_ck = t_ck_set[level]
+    cfg.timingtable_size = len(t_ck_set)
+    cfg.dram_t_ck = t_ck_set[0]
     # Remaining (slower) points go into dfs_lvl_t_ck; unused slots stay zero.
     for i in range(MAXSIZEOF_TIMINGTAB - 1):
-        src = level + 1 + i
-        cfg.dfs_lvl_t_ck[i] = t_ck_set[src] if src < MAXSIZEOF_TIMINGTAB else 0
+        cfg.dfs_lvl_t_ck[i] = t_ck_set[i + 1] if i + 1 < len(t_ck_set) else 0
 
     # --- Density ------------------------------------------------------------
     cfg.density = int(density)
@@ -142,15 +178,35 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.reboot_with_training = kwargs.get('reboot_with_training', 1)
     cfg.init_zq_calibration = kwargs.get('init_zq_calibration', 1)
     cfg.zq_calibration = kwargs.get('zq_calibration', 1)
-    cfg.zq_calibration_period = kwargs.get('zq_calibration_period', 48000)
+    cfg.zq_calibration_period = kwargs.get('zq_calibration_period', 160000)
 
     # --- DRAM address configuration ----------------------------------------
-    cfg.num_of_region = 2
-    cfg.region_start[0] = DRAM0_BASE
-    cfg.region_end[0] = DRAM0_BASE + DRAM0_SIZE - 1
+    rank_count = int(kwargs.get('num_rank', 1))
+    dq_width = int(kwargs.get('dq_width', 16))
+    if target_ddr_size_mb is None:
+        total_mb = calculate_target_ddr_size_mb(
+            cfg.density, num_rank=rank_count, mixed=mixed,
+            dq_width=dq_width, two_channel=two_channel)
+    else:
+        total_mb = int(target_ddr_size_mb)
+        if total_mb <= 0:
+            raise ValueError("target_ddr_size_mb must be positive")
+    total_bytes = total_mb * 1024 * 1024
+    dram0_bytes = DRAM0_SIZE
+    high_bytes = total_bytes - dram0_bytes
+    if total_bytes > dram0_bytes:
+        cfg.num_of_region = 2
+        cfg.region_start[0] = DRAM0_BASE
+        cfg.region_end[0] = DRAM0_BASE + DRAM0_SIZE - 1
+        cfg.region_start[1] = DRAM1_BASE
+        cfg.region_end[1] = DRAM1_BASE + high_bytes - 1
+    else:
+        cfg.num_of_region = 1
+        cfg.region_start[0] = DRAM0_BASE
+        cfg.region_end[0] = DRAM0_BASE + total_bytes - 1
+        cfg.region_start[1] = 0
+        cfg.region_end[1] = 0
     cfg.num_of_ch[0] = 2
-    cfg.region_start[1] = DRAM1_BASE
-    cfg.region_end[1] = DRAM1_BASE + DRAM1_SIZE - 1
     cfg.num_of_ch[1] = 2
 
     if two_channel:
@@ -218,6 +274,8 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.byte_lane_inversion = kwargs.get('byte_lane_inversion', 0)
     cfg.chip[0].size = cfg.density * cfg.ctrl_dq_width // cfg.dq_width
     cfg.chip[1].size = cfg.density * cfg.ctrl_dq_width // cfg.dq_width
+    # N.B. orbit_update_chips() below updates each rank's size using the
+    # effective rank density (rank1 doubles in mixed mode).
     cfg.fsp_op = 0
     cfg.fsp_wr = 0
 
@@ -245,23 +303,23 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
 
     # --- Periodic training / power management ------------------------------
     cfg.periodic_training = kwargs.get('periodic_training', 1)
-    cfg.periodic_training_period = kwargs.get('periodic_training_period', 50000)
+    cfg.periodic_training_period = kwargs.get('periodic_training_period', 164000)
     cfg.temp_sensing = kwargs.get('temp_sensing', 1)
     cfg.temp_sensing_period = kwargs.get('temp_sensing_period', 32000)
     cfg.dynamic_self_refresh = kwargs.get('dynamic_self_refresh', 1)
     cfg.dynamic_self_refresh_threshold = kwargs.get(
-        'dynamic_self_refresh_threshold', 2048)
+        'dynamic_self_refresh_threshold', 32768)
     cfg.dynamic_power_down = kwargs.get('dynamic_power_down', 1)
     cfg.dynamic_power_down_threshold = kwargs.get(
-        'dynamic_power_down_threshold', 2048)
-    cfg.regional_clock_gating = kwargs.get('regional_clock_gating', 1)
-    cfg.dram_clock_gating = kwargs.get('dram_clock_gating', 1)
+        'dynamic_power_down_threshold', 65535)
+    cfg.regional_clock_gating = kwargs.get('regional_clock_gating', 0)
+    cfg.dram_clock_gating = kwargs.get('dram_clock_gating', 0)
     cfg.phy_clock_gating = kwargs.get('phy_clock_gating', 0)
     cfg.phy_low_power = kwargs.get('phy_low_power', 0)
     cfg.phy_idle_cnt_th = kwargs.get('phy_idle_cnt_th', 128)
 
     if dram_type == 'lpddr5':
-        cfg.bg_intr_size = PAGE_SIZE_8
+        cfg.bg_intr_size = PAGE_SIZE_16
     else:
         cfg.bg_intr_size = BG_NOINT
 

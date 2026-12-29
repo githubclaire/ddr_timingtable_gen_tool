@@ -80,8 +80,11 @@ All original `gen_timing_params` arguments supported:
 - `--orbit-otd-ck/--orbit-otd-cs/--orbit-otd-ca`: CK/CS/CA ODT termination (default 1)
 - `--orbit-zq-bg-mode`: LPDDR5 ZQ background mode (default 1)
 - `--orbit-default-ch`: Single-channel default OMC (0 or 1)
-- `--orbit-freq-level`: `DDR_FREQ_LEVEL` 0-3; drops that many fastest boot points
-- `--orbit-lp5-freq-set`: LPDDR5 boot table `6000` (default) or `6400`
+- `--orbit-freq-level`: `DDR_FREQ_LEVEL` 0-4; selects the boot/DFS table.
+  LPDDR5: 0=6400, 1=6000, 2=5500, 3=4800, 4=3200. LPDDR4: 0/1=max set,
+  2=4800, 3=3200, 4=3200-only. Mirrors SCP-firmware `ddr_config.h`.
+- `--orbit-lp5-freq-set`: deprecated/ignored (kept for CLI compatibility);
+  use `--orbit-freq-level` to choose the LPDDR5 boot set.
 - `--orbit-initial-training`, `--orbit-command-bus-training`, `--orbit-ca-vref-training`,
   `--orbit-prbs-training`, `--orbit-reboot-with-training`: training controls (default 1)
 - `--orbit-phy-vref-trn-mode`, `--orbit-phy-duty-trn-mode`,
@@ -112,8 +115,8 @@ Features:
 - Generate binary and header with modified parameters
 - Analyze generated binary (timing table + orbit config)
 - zq_bg_mode field (LPDDR5)
-- Boot frequency controls: `freq-level` (0-3) and LP5 `6000/6400` table selector;
-  DFS levels auto-fill from the selected table
+- Boot frequency control: `freq-level` (0-4) selects the boot/DFS table
+  (LP5 0=6400, 1=6000, 2=5500, 3=4800, 4=3200); DFS levels auto-fill from it
 - Training/ODT controls matching current `ddr_config.h` defaults
   (initial/command-bus/CA-vref/PRBS/reboot training, PHY ODT, OTD CK/CS/CA)
 - Visibility toggles:
@@ -217,7 +220,7 @@ python3 -m unittest tests.test_timing_lpddr4 tests.test_timing_lpddr5 -v
   The same test loads the original image through `gui.analyze_binary_file()`
   and verifies DRAM type/channel/density/freq-level/entry count.
 - `Load Binary` now derives `orbit-byte-mode`, `orbit-mixed`,
-  `orbit-freq-level` and (at level 0) `orbit-lp5-freq-set` back into the form,
+  `orbit-freq-level` back into the form,
   so a loaded image can be regenerated without changing those settings.
 - Test suite: 138 tests, all passing.
 - Coverage (`make coverage`): overall 92%, gui.py 88%,

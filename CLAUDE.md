@@ -73,7 +73,9 @@ images store only the configuration prefix (through `region_end`) at 0x800:
 older full-struct images.  DRAM type/channel are identified from the
 orbit_config content, never from file size (all per-DRAM images are 4 KiB).
 `fillGuiFromAnalysis` also restores derived controls (byte mode, mixed,
-freq level, LP5 frequency set) from the parsed image.
+freq level) from the parsed image. `DDR_FREQ_LEVEL` is 0-4 and each level
+selects a fixed boot/DFS table (LP5: 6400/6000/5500/4800/3200; LP4:
+levels 0 and 1 are the identical max set, 2=4800, 3=3200, 4=3200-only).
 `tests/test_struct_layout.sh` compiles `arise2_omc.h` and diffs every field
 offset against Python; `tests/test_timing_parse_compare.py` verifies every
 timing_param field against an independent ctypes parser.

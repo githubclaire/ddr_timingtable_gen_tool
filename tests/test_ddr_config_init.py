@@ -15,8 +15,10 @@ from orbit_config import (  # noqa: E402
 )
 from ddr_config_init import (  # noqa: E402
     ddr_config_init, generate_orbit_config_binary, _t_ck_set,
+    calculate_target_ddr_size_mb,
 )
 from gui import _load_cfg_from_data  # noqa: E402
+from orbit_config import DRAM0_BASE, DRAM0_SIZE, DRAM1_BASE  # noqa: E402
 
 
 class DefaultsAndOverrides(unittest.TestCase):
@@ -24,18 +26,22 @@ class DefaultsAndOverrides(unittest.TestCase):
         cfg = create_orbit_config('lpddr5', False)
         ddr_config_init(cfg, dram_type='lpddr5', density=16)
         self.assertEqual(cfg.rclk_t_ck, 20000)
-        self.assertEqual(cfg.dram_t_ck, 1332)
+        self.assertEqual(cfg.dram_t_ck, 1256)
         self.assertEqual(cfg.timingtable_size, 4)
-        self.assertEqual(list(cfg.dfs_lvl_t_ck), [1428, 1672, 2512])
+        self.assertEqual(list(cfg.dfs_lvl_t_ck), [1672, 2512, 5000])
         self.assertEqual(cfg.density, 16)
         self.assertEqual(cfg.density_code, 7)  # LP5 positional == canonical
         self.assertEqual(cfg.num_rank, 1)
         self.assertEqual(cfg.phy_odt, 5)
         self.assertEqual(cfg.link_err_cnt_th, 2)
-        self.assertEqual(cfg.bg_intr_size, 3)
+        self.assertEqual(cfg.bg_intr_size, 2)  # PAGE_SIZE_16
         self.assertEqual(cfg.initial_training, 1)
-        self.assertEqual(cfg.periodic_training_period, 50000)
-        self.assertEqual(cfg.dynamic_power_down_threshold, 2048)
+        self.assertEqual(cfg.zq_calibration_period, 160000)
+        self.assertEqual(cfg.periodic_training_period, 164000 & 0xFFFF)
+        self.assertEqual(cfg.dynamic_power_down_threshold, 65535)
+        self.assertEqual(cfg.dynamic_self_refresh_threshold, 32768)
+        self.assertEqual(cfg.regional_clock_gating, 0)
+        self.assertEqual(cfg.dram_clock_gating, 0)
 
     def test_lp4_defaults(self):
         cfg = create_orbit_config('lpddr4', False)
@@ -49,17 +55,33 @@ class DefaultsAndOverrides(unittest.TestCase):
         self.assertEqual(list(cfg.dfs_lvl_t_ck), [938, 1631, 2500])
 
     def test_freq_levels_and_tables(self):
-        for level in range(4):
-            cfg = create_orbit_config('lpddr5', False)
-            ddr_config_init(cfg, dram_type='lpddr5', ddr_freq_level=level)
-            table = [1332, 1428, 1672, 2512]
-            self.assertEqual(cfg.dram_t_ck, table[level])
-            self.assertEqual(cfg.timingtable_size, 4 - level)
-            self.assertEqual(
-                list(cfg.dfs_lvl_t_ck),
-                (table[level + 1:] + [0, 0, 0])[:3])
+        lp5 = {
+            0: [1256, 1672, 2512, 5000],
+            1: [1332, 1672, 2512, 5000],
+            2: [1456, 1672, 2512, 5000],
+            3: [1672, 2512, 5000],
+            4: [2512, 5000],
+        }
+        lp4 = {
+            0: [471, 938, 1631, 2500],
+            1: [471, 938, 1631, 2500],
+            2: [938, 1631, 2500],
+            3: [1631, 2500],
+            4: [2500],
+        }
+        for dram_type, tables in (('lpddr5', lp5), ('lpddr4', lp4)):
+            for level, table in tables.items():
+                cfg = create_orbit_config(dram_type, False)
+                ddr_config_init(cfg, dram_type=dram_type,
+                                ddr_freq_level=level)
+                self.assertEqual(cfg.dram_t_ck, table[0])
+                self.assertEqual(cfg.timingtable_size, len(table))
+                self.assertEqual(
+                    list(cfg.dfs_lvl_t_ck),
+                    (table[1:] + [0, 0, 0])[:3])
+        # Legacy lp5_freq_set is ignored; level 0 is the 6400 set.
         cfg = create_orbit_config('lpddr5', False)
-        ddr_config_init(cfg, dram_type='lpddr5', lp5_freq_set='6400')
+        ddr_config_init(cfg, dram_type='lpddr5', lp5_freq_set='6000')
         self.assertEqual(cfg.dram_t_ck, 1256)
 
     def test_two_channel_and_default_ch(self):
@@ -69,12 +91,68 @@ class DefaultsAndOverrides(unittest.TestCase):
         self.assertEqual(cfg.base_addr_id[0], 0x51120000)
         self.assertEqual(cfg.base_addr_id[2], 0x51140000)
         self.assertEqual(cfg.region_start[0], 0x0040000000)
+        # 2ch/16Gb/rank1 = 8192MB total -> high region = 6GiB.
+        self.assertEqual(cfg.num_of_region, 2)
+        self.assertEqual(cfg.region_end[1], (DRAM1_BASE + 6 * 1024**3 - 1) // 2)
 
         cfg = create_orbit_config('lpddr4', False)
         ddr_config_init(cfg, dram_type='lpddr4', default_ch=1)
         self.assertEqual(cfg.omc_channel, 1)
         self.assertEqual(cfg.base_addr, 0x51140000)
         self.assertEqual(cfg.base_addr_id[0], 0x51140000)
+
+    def test_capacity_derivation_and_regions(self):
+        self.assertEqual(calculate_target_ddr_size_mb(16, 1, 0, 16, False), 4096)
+        self.assertEqual(calculate_target_ddr_size_mb(16, 1, 0, 16, True), 8192)
+        self.assertEqual(calculate_target_ddr_size_mb(8, 2, 0, 16, True), 8192)
+        self.assertEqual(calculate_target_ddr_size_mb(8, 2, 1, 16, True), 12288)
+        self.assertEqual(calculate_target_ddr_size_mb(16, 1, 0, 8, True), 16384)
+
+        # 1ch 16Gb rank1 = 4GiB: low 2GiB + high 2GiB.
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5', density=16)
+        self.assertEqual(cfg.num_of_region, 2)
+        self.assertEqual(cfg.region_start[0], DRAM0_BASE)
+        self.assertEqual(cfg.region_end[0], DRAM0_BASE + DRAM0_SIZE - 1)
+        self.assertEqual(cfg.region_start[1], DRAM1_BASE)
+        self.assertEqual(cfg.region_end[1], DRAM1_BASE + 2 * 1024**3 - 1)
+
+        # 1ch 8Gb rank1 = 2GiB: high region disabled.
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5', density=8)
+        self.assertEqual(cfg.num_of_region, 1)
+        self.assertEqual(cfg.region_start[0], DRAM0_BASE)
+        self.assertEqual(cfg.region_end[0], DRAM0_BASE + 2 * 1024**3 - 1)
+        self.assertEqual(cfg.region_start[1], 0)
+        self.assertEqual(cfg.region_end[1], 0)
+
+        # 2ch 4Gb rank1 = 2GiB total, single region with 2ch address halving.
+        cfg = create_orbit_config('lpddr5', True)
+        ddr_config_init(cfg, dram_type='lpddr5', density=4, two_channel=True)
+        self.assertEqual(cfg.num_of_region, 1)
+        self.assertEqual(cfg.region_end[0], (DRAM0_BASE + 2 * 1024**3 - 1) // 2)
+        self.assertEqual(cfg.region_end[1], 0)
+
+        # 2ch 2Gb rank1 = 1GiB total (< DRAM0_SIZE).
+        cfg = create_orbit_config('lpddr5', True)
+        ddr_config_init(cfg, dram_type='lpddr5', density=2, two_channel=True)
+        self.assertEqual(cfg.num_of_region, 1)
+        self.assertEqual(cfg.region_end[0],
+                         (DRAM0_BASE + 1 * 1024**3 - 1) // 2)
+
+        # 2ch 8Gb rank1 = 4GiB total: low 2GiB + high 2GiB.
+        cfg = create_orbit_config('lpddr5', True)
+        ddr_config_init(cfg, dram_type='lpddr5', density=8, two_channel=True)
+        self.assertEqual(cfg.num_of_region, 2)
+        self.assertEqual(cfg.region_end[1],
+                         (DRAM1_BASE + 2 * 1024**3 - 1) // 2)
+
+        # Explicit target override (e.g. board/haPS target size).
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5',
+                        target_ddr_size_mb=2048)
+        self.assertEqual(cfg.num_of_region, 1)
+        self.assertEqual(cfg.region_end[0], DRAM0_BASE + 2 * 1024**3 - 1)
 
     def test_geometry_and_mixed(self):
         cfg = create_orbit_config('lpddr5', True)
@@ -85,6 +163,7 @@ class DefaultsAndOverrides(unittest.TestCase):
         self.assertEqual(cfg.dq_width, 8)
         self.assertEqual(cfg.mrr_byte_lane, 0xFF)
         self.assertEqual(cfg.chip[0].size, 32)
+        self.assertEqual(cfg.chip[1].size, 64)
 
     def test_scalar_overrides(self):
         cfg = create_orbit_config('lpddr5', False)
@@ -99,7 +178,7 @@ class DefaultsAndOverrides(unittest.TestCase):
     def test_invalid_inputs(self):
         cfg = create_orbit_config('lpddr5', False)
         with self.assertRaises(ValueError):
-            ddr_config_init(cfg, dram_type='lpddr5', ddr_freq_level=4)
+            ddr_config_init(cfg, dram_type='lpddr5', ddr_freq_level=5)
         with self.assertRaises(ValueError):
             ddr_config_init(cfg, dram_type='lpddr5', lp5_freq_set='1111')
         with self.assertRaises(ValueError):

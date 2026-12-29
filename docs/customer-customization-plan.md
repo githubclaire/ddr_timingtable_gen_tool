@@ -1,0 +1,760 @@
+# 客户自定义 DRAM 颗粒适配需求、改动方案与约束清单
+
+> 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
+> 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
+> 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
+> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；完整 `<2GB` 启动链仍受低容量内存布局限制（见 4.7 与第 9 节）。
+> 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）
+
+---
+
+## 1. 应用场景与需求
+
+### 1.1 场景
+
+- 固件由我方预编译，客户不重新编译 SCP，只替换 `scp_timing` 分区中的 4 KiB `ddr_timing_table.bin`。
+- 客户常见修改：
+  1. **频率**：`tWCK` / `tCK`（Periods）、`dram_t_ck`、`dfs_lvl_t_ck`、Freq Level / DFS 档位。
+  2. **容量/拓扑**：Density、Rank、Mixed、Byte Mode、DQ Width、单/双通道配置。
+- 初期交付：提供 **1ch** 和 **2ch** 两种 SCP 固件，客户用工具生成对应 4 KiB 文件替换。
+
+### 1.2 需求列表（用于后续开发/验收）
+
+| 编号 | 需求 | 验收标准 |
+|---|---|---|
+| R1 | 固件与 timing table 版本/拓扑匹配 | 1ch 固件只接受单通道布局（360 B prefix），2ch 固件只接受双通道布局（408 B prefix）；不匹配时工具或固件应明确拒绝 |
+| R2 | 客户可调整支持的频率点/DFS 配置 | 生成的 `dram_t_ck`、`dfs_lvl_t_ck[]`、Periods 全部能通过 PLL、rate map、memcfg 及 `orbit_init()` 精确查找 |
+| R3 | 客户可按目标颗粒调整 density/rank/byte mode/mixed/dq_width | orbit_config 中 chip geometry、density_code、chip size 与 timing density array 一致 |
+| R4 | 客户可调整总容量配置 | 生成/构建出的 `TARGET_DDRSIZE` 与 SCP/TF-A/U-Boot/EDK2 内存映射及 sw_info 报告一致 |
+| R5 | 1ch 支持 OMC0/OMC1 选择 | 1ch 固件使用 OMC1 时 CMN600、hash/remap、复位、PLL、PHY 路径全部验证通过 |
+| R6 | 约束检查前移到工具 | 工具在生成前拦截非法密度/频点/组合，而不是等固件启动失败 |
+| R7 | 可追溯/可验证 | 每个生成物有 manifest（DRAM 类型、通道、density、rank、频率集合、目标固件版本/宏），并有自动化测试和板级验证记录 |
+
+---
+
+## 2. 交付 1ch/2ch 固件 + 替换文件：当前能实现什么
+
+### 2.1 当前可实现的客户操作
+
+条件：SCP 固件按目标 **DRAM 类型（LP4/LP5）、通道数（1ch/2ch）、`TARGET_DDRSIZE` 容量档位** 预编译；客户拿到的 4 KiB 文件必须与该固件匹配。
+
+| 客户操作 | 当前是否支持 | 说明 |
+|---|---|---|
+| 修改每条 timing 的阈值/特性（write ODT、DBI、LECC、RPSTE/WPSTE、NT-ODT、BG mode、WCK 1:4/HF/always-on/PST 等） | 支持（在约束内） | 修改的是 timing table `0x000..0x7FF` 中的每条 entry |
+| 选择 Freq Level 0..4 切换内置频率集合 | 支持 | 决定 `dram_t_ck`、`dfs_lvl_t_ck`、`timingtable_size`；必须与 Periods 内部 tCK 对齐 |
+| 自定义 DFS 档位（最多 3 个 DFS + 1 个主频 = 4 个有效点） | 支持，但约束严格 | `MAXSIZEOF_TIMINGTAB=4`；`dram_t_ck`/每个 DFS 必须精确匹配 timing table 某行 |
+| 修改 Periods（tWCK/tCK 列表） | 支持，但必须在 memcfg/JEDEC 范围内 | LP5 最大 5 条存储、LP4 最大 6 条存储；有效 `timingtable_size` 仍 ≤4 |
+| 修改 Density | 支持（限定列表内） | GUI/API 接受 LP4 2/3/4/6/8/12/16，LP5 2/3/4/6/8/12/16/24/32；需同步 `density_code` 与 density 数组 |
+| 修改 Ranks（1/2） | 支持 | `num_rank` 仅 1 或 2；rank2 才可使用 rank interleaving / mixed |
+| 修改 Byte Mode（x16/x8） | 支持 | 影响 chip `num_row`；应与 `dq-width` 物理配置保持语义一致 |
+| 修改 Mixed Mode | 支持（rank2 下 rank1 密度 ×2） | `orbit_update_chips()` 已按每个 rank 的实际 density 计算 `chip[i].size`，rank1 mixed 为 2×；仍仅支持两 rank 与 2× 规则 |
+| 修改 DQ Width（4/8/16/32） | 支持但需与板级一致 | 影响 `chip[i].size`、`mrr_byte_lane`，以及 timing 生成中的 byte mode 计算 |
+| 修改 1ch 下的 Default OMC（OMC0/OMC1） | **OMC0 完整；OMC1 未完全闭环** | 生成 blob 支持；SCP CMN600 单通道仍固定 DMC0（见第 3 节） |
+| 从 1ch 切到 2ch（同一固件） | 不支持 | 结构体布局/编译期宏不同，必须换 2ch 固件 |
+| 从 LP4 切到 LP5（同一固件） | 不支持 | `DRAM_TYPE` 编译宏决定 layout 和 timing entry 格式，必须换固件 |
+| 修改总容量 `TARGET_DDRSIZE`（同一固件） | **不支持仅替换 timing table** | 影响 SCP/ATF/U-Boot/EDK2/内存映射，必须重新编译整套固件（见第 4 节） |
+| 增加当前 PLL/rate map/memcfg 不支持的新频率 | 不支持仅替换 | 需扩展 SCP PLL table/rate map、generator memcfg/PHY 表或开启 PLL solver |
+| 修改固定字段（如 `ctrl_dq_width`、`half_dq_en`、regions、clock map 等） | 需评估/改造 | 部分在当前工具中未暴露或硬件/固件假设固定 |
+
+### 2.2 兼容矩阵
+
+```text
+                 ┌─ LPDDR4 固件（entry 0x128, max 6 rows）── 只能配 LP4 timing
+固件编译维度 ────┼─ LPDDR5 固件（entry 0x15C, max 5 rows）── 只能配 LP5 timing
+                 ├─ DDR_TWO_CHANNEL=0（单通道 360B prefix）── 只能配 1ch blob
+                 ├─ DDR_TWO_CHANNEL=1（双通道 408B prefix）── 只能配 2ch blob
+                 ├─ TARGET_DDRSIZE=... ── 必须与整机容量/内存映射一致
+                 └─ DDR_DEFAULT_CH=0/1 ── 单通道默认 OMC（当前 OMC1 需补齐）
+```
+
+> 工具必须根据目标固件的 `DRAM_TYPE`、`DDR_TWO_CHANNEL`、`TARGET_DDRSIZE` 做匹配校验，不能仅按文件名/大小判断（所有单类型固件/镜像都是 4 KiB）。
+
+---
+
+## 3. 1ch 下 OMC0/OMC1 选择的限制与改动
+
+### 3.1 现状
+
+**生成器侧支持：**
+
+- GUI `Default OMC (1ch)`：`OMC0` / `OMC1`
+- CLI/JSON：`--orbit-default-ch 0/1`、`default_ch`
+- 生成字段：
+  - `omc_channel = 0` 或 `1`
+  - `base_addr` / `phy_base_addr` / `base_addr_id[0..1]` / `phy_base_addr_id[0..1]`
+  - OMC1 情况下使用 `OMC_REGISTER_BASE1_0/1`、`PHY_REGISTER_BASE1_0/1`
+
+**SCP 运行时侧已具备的部分：**
+
+- `orbit_init.c`、`orbit_raw_functions.c`、`sphy_v9r8_soc_functions.c` 使用 `cfg->omc_channel` 及 `OMC0_IS_ACTIVE/OMC1_IS_ACTIVE` 控制：
+  - `orbit_wait_pstatus(0/1)`
+  - MEM PLL0/1（OMC0）与 PLL2/3（OMC1）
+  - `MEM_SUB_RST_*` / `DDRPHY_DRAMCEN_MASK` 的 per-OMC 位
+  - PHY `base_addr_id` 访问
+- `DDR_DEFAULT_CH` 不是运行时代码的 `#if` 分支，主要影响生成 `orbit_config` blob；单通道 1ch 的 0/1 结构布局相同，因此切换 OMC0/OMC1 不需要改变 1ch 结构布局。
+
+**当前缺口：**
+
+1. **`config_cmn600.c` 单通道固定映射 DMC0**
+
+   ```c
+   static const unsigned int snf_table[] = {
+       DMC0_ID,
+   #if (DDR_TWO_CHANNEL)
+       DMC1_ID,
+   #else
+       DMC0_ID,
+   #endif
+   };
+   ```
+
+   单通道无论 `DDR_DEFAULT_CH=0/1`，HN-F 逻辑节点都映射到 `DMC0_ID`。OMC1-only 时应根据硬件设计映射到 `DMC1_ID`，否则总线请求可能仍指向未使用的 OMC0。
+
+2. **单通道 hash/remap/VMM 未区分 OMC0/OMC1**
+
+   - `mod_arise2_omc.c::vmem_hash_remap_setup()`：单通道路径写固定值，不区分 OMC0/OMC1
+   - `mod_arise2_misc_setting_ram.c`：单通道 VMM/hash 路径写固定值
+   - `DDR_RM_TYPE` 单通道固定 `0xf`，未与 OMC 选择关联
+
+3. **缺少板级验证**
+
+   `orbit_init.h` 明确注释：
+
+   ```c
+   /* HW-VALIDATE the bit->DRAMC ordering against the SoC databook
+    * before relying on single-channel OMC select. */
+   ```
+
+   per-OMC reset/clock/PLL bit 序需要按 SoC databook 和实板验证。
+
+4. **构建配置默认固定为 OMC0**
+
+   `Arise2_soc.mk`：
+
+   ```makefile
+   ifeq ($(strip $(DDR_TWO_CHANNEL)), 1)
+       DDR_DEFAULT_CH := 2      # 仅双通道标记，ddr_config.h 先命中 DDR_TWO_CHANNEL
+   else
+       DDR_DEFAULT_CH := 0      # 0:omc0 1:omc1（当前默认）
+   endif
+   ```
+
+   1ch OMC1 需要把 `DDR_DEFAULT_CH` 改为 1，并保证工具生成的 blob 也是 OMC1；不能只改工具 blob 而忽略 CMN/其他固件逻辑。
+
+### 3.2 需要的改动
+
+| 优先级 | 位置 | 改动 | 验收 |
+|---|---|---|---|
+| P0 | `SCP-firmware/product/arise2/scp_ramfw/config_cmn600.c` | 单通道根据 `DDR_DEFAULT_CH == 1`（编译期）或运行时 `omc_channel` 将 `snf_table` 指向 `DMC1_ID`/`DMC0_ID` | OMC1-only 内存访问通路可达 |
+| P0 | 同上 / `mod_arise2_omc.c` | 若要求同一份 1ch 固件运行时自由切 OMC0/OMC1：将 `snf_table` 的动态选择与 OMC 初始化先后关系设计好，或先限制为构建期二选一固件 | 明确支持矩阵 |
+| P1 | `vmem_hash_remap_setup()`、`mod_arise2_misc_setting_ram.c` | 按 OMC0/OMC1 确认/实现 hash/remap/VMM 寄存器配置；若硬件要求按通道区分则修改，否则文档记录同值原因 | 实板验证 |
+| P1 | `Arise2_soc.mk` / 板级配置 | 将 `DDR_DEFAULT_CH` 暴露为可配置项（1ch 时 0/1），避免写死 0 | 构建产物可区分 |
+| P1 | 硬件/板级 | 验证 `MEM_SUB_RST_*`、`DDRPHY_DRAMCEN_*`、PLL2/3、OMC1 PSTATUS、PMODE 位序 | OMC1-only 冷/热启动、DFS、suspend/resume |
+| P2 | 工具 | 生成 manifest 中标记 `default_omc`；校验目标固件 1ch OMC0/OMC1 是否匹配 | 工具阻止错误组合 |
+
+---
+
+## 4. 容量相关计算与限制（重点）
+
+### 4.1 当前与容量有关的计算/传递点
+
+| 层级 | 计算/字段 | 代码位置 | 说明/限制 |
+|---|---|---|---|
+| 工具-Density 输入 | `--orbit-config-density` / GUI `Density` | `gen_timing_params` / `gui.py` / `ddr_config_init.py` | LP4 支持 2,3,4,6,8,12,16；LP5 GUI 支持 2,3,4,6,8,12,16,24,32（完整 timing density 数组还含 1，但 chip geometry 对 LP5 density=1 无 case，当前不支持） |
+| 工具-Density 编码 | `density_code` | `gen_timing_params` (`orbit_init_gen.h`) / `ddr_config_init.get_build_density_code` | **位置编码**不是通用编码：LP4 `[2,3,4,6,8,12,16]`（16→6）；LP5 `[1,2,3,4,6,8,12,16,24,32]`（16→7）。若 `--densities` 子集/顺序不同，code 会变；找不到时 C/Python 有 fallback 到 first 的行为，可能静默选错 density 数组 |
+| Timing density 数组 | `t_rfcab/t_rfcpb/t_rfmab/t_rfmpb/t_refdpr/tx_pbr2pbr/t_xsr/t_xsdll/t_xs_fast` | `lpddr4_config.py` / `lpddr5_config.py` / `gen_timing_params` | 每条 timing entry 有 9 组 density 数组；`orbit_init()` 用 `cfg->density_code` 索引（lines 727-767）。组数 LP4=7、LP5=10；改密度必须保证对应索引有效 |
+| Chip geometry | `num_col=10, num_bg=0, num_bank=3/4, num_row` | `ddr_config.h::orbit_update_chips` / `ddr_config_init.py::orbit_update_chips` | LP4 2→14, 3/4→15, 6/8→16, 12/16→17；LP5 2→13, 3/4→14, 6/8→15, 12/16→16, 24/32→17；`byte_mode=1` 时 row+1 |
+| Chip size | `chip[i].size = density * ctrl_dq_width / dq_width` | `ddr_config.h` / `ddr_config_init.py` | 写入 `orbit_config`，`orbit_init()` 通过 `orbit_size_to_code(chip[r].size/(half_dq_en+1))` 写入 OMC rank size 寄存器（line 1015）。`ctrl_dq_width=16` 固定，`half_dq_en=0` 固定（GUI 未暴露）；`dq_width` 物理位宽会改变该值 |
+| Mixed | rank1 的 `density *= 2`（几何与容量） | `orbit_update_chips` | 仅 `num_rank=2 && mixed=1` 生效；已修复为按每个 rank 的实际 density 同时更新 `num_row` 与 `chip[i].size`（rank1 = 2×），C/Python 一致 |
+| Ranks | `num_rank` (1/2), `chip[2]`, `rank_interleaving` | `ddr_config.h` / `orbit_init.c` | 结构固定 2 个 chip 槽；`rank_en=orbit_num_to_list(num_rank)`；>2 rank 不支持；rank1 时 mixed/rank interleaving 无实际效果 |
+| 总容量 | `TARGET_DDRSIZE`（MB） | `build/Arise2_soc.mk` / `scp.mk` | 已由 `DDR_DENSITY_GB/DDR_NUM_RANK/DDR_MIXED/DDR_TWO_CHANNEL/DDR_DQ_WIDTH` 推导（`TARGET_DDRSIZE ?= ...`，可按板级覆盖；haps 仍显式覆盖为 2048/4096）；并作为 `--target-ddr-size` 传给 `gen_ddr_config` |
+| 容量上报 | `omc_get_channel()` / `omc_get_total_size()` | `mod_arise2_omc.c` | `channel_num = (DDR_TWO_CHANNEL==1)?2:1`；`channel_size = TARGET_DDRSIZE/channel_num`；`memory_size=TARGET_DDRSIZE`；经 `mod_sw_info.c` 写入 `sw_info.mem_info` |
+| 容量字段位宽 | `sw_info.h` | `sw_info.h` / `mod_sw_info.c` | `channel_size:20`、`channel_num:6`、`total_mem_size:24`（MB 单位），`ddr_info = (freq<<24)|memory_size`；超大容量/新编码需检查位宽 |
+| 内存映射 | `DRAM1_END` / `VIDEO_PROTECTED_BASE` / `GPU_RESVED_BASE` / TZC/reserved regions | `system_mmap.h`、`config_sw_info.c`、`mod_sw_info.c` | 依赖 `TARGET_DDRSIZE` 和 `arise2_config.h` 的固定 `DRAM0_SIZE/DRAM1_SIZE` 地址布局；容量变化需同步更新整机内存映射和保留区 |
+| OMC region | `region_start/region_end/num_of_ch` | `ddr_config.h` / `ddr_config_init.py` | 已按实际 `TARGET_DDRSIZE` 计算：总容量 `>2GB` 时 region0 固定 2GB、region1 为实际高区 `TARGET_DDRSIZE-2GB`；`<=2GB` 时仅启用 region0、region1 置 0；2ch 时对启用值 `/=2`；`num_of_ch[0..1]=2` 仍固定 |
+| 跨镜像容量 | TF-A / U-Boot / EDK2 / QEMU | `build/tfa.mk`、`build/uboot.mk`、`build/edk2.mk`、`build/qemu.mk` | `TARGET_DDRSIZE` 分别传给 TF-A、U-Boot DT、EDK2、QEMU；容量变更必须重新生成/打包这些镜像 |
+
+### 4.2 容量相关限制汇总
+
+1. **总容量不是工具单独决定的**  
+   仅修改 timing table 中的 `density`/`num_rank` 只能改变 `orbit_config` 描述，不会改变 SCP 编译期 `TARGET_DDRSIZE` 及其在 SCP/TF-A/U-Boot/EDK2 中的内存上报/保留区/内存映射。总容量变化必须重新编译或新增运行时容量配置机制。
+
+2. **`TARGET_DDRSIZE` 已支持推导，但仍是编译期参数**  
+   2026-12-29 起 `Arise2_soc.mk` 已按 `density × ctrl_dq_width/dq_width × NUM_OF_OMC × rank_factor` 自动推导（默认 2ch→8192 MB、1ch→4096 MB；rank2→2×，rank2 mixed→3×），并支持 `TARGET_DDRSIZE=...` 显式覆盖。客户换 density/rank/dq 后仍需使用同一套推导配置重新编译全套固件，不能只替换 timing table。
+
+3. **Density 列表与编码有隐藏耦合**  
+   - 若通过 `--densities` 只生成部分密度，timing table 的 9 个 density array 长度/顺序会变化；  
+   - `density_code` 是按列表下标来的，不是固定幂次码；LP4 16→6、LP5 16→7；  
+   - `gen_timing_params` 在找不到 density 映射时会 fallback 到第一个条目，C `get_density_code` 也有 fallback，存在静默错误风险；  
+   - 必须让 timing 生成、`orbit_config` 生成、GUI 分析和 SCP 固件对 density 列表使用同一个**唯一数据源/顺序**。
+
+4. **LP5 1Gb / 未知密度没有完整支持**  
+   timing density 数组含 LP5 1Gb，但 `orbit_update_chips()` 的 LP5 switch 没有 `case 1`，`num_row` 会保持 0；GUI 下拉框也排除了 1。要支持新密度必须补 geometry 映射和 GUI 选项。
+
+5. **Mixed Mode 仅支持 2 rank 下的 2× 规则（容量/几何已修复）**  
+   只有 rank2 + mixed 支持 rank1 density×2；2026-12-29 已修复 `orbit_update_chips()`，按每个 rank 实际 density 计算 `chip[i].size`（rank1 为 2×），并同步 C/Python 与 parity 测试。仍不支持任意混合比例或 4 rank。
+
+6. **Rank 上限 2，几何槽位固定 2 个**  
+   `struct chip_config chip[2]`、orbit 训练/prbs/train 数组随 `NUM_OF_OMC`，不支持 4 rank 或每 rank 独立任意容量；Mixed 只支持 2× 规则，不支持任意混合比例。
+
+7. **物理 DQ 宽度/Byte Mode 联动需显式约束**  
+   - `orbit-byte-mode`（x8/x16）控制 `orbit_update_chips` 的 row+1；  
+   - `dq-width` 控制 `chip[i].size = density * ctrl_dq_width / dq_width` 并影响 `timing` 的 byte mode/字节地址逻辑；  
+   - 当前代码没有强制两者匹配，客户配错会生成几何错误的镜像。工具必须增加一致性校验（通常 x8 ↔ dq_width=8、x16 ↔ dq_width=16）。
+
+8. **Region/Address Map 已按实际容量计算，但整机地址布局仍有固定部分**  
+   `region_start/end` 在 `ddr_config.h`/`ddr_config_init.py` 已由 `TARGET_DDRSIZE` 计算（高区大小 = 总容量 - 2GB；`<=2GB` 单 region0；2ch 地址减半），`num_of_ch` 仍固定为 2。`arise2_config.h` 的地址窗口/保留区、TZC 和 TF-A/U-Boot/EDK2 内存描述在容量改变时仍需同步验证（尤其 `<2GB`）。
+
+9. **固定不可变容量的假设**  
+   - `half_dq_en` 固定 0，无 half DQ 支持；  
+   - `num_model`/`chip` 只有 2 rank；  
+   - `DDR_DEFAULT_CH`/`DDR_TWO_CHANNEL` 决定 OMC 数和容量上报，不是运行时自动探测；  
+   - 构建期 `TARGET_DDRSIZE` 已可由拓扑推导并传入 SCP/生成器，但 `sw_info` 上报、TF-A/U-Boot/EDK2 内存描述和保留区仍是编译期配置，任何容量变化都要同步整套构建。
+
+### 4.3 容量方案的推荐改造
+
+1. **定义单一容量配置源**（例如 `customer_ddr_profile.json` 或 build 配置）：
+   - `dram_type`、`channels`、`default_omc`、`density_gb`、`num_rank`、`mixed`、`byte_mode`、`dq_width`；
+   - `target_ddr_size_mb`（或从拓扑推导的公式，需板级评审确认）；
+   - `freq_level` / `periods_tWCK` / `dfs_lvl_t_ck` / timing feature thresholds。
+2. **工具/构建共用推导逻辑**：
+   - 生成 `orbit_config` 的 geometry、size、density_code、region 等；
+   - 生成构建宏 `TARGET_DDRSIZE`、`DDR_TWO_CHANNEL`、`DDR_DEFAULT_CH`（或生成 C header / 传入 make）；
+   - 生成 memory map/reserved region 校验参数；
+   - 生成 manifest 校验固件与 blob 是否匹配。
+3. **修复 Mixed `chip[1].size`**：在 `orbit_update_chips` 中按每个 rank 实际 density 计算 `chip[i].size = rank_density * ctrl_dq_width / dq_width`（C 模板与 Python 同步）。
+4. **补齐新 density 的 geometry case**（如 LP5 1Gb 若产品需要；常见 8/12/16/24/32Gb）。
+5. **构造时同步全栈镜像**：一旦 `TARGET_DDRSIZE` 变化，SCP、TF-A、U-Boot、EDK2、QEMU/测试镜像必须使用同一容量重新构建；将 `TARGET_DDRSIZE` 从 `Arise2_soc.mk` 固定分支改为可配置/可推导项。
+6. **容量/地址映射验证**：
+   - 核对 `arise2_config.h` 的 `DRAM0_BASE/SIZE`、`DRAM1_BASE/SIZE` 与 `region_start/end`；
+   - 核对 `VIDEO_PROTECTED_BASE`、`GPU_RESVED_BASE`、TZC 保留区不越界；
+   - 核对 `sw_info` 的 `channel_size/total_mem_size` 位宽及 AP/内核可见容量；
+   - 增加 `TARGET_DDRSIZE` 自动一致性测试。
+
+### 4.4 `TARGET_DDRSIZE` 由 density / rank / channel 自动推导方案
+
+当前事实基准（默认 `density=16Gb`、`num_rank=1`、`mixed=0`、`ctrl_dq_width=16`、`dq_width=16`）：
+
+- 1ch：`TARGET_DDRSIZE = 4096 MB`
+- 2ch：`TARGET_DDRSIZE = 8192 MB`
+
+按当前 SCP 结构体组织（`NUM_OF_OMC = 2 * channel_count`：1ch=2、2ch=4；`chip[i].size` 以 Gb 为单位）以及 `orbit_config` 的容量字段，可把总容量统一表达为：
+
+```text
+TARGET_DDRSIZE_MB
+  = 128 * (ctrl_dq_width / dq_width)
+    * NUM_OF_OMC
+    * sum(rank_effective_density_Gb[r], r = 0..num_rank-1)
+
+其中：
+  NUM_OF_OMC = 2 * channel_count      (1ch -> 2, 2ch -> 4)
+  rank_effective_density[0] = density_gb
+  rank_effective_density[1] = density_gb * (2 if mixed else 1)
+  1 Gb = 128 MB（128 MiB 口径，代码 `orbit_config` 与默认 TARGET_DDRSIZE 一致）
+```
+
+代入默认值校验：
+
+| 场景 | density | rank | mixed | channel | 计算 | 结果 |
+|---|---:|---:|---:|---:|---|---:|
+| 当前 1ch | 16Gb | 1 | 0 | 1 | `16 * 128 * (16/16) * 2 * 1` | **4096 MB** |
+| 当前 2ch | 16Gb | 1 | 0 | 2 | `16 * 128 * (16/16) * 4 * 1` | **8192 MB** |
+| 2ch + rank2 | 16Gb | 2 | 0 | 2 | `16 * 128 * 1 * 4 * (1+1)` | **16384 MB** |
+| 2ch + rank2 mixed | 8Gb | 2 | 1 | 2 | `8 * 128 * 1 * 4 * (1+2)` | **12288 MB** |
+| 2ch + x8(dq=8) | 16Gb | 1 | 0 | 2 | `16 * 128 * (16/8) * 4 * 1` | **16384 MB** |
+
+> 注意：`ctrl_dq_width / dq_width`、每 channel 2 个 OMC/PHY slice、`NUM_OF_OMC` 与物理 DRAM 器件数量的对应关系需要结合板级原理图确认；以上公式与当前 `TARGET_DDRSIZE=4096/8192` 默认值和 `orbit_config` 字段公式一致，作为统一推导基准。
+> `mixed` 场景下已同步修复 `chip[1].size`（rank1 density×2），保证 orbit_config 内 rank size 与 `TARGET_DDRSIZE` 一致。
+
+#### 2026-12-29 实现结果
+
+- **公式实现位置**：
+  - `build/Arise2_soc.mk`：新增 `DDR_DENSITY_GB`（默认 16）、`DDR_NUM_RANK`（1）、`DDR_MIXED`（0）、`DDR_DQ_WIDTH`（16）、`DDR_BYTE_MODE`（0）；先计算 `DDR_CHIP_SIZE_GB = floor(density × 16 / dq_width)`，再乘 `128 × NUM_OF_OMC × rank_factor` 得到 `TARGET_DDRSIZE ?= ...`，与 C/Python 逐位一致；对 channel/rank/mixed/dq/byte 枚举值做非法值报错。`TARGET_DDRSIZE=...` 仍可在命令行/板级覆盖（haps 保留 2048/4096 显式覆盖）。
+  - `build/scp.mk`：将 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size` 传给 `gen_ddr_config`；`gen_timing_params` 的 `--dq-width` 改为 `$(DDR_DQ_WIDTH)`。
+  - `toolchains/ddr_timingtable_gen_tool/gen_ddr_config`：新增对应命令行参数，并通过 `-DTARGET_DDRSIZE` / `-DORBIT_*` 传给 C 编译。
+  - `SCP-firmware/.../ddr_config.h` 与生成器 `ddr_config.h.template`：一致实现 `TARGET_DDRSIZE` 回退推导、`region_start/end/num_of_region` 计算、mixed `chip[i].size`、`dq_width`/`mrr_byte_lane` 与 `ORBIT_NUM_RANK`。
+  - `ddr_timingtable_gen_tool/ddr_config_init.py` + `gen_timing_params`：新增 `calculate_target_ddr_size_mb()`、`target_ddr_size_mb` 参数、`--target-ddr-size`；修复 Python 路径未把 `--dq-width` 传入 orbit_config 的问题（此前仅 GUI JSON 路径隐性覆盖）。
+- **验证矩阵**：`make test` 146 项通过；C/Python parity 覆盖 12 组组合（含 1GiB/2GiB/4GiB/8GiB、2ch/1ch、LP4/LP5、rank2、mixed、dq8+byte_mode1、显式 target 覆盖）；构建侧实测 2ch/16Gb/rank1→8192MB、1ch/16Gb→4096MB、1ch/8Gb→2048MB、1ch/4Gb→1024MB、2ch/8Gb/rank2/mixed→12288MB、2ch/16Gb/dq8→16384MB。
+- **SCP 编译验证**：`TARGET_DDRSIZE=4096` 的 1ch LP5 构建通过；`TARGET_DDRSIZE=1024` 的完整 SCP 构建在 `config_sw_info.c` 因低容量保留区/TZC 固定布局触发 `-Werror=overflow`——这是完整 `<2GB` 启动链尚未完成的表现（见 4.7），不是 `orbit_config` 公式问题。
+
+#### 实现位置建议
+
+1. **单一来源**：新增客户 profile（JSON/CSV/板级配置），至少包含：
+   ```json
+   {
+     "dram_type": "lpddr5",
+     "channels": 2,
+     "density_gb": 16,
+     "num_rank": 1,
+     "mixed": 0,
+     "byte_mode": 0,
+     "dq_width": 16,
+     "default_omc": 0
+   }
+   ```
+   若支持 mixed 任意组合，建议直接支持 `rank_densities_gb: [8, 16]` 代替单一 `density_gb + mixed`。
+2. **工具侧**：生成 `orbit_config` 时使用同一 profile 计算 `chip[r].size`/总容量，并把 `target_ddr_size_mb`、上述拓扑字段写入 manifest；同时校验 `target_ddr_size_mb` 与公式一致。
+3. **构建侧**：在 `build/Arise2_soc.mk` / `scp.mk` 增加一组变量：
+   ```makefile
+   DDR_DENSITY_GB   ?= 16
+   DDR_NUM_RANK     ?= 1
+   DDR_MIXED        ?= 0
+   DDR_DQ_WIDTH     ?= 16
+   # channel 已由 DDR_TWO_CHANNEL 决定: 1 -> 2, 2 -> 4 OMC slice
+   # 推荐由同一个 Python 脚本生成 make include / C header，避免 Make/Python 公式漂移
+   TARGET_DDRSIZE   := $(shell python3 tools/ddr_capacity.py --profile ... --format mb)
+   ```
+   `TARGET_DDRSIZE` 仍作为 `EXTRA_CONFIG_ARGS=-DTARGET_DDRSIZE=$(TARGET_DDRSIZE)` 传给 SCP/TF-A/U-Boot/EDK2/QEMU，保证全栈一致。
+4. **运行时侧（可选）**：
+   - `mod_arise2_omc.c::omc_get_total_size()` / `omc_get_channel()` 可改为从 `omc_config`（`chip[r].size`、`num_rank`、`density`）计算并上报；但 `system_mmap.h`/TZC/视频/GPU 保留区/EDK2 等仍是编译期地址，**不能只改运行时上报**，必须同步构建期 `TARGET_DDRSIZE`。
+   - 若客户需要在**同一固件**上替换不同容量 blob：需要把内存大小、保留区、TZC、TF-A/U-Boot/EDK2 全链路改成运行时/可配置，工作量远大于构建期推导；短期建议按容量档位提供预编译固件，或仅在总容量相同的情况下替换 blob。
+5. **`sw_info` 字段检查**：`channel_size:20`（MB）、`total_mem_size:24`（MB）可表示当前 4/8/16GB 档位；若未来支持超大容量，需要同步修改位宽/协议和使用方。
+
+### 4.5 `DDR_RM_TYPE` 与通道选择关系
+
+#### 当前定义
+
+`build/scp.mk`：
+
+```makefile
+ifeq ($(strip $(DDR_TWO_CHANNEL)), 1)
+DDR_RM_TYPE = 2
+else
+DDR_RM_TYPE = 0xf
+endif
+```
+
+`build/gpu.mk` 也是同样规则（2ch→2，1ch→0xf）。
+
+#### 使用位置
+
+| 位置 | 条件 | 行为 |
+|---|---|---|
+| `mod_arise2_omc.c::vmem_hash_remap_setup()` | `DDR_TWO_CHANNEL == 1` | 写 `VMEM_HASH_BASE+0x8=0`、`+0x14=DDR_RM_TYPE`（2） |
+| `mod_arise2_omc.c::vmem_hash_remap_setup()` | 1ch | 写 `VMEM_HASH_BASE+0x8=1`、`+0xC=0`；**不使用 `DDR_RM_TYPE`** |
+| `mod_arise2_misc_setting_ram.c` | 2ch | 写 `FB_CHI_ID_CTRL=0x7`、`VMM_HASH_BASE+0x8=0`、`+0x14=DDR_RM_TYPE`（2） |
+| `mod_arise2_misc_setting_ram.c` | 1ch | 写 `VMM_HASH_BASE+0x8=1`、`+0xC=0`；**不使用 `DDR_RM_TYPE`** |
+| `module/cmn600/src/mod_cmn600.c` | `#if DDR_TWO_CHANNEL` | `for (i=0; i<=DDR_RM_TYPE; i++) RNSAM_HASH_ADDR_MASK &= ~(1<<(5+i));`；1ch 分支不执行该循环 |
+
+#### 结论
+
+1. **`DDR_RM_TYPE` 当前只跟着 `DDR_TWO_CHANNEL`（1ch/2ch）走，不跟着 density、rank、mixed、OMC0/1 走**：
+   - 2ch → `2`
+   - 1ch → `0xf`（但当前 1ch 运行分支基本未实际使用该宏，只有 2ch 分支和 CMN600 2ch 分支消费它）。
+2. **1ch 自由选择 OMC0 或 OMC1 时，理论上 `DDR_RM_TYPE` 不需要因为 OMC0/1 改变**：当前 1ch 代码走的是 `+0x8=1 / +0xC=0` 的单通道 hash/remap 配置，不含 OMC0/1 字段；`DDR_RM_TYPE` 也不是 OMC0/1 的编码。
+3. **但不能据此直接认为 1ch OMC1 完全可用**：必须验证与通道选择真正相关的硬件配置：
+   - `config_cmn600.c::snf_table` 单通道目前固定 `DMC0_ID`，OMC1-only 需要按 `DDR_DEFAULT_CH==1` 或运行时 `omc_channel` 映射到 `DMC1_ID`；
+   - `VMEM_HASH_BASE` / `VMM_HASH_BASE` 的单通道 `+0x8/+0xC` 值是否与 OMC1 地址路由兼容，需要用 SoC 手册/实板确认；
+   - `RNSAM_HASH_ADDR_MASK` 1ch 路径是否需要清除某些 bit，以及 `FB_CHI_ID_CTRL` 是否只在 2ch 设置；
+   - `DDR_DEFAULT_CH` 需与工具生成的 `omc_channel` 一致（当前 `Arise2_soc.mk` 默认 1ch `DDR_DEFAULT_CH=0`）。
+4. **如果 1ch OMC0/OMC1 需要不同 hash/remap 配置，未来可增加独立宏/字段**（例如 `DDR_HASH_OMC_SEL`），而不要复用 `DDR_RM_TYPE` 的 1ch/2ch 语义；是否必要以硬件验证为准。
+
+### 4.6 仅替换 timing table 能否改变 `TARGET_DDRSIZE`
+
+#### 结论
+
+**当前预编译固件架构下：不能通过只替换 `scp_timing` / 4 KiB timing table 来改变整机 `TARGET_DDRSIZE`。**
+
+原因：
+
+1. `TARGET_DDRSIZE` 是**编译期宏**，不是 timing table 中的字段：
+   - `build/Arise2_soc.mk` 生成 `TARGET_DDRSIZE`
+   - `build/scp.mk` 通过 `-DTARGET_DDRSIZE=$(TARGET_DDRSIZE)` 传给 SCP 固件
+   - `build/tfa.mk`、`build/uboot.mk`、`build/edk2.mk`、`build/qemu.mk` 分别传给 TF-A、U-Boot、EDK2、QEMU
+   - 这些镜像都已经按旧容量编译进内存映射、保留区地址和 sw_info 上报；`orbit_config` 里没有可直接覆盖整机容量的 `TARGET_DDRSIZE` 字段
+2. 依赖它的代码遍布启动链：
+   - SCP：`system_mmap.h` 的 `DRAM1_END`、`VIDEO_PROTECTED_BASE`、`GPU_RESVED_BASE`；`config_sw_info.c` 的 TZC/保留区；`mod_sw_info.c` 的 `fb_base_addr`；`mod_arise2_omc.c` 的 `omc_get_channel()/omc_get_total_size()`
+   - TF-A：`trusted-firmware-a/plat/glenfly/common/arise_bl2_setup.c` 按 `TARGET_DDRSIZE` 映射额外 DRAM
+   - U-Boot：`build/uboot.mk` 用 `-DTARGET_DDR_SIZE=$(TARGET_DDRSIZE)` 生成 DTS memory 节点/保留区
+   - EDK2：`build/edk2.mk` 编译期传入 `TARGET_DDRSIZE`，影响 UEFI 内存描述和 ACPI/FDT 等
+3. 仅让 `omc_get_total_size()` 从 blob 动态计算也不够：即使 SCP `sw_info` 上报变了，SCP 内存保留区、TF-A、U-Boot、EDK2 的静态内存描述/保留区仍是旧容量，系统会出现容量不一致或内存不可用/越界。
+
+#### 当前可用的替代方案
+
+1. **容量等价替换（不改变 `TARGET_DDRSIZE`）**  
+   如果客户只改变 density/rank/mixed 组合但**总容量仍相同**，例如同一通道 `16Gb × 1 rank` 改为 `8Gb × 2 rank`（总容量仍相同），且目标固件支持新的 density/rank 组合、timing density arrays 和 geometry，则可以只替换 timing table / orbit_config。  
+   注意：
+   - `TARGET_DDRSIZE` 不变，内存映射和保留区不移动；
+   - 必须确认 `num_rank=2` 的训练/几何路径可用；
+   - `density_code` 和 timing density arrays 必须覆盖新 density；
+   - Mixed 的 `chip[1].size` 已按 rank1 2× 修复（本条件已满足，但仍需板级验证 rank2/mixed 训练路径）。
+
+2. **按容量档位提供不同预编译固件（当前推荐）**  
+   为 1ch/2ch、目标容量分别构建 SCP + TF-A + U-Boot + EDK2（同一 `TARGET_DDRSIZE`），客户在对应容量固件下替换 timing table。容量变化时换整套固件包，而不是只换 timing table。
+
+3. **改造成运行时容量感知（大改，非短期）**  
+   若确实要求同一套固件通过只换 timing table 改变容量，需要：
+   - SCP 从 `orbit_config`（`density/num_rank/chip[].size` 或新增容量字段）计算实际总容量；  
+   - 把 `system_mmap.h`/`config_sw_info.c` 中依赖 `TARGET_DDRSIZE` 的保留区改为运行时计算（或基于实际检测容量动态放置）；  
+   - TF-A、U-Boot、EDK2 改为从 SCP `sw_info`/运行时接口读取实际容量并动态生成内存节点、保留区和 ACPI/FDT 描述；  
+   - 重新定义 SCP 到 TF-A/U-Boot/EDK2 的容量传递协议（例如在 `sw_info`/共享内存中传递 `total_size_mb`），并全链路验证启动流程。  
+   这涉及 SCP、TF-A、U-Boot、EDK2 和保留区/TZC 安全布局，**不能仅靠修改 timing table 或只修改 SCP**。
+4. **折中方案：把容量编码进 timing table 并让 SCP 只负责上报**  
+   如果后续只关心 SCP 上报容量、启动链其余部分可固定最大内存/另行适配，可以在 4 KiB 镜像的保留/扩展区域或 `orbit_config` 未使用字段中存放 `TARGET_DDRSIZE`，由 SCP 读取并更新 `sw_info`；但这仍然**不能**自动改变 TF-A/U-Boot/EDK2 的编译期内存映射，除非同步完成第 3 条改造。
+
+### 4.7 DRAM0/DRAM1 region 的实际容量计算与 `<2GB` 支持
+
+#### 当前问题
+
+`ddr_config.h` 当前写法：
+
+```c
+omc_config->num_of_region = 2;
+omc_config->region_start[0] = DRAM0_BASE;
+omc_config->region_end[0]   = DRAM0_BASE + DRAM0_SIZE - 1;
+omc_config->region_start[1] = DRAM1_BASE;
+omc_config->region_end[1]   = DRAM1_BASE + DRAM1_SIZE - 1;
+```
+
+其中 `DRAM0_BASE=0x80000000`、`DRAM0_SIZE=2GB`；而 `arise2_config.h` 里：
+
+```c
+#define DRAM1_BASE 0x0880000000ULL
+#define DRAM1_SIZE (PCIE1_ECM_BASE - DRAM1_BASE)  /* 30GB 地址窗口，不是实际容量 */
+```
+
+所以 `region_end[1]` 目前把高地址窗口全部写进去（到 64GB 边界），而实际可用高区容量应当由总容量决定：
+
+```text
+total_bytes  = TARGET_DDRSIZE_MB * 1024 * 1024
+DRAM0_SIZE   = 2GB (0x80000000)        // 低地址区固定 2GB
+high_size    = total_bytes - DRAM0_SIZE // 仅当 total > 2GB
+```
+
+这与 `system_mmap.h` 已有公式一致：
+
+```c
+#define DRAM1_END ((DRAM1_BASE) + ((uint64_t)(TARGET_DDRSIZE)*0x100000) - (DRAM0_SIZE))
+```
+
+即（下表为 **1ch 未除半** 的值；2ch 时所有非零 `region_start/end` 还会执行 `/2`，因此 2ch 8GB 实际存储的 `region_end[1] = 0x4FFFFFFFF`）：
+
+| 总容量 `TARGET_DDRSIZE` | `region_start[0]` | `region_end[0]` | `region_start[1]` | `region_end[1]`（1ch） |
+|---:|---|---|---|---|
+| 8192 MB (8GB) | `0x80000000` | `0xFFFFFFFF` | `0x880000000` | `0x9FFFFFFFF`（高区 6GB） |
+| 4096 MB (4GB) | `0x80000000` | `0xFFFFFFFF` | `0x880000000` | `0x8FFFFFFFF`（高区 2GB） |
+| 2048 MB (2GB) | `0x80000000` | `0xFFFFFFFF` | `0` | `0`（只用 region0） |
+| 1024 MB (1GB) | `0x80000000` | `0xBFFFFFFF` | `0` | `0`（只用 region0） |
+| 512 MB | `0x80000000` | `0x9FFFFFFF` | `0` | `0`（只用 region0） |
+
+> 2ch 时仍沿用 `#if DDR_TWO_CHANNEL` 的 `/=2` 处理，但只对启用的 region 生效；region1 被禁用时保持 0（0/2 仍为 0）。2ch 8GB 的 6GB 高区检查：`region_start[1]=0x440000000`，`region_end[1]=0x4FFFFFFFF`（= raw `0x9FFFFFFFF` 的一半）。
+
+#### 推荐计算公式与代码结构
+
+定义统一的容量宏（建议在 `arise2_config.h` 或生成的 `ddr_capacity_gen.h` 中，确保 generator 与 SCP 使用同一份值）：
+
+```c
+#define DRAM_TOTAL_BYTES  ((uint64_t)(TARGET_DDRSIZE) * UINT64_C(0x100000))
+#define DRAM0_REGION_SIZE ((uint64_t)DRAM0_SIZE)          /* 0x80000000 = 2GB */
+#define DRAM_HIGH_SIZE    ((DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) ? \
+                           (DRAM_TOTAL_BYTES - DRAM0_REGION_SIZE) : 0)
+#define DRAM_TOP_END      ((DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) ? \
+                           (DRAM1_BASE + DRAM_HIGH_SIZE) : \
+                           (DRAM0_BASE + DRAM_TOTAL_BYTES))  /* exclusive top */
+```
+
+`ddr_config_init()` / C template:
+
+```c
+if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
+  omc_config->num_of_region = 2;
+  omc_config->region_start[0] = DRAM0_BASE;
+  omc_config->region_end[0]   = DRAM0_BASE + DRAM0_REGION_SIZE - 1;
+  omc_config->region_start[1] = DRAM1_BASE;
+  omc_config->region_end[1]   = DRAM1_BASE + DRAM_HIGH_SIZE - 1;
+} else {
+  omc_config->num_of_region = 1;
+  omc_config->region_start[0] = DRAM0_BASE;
+  omc_config->region_end[0]   = DRAM0_BASE + DRAM_TOTAL_BYTES - 1;
+  omc_config->region_start[1] = 0;
+  omc_config->region_end[1]   = 0;
+}
+```
+
+注意：
+
+- `region_end` 需按 `orbit_init()` 的 `(end >> 8)` 编码保持 256B 对齐（MB 对齐容量天然满足，容量需为整数 MB 或向下对齐）；
+- 不能在 generator 里继续把 `DRAM1_SIZE` 当作实际容量；应把上述公式在 Python `ddr_config_init.py`、C `ddr_config.h.template` 和 SCP `ddr_config.h` 同步实现；
+- 需要把 `TARGET_DDRSIZE` 传给 `gen_ddr_config` / `ddr_config_bin.c` 的编译（**已完成**：原工具链 `gen_ddr_config` 现在接受 `--target-ddr-size` 并传 `-DTARGET_DDRSIZE`；C 模板同时保留由 `density/num_rank/channel/dq_width` 推导的回退路径）；
+- 若在 `arise_config.h` 中直接重定义 `DRAM1_SIZE`，需区分“地址窗口上限”和“实际高区容量”，避免同时影响其他使用该窗口语义的代码；当前**未改 `DRAM1_SIZE` 语义**，而是在 `system_mmap.h` 新增 `DRAM_TOTAL_BYTES/DRAM_HIGH_SIZE/DRAM_TOP_END` 宏来推导现实顶部。
+
+#### 2026-12-29 实现状态（`ddr_config` 与 `system_mmap`）
+
+- `ddr_config.h.template` / `SCP-firmware/.../ddr_config.h` / `ddr_config_init.py` 已实现上述 `num_of_region=1|2`、`region_start/end` 计算，并在最后统一做 `#if DDR_TWO_CHANNEL` 的 `/2`；
+- `system_mmap.h` 已改为 `DRAM_TOTAL_BYTES = TARGET_DDRSIZE * 1MB`、`DRAM0_REGION_SIZE = DRAM0_SIZE`、`DRAM_HIGH_SIZE = max(total-DRAM0,0)`、`DRAM_TOP_END = (high>0 ? DRAM1_BASE+high : DRAM0_BASE+total)`；`DRAM1_END` 保留别名，`VIDEO_PROTECTED_BASE`/`GPU_RESVED_BASE` 从 `DRAM_TOP_END` 向下计算；
+- 构建生成矩阵实测（1ch 未除半 / 2ch 已除半）：
+  - 1ch 16Gb → `region_end[0]=0xFFFFFFFF`, `region_end[1]=0x8FFFFFFFF`（4GB）
+  - 1ch 8Gb → `num_of_region=1`, `region_end[0]=0xFFFFFFFF`（2GB）
+  - 1ch 4Gb → `num_of_region=1`, `region_end[0]=0xBFFFFFFF`（1GB）
+  - 2ch 16Gb → `region_start=[0x40000000,0x440000000]`, `region_end=[0x7FFFFFFF,0x4FFFFFFFF]`（8GB）
+  - 2ch 8Gb → `region_end[1]=0x47FFFFFFF`（4GB）
+  - 2ch 2Gb → `num_of_region=1`, `region_end[0]=0x5FFFFFFF`（1GB）
+  - 2ch 8Gb rank2 mixed → `chip sizes [8,16]`, `region_end[1]=0x57FFFFFFF`（12GB）
+  - 2ch 16Gb dq8+byte1 → `mrr_byte_lane=0xFF`, `region_end[1]=0x5FFFFFFFF`（16GB）
+- **结论**：`orbit_config` 的 `<2GB` 单 region0 已实现并测试；但**完整 `<2GB` 启动链尚未支持**（见下）。
+
+#### `<2GB`（总容量 ≤ DRAM0_SIZE）要额外处理的地方（完整启动链仍待改造）
+
+仅仅令 `DRAM1_SIZE=0` 不够，需要处理“所有假设了 2GB 低区/高区固定布局”的宏和模块：
+
+1. **高区不存在**
+   - `num_of_region=1`，`region_start/end[1]=0`；
+   - `sphy`/`orbit_init` 已按 `num_of_region > 1` 只写 region0，基本兼容。
+2. **`system_mmap.h` 的 `DRAM1_END` 公式会下溢/指向错误地址（已修复）**
+   - 旧公式 `DRAM1_END = DRAM1_BASE + TARGET_DDRSIZE*1MB - DRAM0_SIZE` 在 `<2GB` 时小于 `DRAM1_BASE`；
+   - **已改为**统一 `DRAM_TOP_END`：`total>2GB` 用高区尾地址，`total<=2GB` 用低区尾地址；`VIDEO_PROTECTED_BASE/GPU_RESVED_BASE` 随之计算。`>=2GB` 行为保持不变。
+3. **固定在低区 2GB 顶部的安全固件区域（未改，`<2GB` 阻塞项）**
+   - `arise2_config.h` 中 `TZC_DRAM0_BASE = DRAM0_BASE + (DRAM0_SIZE - TZC_DRAM0_SIZE)` 固定按 2GB 顶部（`0xFE000000`）计算；
+   - 以及由它派生的 `SCP_TZC_DRAM_BASE`、`EL3_TZC_DRAM_BASE`、`OPTEE_SHARE_MEM_BASE`、`HW_CONFIG_MEM_BASE`、`ACPI_CHANNEL_BUFF_BASE`、`OPTEE_LOG_BASE`、`FIRMWARE_LOG_BASE`、`PSTORE_RAMOOPS_BASE` 等；
+   - `<2GB` 时必须改为基于实际 `DRAM_TOTAL_BYTES` 的顶部/明确低地址布局，并同步 TF-A/U-Boot/EDK2；当前直接尝试 `TARGET_DDRSIZE=1024` 构建 SCP 时，`config_sw_info.c` 的 `VIDEO_PROTECTED_BASE - (AP_TZC_DRAM_BASE+AP_TZC_DRAM_SIZE)` 等计算会出现 `-Werror=overflow`，证明该布局冲突尚未解决。
+4. **顶部保留区**
+   - `VIDEO_PROTECTED_SIZE`（152MB）、`GPU_RESVED_SIZE`（512MB）目前固定在所有内存顶部（`DRAM1_END` 之下）；
+   - `total<=2GB` 时应放在 `DRAM0_BASE + total` 顶部，且需确认容量足够容纳这些保留区 + DSP(32MB)/NPU(16MB) + TZC/固件/日志区；
+   - 需要给 `<2GB` 设最小容量下限，或做运行时/配置化重排。
+5. **启动镜像/内核/ramdisk 固定地址**
+   - `Arise2_soc.mk` 中 `KERNEL_LOAD_ADDR=0x90000000`、`ROOTFS_RAMDISK_BASE=0xB0000000` 等按较大内存布局设置；
+   - 例如 1GB 容量下 `ROOTFS_RAMDISK_BASE`/顶部保留区可能冲突；必须按实际容量核算，必要时限制最低支持容量或改为动态布局。
+6. **tf-a / U-Boot / EDK2 / sw_info**
+   - TF-A `arise_bl2_setup.c` 已有 `TARGET_DDRSIZE > PLATFORM_DRAM0_SIZE` 条件，`<=2GB` 不映射高区；
+   - U-Boot DT memory/reserved-memory、EDK2 内存描述和保留区必须按实际容量更新；
+   - `mod_sw_info.c` / `config_sw_info.c` 的保留区描述和 `omc_get_total_size()`、`omc_get_channel()` 必须与实际布局一致。
+
+#### 建议
+
+- **优先支持 `>=2GB`**（总容量 2GB/4GB/6GB/8GB/…，不超过当前高区窗口上限 30GB+2GB）：
+  - `total>2GB` 时 region0 固定 2GB，region1 大小 `total-2GB`；
+  - `total=2GB` 时只用 region0（`num_of_region=1`），避免零长度 region1。
+- **`<2GB` 需要单独做“低容量内存布局”设计**：
+  - 不能只改 `ddr_config.h`；需同步改 `arise2_config.h` 的 TZC/固件保留区、`system_mmap.h` 的顶部保留区、启动地址和 TF-A/U-Boot/EDK2 内存描述；
+  - 并验证最小容量下限（固定保留区会占用大量空间）。在完成这些改动前，建议在支持矩阵中把 `<2GB` 标为不支持或要求改用 2GB 以上配置。
+
+---
+
+## 5. 频率相关的限制与改动（补充）
+
+除 1ch/容量外，频率还有以下硬约束：
+
+### 5.1 现有运行时频率路径的硬编码
+
+1. **PLL 表只支持固定周期/ratio（默认无 solver）**
+
+   `orbit_raw_functions.h`:
+
+   ```c
+   #ifndef ORBIT_PLL_SOLVER_EN
+   #define ORBIT_PLL_SOLVER_EN 0
+   #endif
+   ```
+
+   `orbit_raw_functions.c` 的 `pll_lookup_table`：
+
+   - LP5: `{1256,ratio4}`, `{1332,4}`, `{1428,4}`, `{1456,4}`, `{1672,4}`, `{2224,4}`, `{2512,4}`, `{5000,ratio2}`, `{5000,ratio4}`, `{20000,4}`
+   - LP4: `{471,2}`, `{938,2}`, `{1631,2}`, `{2500,2}`, `{20000,2}`
+   - **表中未命中的 (t_ck, ratio) 在 table-only 模式下无法编程 PLL（resolve 失败直接返回）**。客户新增非标准频率必须扩展 `pll_lookup_table` 或开启并验证 `ORBIT_PLL_SOLVER_EN` 与硬件 PLL 约束。
+
+2. **DDR rate map 只列出固定 t_ck**
+
+   `mod_arise2_omc.c`:
+
+   ```c
+   ddr_t_ck_rate_map[] = {
+       /* LP5 */ {1256,6400},{1332,6000},{1428,5600},{1456,5500},
+                  {1672,4800},{2224,3600},{2512,3200},{5000,800},{10000,800}
+       /* LP4 */ {471,4246},{938,2133},{1631,1226},{2500,800}
+   };
+   ```
+
+   `omc_get_ddr_type_and_freq()` / `omc_get_ddr_freq_mhz()` 也是精确 switch。新增频率需同步：
+   - `pll_lookup_table`
+   - `ddr_t_ck_rate_map`
+   - `omc_get_ddr_type_and_freq` / `omc_get_ddr_freq_mhz`
+   - `MEM_FREQ_*` 枚举（`mod_sw_info.h`）
+   - AP/ACPI/内核/UEFI 频率接口（若新增枚举/速率名）
+
+3. **Memcfg 表与 PHY 表限制频率范围**
+
+   - LP4 `lpddr4_config.py` 的 `memcfgs`：468..100000 ps（GUI 限制 468..5000）；越界 `search_memcfgs()` 抛 `invalid target clock period`；
+   - LP5 三张 memcfg 表：LECC 938..2499、非 LECC ratio2 1250..9999、ratio4 938..19999，tWCK 范围按其换算；`read_lecc`/`write_lecc` 严格 `>`；
+   - `sphy_v9r8_config.py` 的 DFS level 调整表固定 4/5 个元素（按 t_ck 区间分段），新增频率档位或改变分段需同步 PHY 表；
+   - `lpddr4_config.py`/`lpddr5_config.py` 的 `densities` 数组必须覆盖客户密度；`--densities` 与 orbit density_code 必须一致（见第 4 节）。
+
+4. **有效频率点上限为 4，且必须精确匹配**
+
+   - `MAXSIZEOF_TIMINGTAB = 4`：`orbit_config.timingtable_size <= 4`；`dfs_lvl_t_ck[3]`；
+   - `orbit_init()` 精确匹配 `timing_params[i].t_ck == cfg->dram_t_ck`，DFS 精确匹配 `dfs_lvl_t_ck[num]`；找不到返回 `ORBIT_ERR_NO_DRAM_FREQUENCY`；
+   - `dram_t_ck` 与 DFS 应唯一、按主频最快/DFS 较慢排列；自定义 DFS 不能重复或与主频冲突；
+   - timing table 存储容量为 LP5 5 行 / LP4 6 行，但超过 `timingtable_size` 的行不参与 boot/DFS 查找。
+
+5. **`DDR_FREQ_LEVEL` 是构建/默认配置参数，不是运行时切换接口**
+
+   - 在当前代码中 `DDR_FREQ_LEVEL` 主要参与 `ddr_config.h` 的 `t_ck_set` 选择，SCP 运行时读取 blob 的 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`，并不直接用宏分支切频；
+   - 但 `scp.mk` 的 `TIMING_FREQS_DDR5/DDR4` 与 `ddr_config.h` 的 level 表必须 lockstep；
+   - 客户自定义频率后，最好不要只改 blob 而保留旧 `DDR_FREQ_LEVEL` 构建参数混淆；建议在 manifest 中记录频率集合，替换时校验。
+
+### 5.2 频率相关改动清单
+
+| 优先级 | 位置 | 改动 |
+|---|---|---|
+| P0 | 工具约束校验 | 生成前校验 Periods 的 memcfg bounds、WCK ratio、PLL `(t_ck, ratio)` 表/rate map、`timingtable_size<=4`、DFS 精确匹配、density_code 覆盖；错误直接拒绝 |
+| P0 | `orbit_raw_functions.c` | 维护 `pll_lookup_table` 或启用并验证 `ORBIT_PLL_SOLVER_EN`；新增频率必须同时修改 `orbit_change_period` 可用路径及测试 |
+| P0 | `mod_arise2_omc.c` / `mod_sw_info.h` | 新增频率需更新 `ddr_t_ck_rate_map`、`omc_get_ddr_type_and_freq`、`omc_get_ddr_freq_mhz`、`MEM_FREQ_*` 及对外 AP 接口 |
+| P1 | `lpddr4_config.py` / `lpddr5_config.py` / `sphy_v9r8_config.py` | 新频率/新密度需扩展 memcfg、Timing 表、DFS PHY 表，并跑 JEDEC/逐字段比对 |
+| P1 | 工具 GUI/CLI | 增加 `--custom-freq-profile` / JSON 导入、清晰范围提示、不能超出运行时支持表的提示；预览中标注每点 PLL/rate 支持情况 |
+| P1 | 测试 | 增加所有支持档位 + 自定义档位的 C/Python、原始工具链、SCP build parity、解析 roundtrip 测试 |
+
+---
+
+## 6. 其他限制汇总
+
+1. **结构布局是编译期决定的**
+   - `DDR_TWO_CHANNEL` 决定 `NUM_OF_OMC/NUM_OF_PHY`、前缀 360 vs 408 B、`struct orbit_config` 完整大小 3112 vs 5912 B；1ch/2ch blob 不可混用。
+   - `DRAM_TYPE` 决定 timing entry 大小（0x128 vs 0x15C）、密度数组长度（7 vs 10）、orbit_config 字段偏移（LP5 有 `lp5_mr*`/`zq_bg_mode` 等）；LP4/LP5 blob 不可混用。
+   - `TARGET_DDRSIZE` 影响多个固件模块；仅替换 scp_timing 无法改变总容量。
+
+2. **1ch Default OMC**
+   - OMC0 当前完整；
+   - OMC1 生成器可用，但 SCP `config_cmn600.c` 单通道固定 DMC0，且 hash/remap/VMM 和底板位序需验证；建议 P0 修复前发布说明中限制 1ch 仅 OMC0。
+
+3. **Orbit 字段/硬件固定项**
+   - `ctrl_dq_width=16`、`ch_intr_size=CH_256`、`reqq_depth=40`、`int_cpipe_depth=1`、`dram_boot=BY_MC` 等为当前默认/硬件假设；
+   - `half_dq_en` 固定 0，不支持 half DQ；
+   - `mrr_byte_lane` 按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），与物理板级 lane 映射需一致；
+   - `phy_odt` 默认 5，运行时板级代码可能覆盖；
+   - `periodic_training_period` 是 uint16，默认 164000 us 写入二进制为 32928；客户自定义该值需注意字段位宽；
+   - `dynamic_*_threshold` 硬件 16-bit 上限 65535；`zq_calibration_period` 硬件建议 <=160000 us；
+   - `two_channel` 时 `region_start/end` 减半，`default_ch` 被忽略；`num_of_ch[r]=2` 固定。
+
+4. **工具与固件版本匹配**
+   - 工具生成的 `orbit_config` 依赖固件编译的 `DDR_TYPE`/`DDR_TWO_CHANNEL`/结构版本；
+   - 需要 manifest 记录 `dram_type`、`channels`、`density`、`ranks`、`mixed`、`byte_mode`、`dq_width`、`freq_set`、`target_ddr_size_mb`、`generator_version`；
+   - 替换前由工具或烧录工具校验，避免把 1ch blob 当 2ch 或把 LP5 blob 灌入 LP4 固件。
+
+5. **工具当前不校验的约束**
+   - `density` 与 timing table 的 `--densities` 是否一致；
+   - PLL table/rate map 是否支持自定义 `dram_t_ck`/DFS；
+   - 1ch OMC1 的 CMN600 路由；
+   - 显式 `--target-ddr-size` 与 density/rank/channel 推导值不一致时的校验/告警（当前允许板级/整机覆盖，例如 haps）；
+   - `orbit_config` 版本/布局与固件编译宏匹配。
+   - 已修复/已覆盖：mixed rank1 的 `chip[1].size` 已由 `orbit_update_chips()` 计算并由 parity 覆盖；`TARGET_DDRSIZE` 已由构建变量推导并传入生成器，构建侧对枚举值做合法性检查。
+
+6. **物理/板级约束**
+   - DRAM 颗粒最大速率（`speed-bin`）与 PCB DQ/DQS 拓扑/线长/ODT 需匹配；工具只能生成寄存器配置，不能保证信号完整性；
+   - LPDDR4/LPDDR5 的 6400/5500 产品名对应实际 PLL 频率约 6368/5496 MHz（见 `ddr_config.h`），客户需确认颗粒 speed grade；
+   - 多颗/多 rank 的地址映射、`TARGET_DDRSIZE`、保留区、TZC、GPU/Video 保留区需整机验证。
+
+---
+
+## 7. 建议的改动实施计划
+
+### Phase 0：冻结支持矩阵与接口（必须先做）
+
+- 明确客户可选范围：
+  - DRAM 类型：LP4/LP5 分别固件；
+  - 通道：1ch（OMC0 先支持，OMC1 需补齐后支持）/2ch；
+  - 容量组合：列出各 density × rank × byte_mode/dq_width × channel 对应的 `TARGET_DDRSIZE`；
+  - 频率组合：列出受支持的 `(dram_t_ck, dfs_lvl_t_ck, tWCK periods)` 与 PLL/rate map 对应关系；
+  - Mixed 是否必须支持（若不支持，工具禁用/拒绝）。
+- 定义 manifest/JSON 格式、工具校验规则、错误码和版本兼容规则。
+
+### Phase 1：生成器与工具修复/增强
+
+- `gen_timing_params` / `ddr_config_init.py` / `ddr_config.h.template`：
+  - 统一 density 列表与 `density_code` 数据源，禁止静默 fallback；
+  - 修复 mixed rank1 `chip[1].size`；
+  - 补齐新 density 的 `orbit_update_chips` geometry（如 LP5 1Gb）；
+  - 增加 `TARGET_DDRSIZE` / 容量推导（与板级公式确认）和 manifest 输出；
+  - 校验 `byte_mode` 与 `dq_width`、`density` 与 timing arrays；
+  - 校验 `dram_t_ck/dfs` 是否在 PLL/rate map 支持列表、DFS/Periods 精确匹配、`timingtable_size<=4`；
+  - 支持客户频率/容量 profile JSON，并在 GUI 显示支持/不支持原因。
+- 同步 `gen_timing_params`、C 参考路径、GUI 解析/roundtrip、golden/parity 测试。
+
+### Phase 2：SCP 固件改动
+
+- 1ch OMC0/OMC1：
+  - 修复 `config_cmn600.c::snf_table`（编译期 `DDR_DEFAULT_CH` 或运行时 `omc_channel` 方案二选一）；
+  - 核对 `vmem_hash_remap_setup()`、`mod_arise2_misc_setting_ram.c`、`DDR_RM_TYPE`、per-OMC reset/PLL/status；
+  - 实板验证后开放 OMC1。
+- 容量：
+  - `TARGET_DDRSIZE` 改为由板级/客户配置计算或生成；同步 SCP、TF-A、U-Boot、EDK2、QEMU、`system_mmap.h`、`config_sw_info.c`、`mod_sw_info.c`；
+  - 核对 sw_info 位宽及内存保留区（VIDEO/GPU/TZC/OP-TEE）；
+  - 核对 `region_start/end`/`num_of_ch` 与地址映射。
+- 频率：
+  - 扩展/维护 `pll_lookup_table`（或开启/验证 solver）；
+  - 更新 `ddr_t_ck_rate_map`、`omc_get_ddr*`、`MEM_FREQ_*`、AP 接口；
+  - 更新 `sphy_v9r8_config.py` memcfg/DFS 表及 JEDEC 校验；
+  - 固件启动增加 blob 兼容性/合法性校验（至少：结构尺寸/通道布局对应、density/num_rank 范围、timingtable_size、t_ck 可支持、关键字段 sanity check）。
+
+### Phase 3：构建、交付与测试
+
+- 提供 1ch/2ch × LP4/LP5 × 容量档的固件发布矩阵，发布说明写明每个固件支持的 `TARGET_DDRSIZE` 和 timing profile；
+- 生成 `scp_timing` 镜像时附带 manifest/signature；工具生成时校验目标固件；
+- 测试补充：
+  - 1ch/2ch layout 交叉替换拒绝测试；
+  - OMC0/OMC1 1ch 实板/仿真测试；
+  - Mixed rank2 容量/行地址/size 编码测试；
+  - 全 density 合法/非法配置测试；
+  - 自定义频率（PLL lookup、rate map、DFS、memcfg）测试；
+  - `TARGET_DDRSIZE` 与内存映射/sw_info/TF-A/U-Boot/EDK2 一致性测试；
+  - 板级启动、训练、DFS、suspend/resume、压力测试。
+
+---
+
+## 8. 交付前最小可行建议（短期）
+
+如果当前阶段暂不改 SCP 架构，建议先采用**受限交付**：
+
+1. 明确只提供预编译固件对应支持的 `DRAM_TYPE`/`1ch|2ch`/`OMC0`/`TARGET_DDRSIZE` 组合；
+2. 1ch 暂时只开放 **OMC0**，OMC1 等 CMN600/板级验证后再开放；
+3. 容量只在预先编译的 `TARGET_DDRSIZE` 档位内调整 density/rank 组合（总容量变化必须换固件）；
+4. 频率限定在内置 `DDR_FREQ_LEVEL` 集合及 PLL/rate map 已支持的 t_ck 范围内；
+5. 工具先增加 manifest 与支持矩阵校验，拒绝不匹配的 density/freq/通道/DRAM 类型组合；
+6. 后续按 Phase 1~3 完成 OMC1、容量推导、自定义频率和固件校验后，再开放完整客户自定义能力。
+
+---
+
+## 9. 本轮实现、测试与板级验证记录（2026-12-29）
+
+### 9.1 本地代码改动（均在新分支 `feature/ddr-capacity-region`，本地提交，未 push）
+
+| 仓库 | 文件 | 改动 |
+|---|---|---|
+| `SCP-firmware` | `product/arise2/module/arise2_omc/include/ddr_config.h` | `TARGET_DDRSIZE` 回退推导（density/rank/dq/channel）；`region_start/end/num_of_region` 按实际容量计算（`<=2GB` 单 region0，region1 清零）；mixed 按 rank 实际 density 更新 `chip[i].size`；`dq_width`/`mrr_byte_lane`/`num_rank` 可配置并默认保持 16/0x55/1；`ORBIT_*`/`DDR_TWO_CHANNEL` 默认宏 |
+| `SCP-firmware` | `product/arise2/include/system_mmap.h` | 新增 `DRAM_TOTAL_BYTES/DRAM0_REGION_SIZE/DRAM_HIGH_SIZE/DRAM_TOP_END`；`DRAM1_END/VIDEO_PROTECTED_BASE/GPU_RESVED_BASE` 以实际顶部计算（`>=2GB` 等价旧值） |
+| `build` | `Arise2_soc.mk` | 新增 `DDR_DENSITY_GB/DDR_NUM_RANK/DDR_MIXED/DDR_DQ_WIDTH/DDR_BYTE_MODE` 及合法性检查；按 `128*chip_size_Gb*NUM_OF_OMC*rank_factor` 推导 `TARGET_DDRSIZE ?=`；保留 haps 显式覆盖 |
+| `build` | `scp.mk` | `SOC_DDRCFG_COMMON_ARGS` 传 density/rank/mixed/dq/byte/target；timing `--dq-width` 改用 `$(DDR_DQ_WIDTH)` |
+| `toolchains` | `ddr_timingtable_gen_tool/gen_ddr_config` | 新增 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size` 并传 `-D` 给 C 编译 |
+| `ddr_timingtable_gen_tool` | `ddr_config.h.template`、`ddr_config_init.py`、`gen_ddr_config`、`gen_timing_params`、GUI/测试/golden/docs | 与 SCP 同步；`calculate_target_ddr_size_mb()`；`--target-ddr-size`；修复 Python 路径 `--dq-width` 未传 orbit_config；增加容量/region/mixed parity 测试；更新文档 |
+
+### 9.2 自动化测试结果
+
+- 生成器仓库：`make test` → **146 tests OK**（含 `test_c_python_parity` 12 组新矩阵、golden refs、UI roundtrip/param coverage、SCP parity）。
+- 构建推导测试：`make -f Makefile -f /tmp/opencode/printvars.mk ... printvars` 验证默认/覆盖值：
+  - 默认 2ch 16Gb rank1 dq16 → `TARGET_DDRSIZE=8192`
+  - 1ch → 4096；1ch 8Gb → 2048；2ch 8Gb rank2 → 8192；2ch 8Gb rank2 mixed → 12288；2ch 16Gb dq8 → 16384；显式 `TARGET_DDRSIZE=1234` 生效；haps 目标仍为 2048。
+- 构建生成矩阵实测（上述 4.7 结果）全部符合预期。
+- SCP 编译：1ch LP5 `TARGET_DDRSIZE=4096` 构建通过；1ch LP5 `TARGET_DDRSIZE=1024` 在 `config_sw_info.c` 暴露低容量保留区固定布局溢出（完整 `<2GB` 待改造）。
+
+### 9.3 板级验证（8GB 2ch LPDDR5 Arise2 板）
+
+- 板卡当前 Linux：`root@192.168.1.123`（DHCP；此前也出现过 `192.168.1.50`，脚本需同时检查两个 IP）；验证用 SSH key：`/home/se/.ssh/arise2-display-key`。
+- 刷机前备份原运行 FIP（为 `soc_6369_gpu` hybrid，MD5 `56de62012488fe202a5328b4cf765954`）：
+  - `/home/se/proj/arise2/soc_fw/backup_20261229/fip_prev_boot0.bin`
+  - `/home/se/proj/arise2/soc_fw/backup_20261229/fip_prev_boot1.bin`
+- 构建（容器 `buildenv-se_1000`）：
+  - `make arm-tf-fwu DDR_FREQ_LEVEL=1 SUPPORTED_BOARDS='Arise2-20A3' BL33_DEPS= PACK_DEPS= PACK_CONFIGS_DEP=`
+  - 产物：`arise2-bl2_lpddr5.bin` MD5 `201385fea81464f5570e86029308f7e4`；`ddr_timing_table_lpddr5.bin` MD5 `b7ca0c95a560a959a6d3a488da34738f`；hybrid 目录 `/home/se/proj/arise2/soc_fw/hybrid/ddr_capacity_20261229/`，其中 `fip.bin` MD5 `84aca5425ee2eea0cdd3289eeaaa23cd`，`fwu_fip.bin` 保持原始 `7dc2a0d2d838c0e3b0d163b388cdbf6a`（只替换 `scp-fw/scp-fw-cert/scp-timing`，保留原 BL2/BL31/TEE/BL33）。
+  - 生成 `orbit_config` 字段：`num_of_region=2`，`region_start=[0x40000000,0x440000000]`，`region_end=[0x7FFFFFFF,0x4FFFFFFFF]`（2ch 8GB，高区 6GB，符合 `0x9FFFFFFFF/2`）；density=16/code=7/rank=1/dq=16/mrr=0x55/chip size=16。
+- 刷写：`SSH_OPTS="-i ... -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=5" flash_fip_auto.sh -m optee -p .../hybrid/ddr_capacity_20261229 -H root@192.168.1.123` → `fwu_fip`/`fip` 写入成功、fastboot reboot 成功、板卡返回 SSH。
+- 启动验证（重启后重新验证，`uptime` 从 0 开始）：
+  - `dmesg`：`SwInfo.MemInfo.ChannelInfo.ChannelSize: 0x1000`（4096MB）、`ChannelNum: 0x2`、`DdrInfo.TotalMemSize: 0x2000`（8192MB）、`DdrFreqIdx: 0xf`（6000MT/s 档）；`mem_start_addr:0x9e0000000`、`mem_end_addr:0x9ffffffff`（8GB 高区 6GB 的实际顶部，与 `GPU_RESVED_BASE` 一致）。
+  - 设备频率：`/sys/class/devfreq/GLF0005:00/cur_freq=6000000000`，available `800M 3200M 4800M 6000M`，governor `userspace`。
+  - `/proc/meminfo MemTotal=6461980 kB`。
+  - GDM：`systemctl is-active gdm3` = `active`、`gdm` = `active`，`gnome-shell`/`Xorg` 进程正常。
+  - 内存压测：`soc_memstress 4096 1 5`（4GiB×1 round×5 patterns）全部 `bad1=0 bad2=0`，`RESULT total_bad=0 ... PASS`（平均 3461.7 MB/s）；`stress-ng --vm 4 --vm-bytes 768M --vm-method all --timeout 15s` 成功完成（exit 0）。
+  - 回读刷写后的 `/dev/mmcblk0boot0` 与 `boot1` MD5 均为 `84aca5425ee2eea0cdd3289eeaaa23cd`，与 hybrid `fip.bin` 一致。
+
+### 9.4 待办/边界
+
+- **1ch OMC1**：本轮未改 `DDR_DEFAULT_CH`/CMN600 `snf_table`/hash-remap；`DDR_RM_TYPE` 仍只随通道数变化（2ch=2，1ch=0xf），1ch 仅保证 OMC0 现有路径，OMC1 仍需按第 3 节完成硬件验证后才能宣称支持。
+- **完整 `<2GB`**：本轮完成 `orbit_config` 单 region0 与 `system_mmap.h` 顶部计算，并确认构建生成值正确；但 `arise2_config.h` TZC/固件保留区、视频/GPU 保留区、内核/ramdisk 固定地址（`KERNEL_LOAD_ADDR=0x90000000` 等）、TF-A/U-Boot/EDK2 低容量布局尚未改造；`TARGET_DDRSIZE=1024` 的 SCP 编译已复现固定布局冲突。需完成跨启动链低容量内存布局设计后再开放 `<2GB` 产品支持。
+- 若需恢复刷机前固件：使用 `soc_6369_gpu` 目录（`fip.bin` MD5 `56de62012488fe202a5328b4cf765954`）或 `orig_20261204` 原始备份通过 `flash_fip_auto.sh` 刷回；当前板卡保留在已验证的 `ddr_capacity_20261229` hybrid（6000MT/s 档）。

@@ -19,7 +19,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import gui  # noqa: E402
-from tests.test_gui_matrix import base_params, _expected_rows  # noqa: E402
+from tests.test_gui_matrix import (  # noqa: E402
+    base_params, _expected_rows, level_table,
+)
 
 
 class FormParser(HTMLParser):
@@ -114,7 +116,6 @@ DERIVED = {
     'two-channel': 'analysis.two_channel',
     'orbit-default-ch': 'orbit.omc_channel (single channel)',
     'orbit-freq-level': 'timingtable_size / dram_t_ck',
-    'orbit-lp5-freq-set': 'dram_t_ck (level 0 only)',
     'orbit-byte-mode': 'chip[0].num_row - density base',
     'orbit-mixed': 'chip[1].num_row (rank 2 only)',
     'dfs-lvl-t-ck-0': 'orbit.dfs_lvl_t_ck[0]',
@@ -173,12 +174,9 @@ SPECIAL_TIMING = {
 
 def set_dfs_for_level(params):
     level = int(params.get('orbit-freq-level', '0'))
-    set_name = params.get('orbit-lp5-freq-set', '6000')
     dram_type = params['dram-type']
-    table = ([1332, 1428, 1672, 2512] if set_name == '6000'
-             else [1256, 1428, 1672, 2512]) if dram_type == 'lpddr5' \
-        else [471, 938, 1631, 2500]
-    rest = table[level + 1:] + [0] * (3 - len(table[level + 1:]))
+    table = level_table(dram_type, level)
+    rest = table[1:] + [0] * (3 - len(table[1:]))
     for i in range(3):
         params['dfs-lvl-t-ck-%d' % i] = str(rest[i])
 
@@ -226,7 +224,6 @@ class FullRoundTrip(unittest.TestCase):
             'orbit-num-rank': '2',
             'orbit-config-density': '16',
             'orbit-freq-level': '0',
-            'orbit-lp5-freq-set': '6400',
             'orbit-reboot-with-mrw': '0',
             'orbit-rfm-en': '0',
             'orbit-dsm-en': '1',
@@ -271,7 +268,7 @@ class FullRoundTrip(unittest.TestCase):
         self.assertEqual(orbit['omc_channel'], 2)
         self.assertEqual(orbit['timingtable_size'], 4)
         self.assertEqual(orbit['dram_t_ck'], 1256)  # 6400 set level 0
-        self.assertEqual(list(orbit['dfs_lvl_t_ck']), [1428, 1672, 2512])
+        self.assertEqual(list(orbit['dfs_lvl_t_ck']), [1672, 2512, 5000])
         self.assertEqual(int(orbit['mrr_byte_lane'], 16), 0xFF)
 
         # byte mode / mixed inferred from chip geometry
@@ -293,7 +290,7 @@ class IndividualFields(unittest.TestCase):
         ('lpddr5', {'two-channel': '1'}),
         ('lpddr5', {'orbit-default-ch': '1'}),
         ('lpddr5', {'orbit-freq-level': '2'}),
-        ('lpddr5', {'orbit-freq-level': '1', 'orbit-lp5-freq-set': '6400'}),
+        ('lpddr5', {'orbit-freq-level': '4'}),
         ('lpddr5', {'orbit-byte-mode': '1'}),
         ('lpddr5', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
         ('lpddr5', {'orbit-phy-odt': '9'}),
@@ -331,12 +328,17 @@ class IndividualFields(unittest.TestCase):
                     actual = orbit[field]
                     if isinstance(actual, str):
                         actual = int(actual, 16)
-                    self.assertEqual(actual, int(p[gui_name]),
+                    expected = int(p[gui_name])
+                    if field == 'periodic_training_period':
+                        expected &= 0xFFFF  # uint16 struct field
+                    self.assertEqual(actual, expected,
                                      '%s -> %s' % (gui_name, field))
 
                 if 'orbit-freq-level' in overrides:
                     level = int(overrides['orbit-freq-level'])
-                    self.assertEqual(orbit['timingtable_size'], 4 - level)
+                    self.assertEqual(
+                        orbit['timingtable_size'],
+                        len(level_table(dram_type, level)))
                     self.assertEqual(
                         list(orbit['dfs_lvl_t_ck']),
                         [int(p['dfs-lvl-t-ck-%d' % i]) for i in range(3)])

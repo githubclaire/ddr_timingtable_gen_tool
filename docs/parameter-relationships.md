@@ -1,0 +1,382 @@
+# DDR 参数关系、SCP-firmware 传递链路与约束分析
+
+> 适用仓库：`ddr_timingtable_gen_tool`
+> 同步基准：`SCP-firmware/product/arise2/module/arise2_omc/include/ddr_config.h`（2026-12-29）、`build/Arise2_soc.mk`、`build/scp.mk`、`orbit_init.c`、`mod_arise2_omc.c`
+> 本文对应 GUI 的 **Memory Topology**、**Frequency Plan**、**Timing/Option** 等参数，说明它们之间的依赖关系、→ `SCP-firmware` 的参数传递路径，以及来自 spec 和代码的约束。
+>
+> 客户自定义颗粒的场景需求、容量/1ch 限制与改动计划见 [customer-customization-plan.md](customer-customization-plan.md)。
+
+---
+
+## 1. 总览：一份 4 KiB 镜像的组成
+
+生成器的最终产物是每个 DRAM 类型一份 **4096 字节（4 KiB）** 镜像：
+
+```text
+0x000 ~ 0x7FF : timing table（LP4 最多 6 条 / LP5 最多 5 条）
+0x800 ~       : orbit_config prefix（到 region_end / prbs_result 之前）
+                单通道 360 B（0x168）
+                双通道 408 B（0x198）
+剩余部分      : 0 填充
+```
+
+`timing table` 里的每一条 `struct timing_param` 描述**一个频率点**；`orbit_config` 描述**主频/DFS 档位、拓扑、通道、训练、功耗和时序控制**。两者通过 `t_ck` 精确值关联。
+
+```mermaid
+flowchart LR
+    subgraph GUI["GUI / CLI / JSON 参数"]
+        TOPO["Memory Topology<br/>density / byte_mode / ranks / mixed<br/>two_channel / default_ch / freq_level"]
+        FREQ["Frequency Plan<br/>Periods (tWCK / tCK)<br/>DFS levels"]
+        OPT["Timing & Power 参数<br/>*-upto / wck 窗口 / 训练 / ZQ"]
+    end
+
+    subgraph TIMING["timing 生成链路"]
+        CALC["GenTimingParam.calculate()<br/>逐 period 计算"]
+        TBL["timing table<br/>0x000..0x7FF"]
+    end
+
+    subgraph ORBIT["orbit_config 生成链路"]
+        INIT["ddr_config_init() / ddr_config.h<br/>t_ck_set + topology + defaults"]
+        OCFG["orbit_config prefix<br/>0x800.."]
+    end
+
+    TOPO --> INIT
+    OPT --> CALC
+    FREQ -->|"periods"| CALC
+    FREQ -->|"freq_level -> dram_t_ck / dfs_lvl_t_ck"| INIT
+    CALC --> TBL
+    INIT --> OCFG
+    TBL --> IMG["ddr_timing_table.bin (4 KiB)"]
+    OCFG --> IMG
+```
+
+### 1.1 两个入口、同一条数据链
+
+本仓库内部有两条等价路径：
+
+```text
+路径 A（GUI / 新版 CLI）:
+  GUI form / CLI args
+    -> gen_timing_params
+       -> GenTimingParam.calculate()  -> timing table (0x000)
+       -> ddr_config_init()           -> orbit_config prefix (0x800)
+    -> ddr_timing_table.bin (4 KiB)
+
+路径 B（SCP-firmware 原有构建流程）:
+  build/scp.mk
+    -> gen_timing_params ...        -> timing_table.bin
+    -> gen_ddr_config ...           -> ddr_config.bin
+    -> dd 合成 4 KiB 文件（0x000 放 timing，0x800 放 orbit）
+    -> ddr_timing_table_lpddr4.bin / _lpddr5.bin
+```
+
+两条路径必须产生**字节一致**的结果，仓库用 `tests/test_c_python_parity.py`、`tests/test_build_scp_parity.py` 和 `tests/test_original_toolchain_compare.py` 固化为回归门禁。
+
+---
+
+## 2. SCP-firmware → 生成器的参数传递关系
+
+### 2.1 总链路图
+
+```mermaid
+flowchart TD
+    MK["build/scp.mk"] --> FL["DDR_FREQ_LEVEL (0..4)"]
+    MK --> TC["DDR_TWO_CHANNEL (0/1)"]
+    MK --> DC["DDR_DEFAULT_CH (0/1)"]
+    MK --> DT["DRAM_TYPE_LPDDR4=2 / LPDDR5=1"]
+    MK --> OT["其它构建宏<br/>TARGET_MACHINE / SPHY_V9R8_EMUL / ..."]
+
+    FL --> FQ["TIMING_FREQS_DDR4 / TIMING_FREQS_DDR5<br/>(tWCK 或 tCK 列表)"]
+    DT --> AK["TIMING_TABLE_GEN_ARGS_DDR4/5<br/>timing 阈值与特性开关"]
+    FQ --> G1["gen_timing_params ..."]
+    AK --> G1
+    G1 --> T1["timing_table.bin<br/>0x000..0x7FF"]
+
+    DT --> G2["gen_ddr_config <machine> <release> <dram_type> <two_ch> <freq_level> <default_ch>"]
+    TC --> G2
+    FL --> G2
+    DC --> G2
+    G2 --> C1["编译 ddr_config_bin.c<br/>+ ddr_config.h.template"]
+    C1 --> T2["ddr_config.bin<br/>orbit_config prefix"]
+    T2 -->|"dd seek=0x800"| IMG["4 KiB ddr_timing_table_<dram>.bin"]
+    T1 -->|"dd seek=0x000"| IMG
+    IMG --> PK["pack_configs merge<br/>按 DRAM_TYPE 选择默认镜像"]
+    PK --> SCP["SCP bl2 / OMC 固件"]
+```
+
+### 2.2 构建变量到生成器/固件字段的映射
+
+| SCP-firmware 输入 | `scp.mk` 中的使用 | 生成器入口 | 写入 `orbit_config` / timing 的字段 | 固件侧消费者 |
+|---|---|---|---|---|
+| `DDR_FREQ_LEVEL`（0..4） | `ifeq` 选择 `TIMING_FREQS_DDR5/DDR4`；并作为 `gen_ddr_config` 第 5 个参数和 `-DDDR_FREQ_LEVEL` | `--orbit-freq-level` / `ddr_config_init(ddr_freq_level=...)` | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | `orbit_init()` 按精确 `t_ck` 查 timing 行；`mod_arise2_omc.c` 的 `ddr_t_ck_rate_map[]` |
+| `DRAM_TYPE_LPDDR4=2` / `DRAM_TYPE_LPDDR5=1` | `-DDDR_TYPE=...` 编译 `arise2_omc.h`/`ddr_config.h`；选择 `gen_timing_params` 的 `--dram-type` | `--dram-type lpddr4/lpddr5` | LP5 额外字段（`lp5_mr*`、`zq_bg_mode` 等）、`bg_intr_size`、`phy/omc_freq_ratio`、timing entry 布局 | 运行时按 `DRAM_TYPE_LPDDR4/5` 编译分支 |
+| `DDR_TWO_CHANNEL`（0/1） | `gen_ddr_config` 第 4 个参数；`-DDDR_TWO_CHANNEL` 同时传给 SCP 固件 | `--two-channel` / `two_channel=True` | `region_start/end` 地址减半、`omc_channel=2`、`base_addr_id[0..3]`、结构体数组长度 `NUM_OF_OMC/PHY=4`、prefix 408 B | `mod_arise2_omc.c` 通道数、固件结构布局 |
+| `DDR_DEFAULT_CH`（0/1） | `gen_ddr_config` 第 6 个参数；`-DDDR_DEFAULT_CH` | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、对应 `base_addr`/`phy_base_addr` 选择 OMC0 或 OMC1 地址；双通道时被忽略 | 单通道启动时使用哪个 OMC/PHY |
+| `DRAM_TYPE` 选择结果（merge 默认） | `pack_configs ... --default timing_table_<DDR_TYPE>` | — | 选择 `lpddr4` 或 `lpddr5` 那一份 4 KiB 镜像 | SCP/芯片侧当前板卡 DDR 类型 |
+| `SPHY_V9R8_EMUL` / `TARGET_MACHINE` | 特定机器追加 `--emulation` 等 | `--emulation` | 影响 PHY timing 参数（如 rd_pre_type 强制 0） | PHY 训练/寄存器配置 |
+| `TARGET_DDRSIZE` | `Arise2_soc.mk` 由 `DDR_DENSITY_GB/DDR_NUM_RANK/DDR_MIXED/DDR_TWO_CHANNEL/DDR_DQ_WIDTH` 推导（可显式覆盖） | `--target-ddr-size` → `gen_ddr_config -DTARGET_DDRSIZE=...` | 决定 `orbit_config.region_start/region_end/num_of_region`（以及固件编译期容量/内存映射） | `mod_arise2_omc.c`、`system_mmap.h`、`orbit_init.c` |
+| `DDR_DENSITY_GB` / `DDR_NUM_RANK` / `DDR_MIXED` / `DDR_DQ_WIDTH` / `DDR_BYTE_MODE` | `Arise2_soc.mk` 默认 16 / 1 / 0 / 16 / 0 | 传给 `gen_timing_params --dq-width` 和 `gen_ddr_config --density/--num-rank/--mixed/--dq-width/--byte-mode` | 决定 timing 几何输入、`orbit_config.chip[]`、`dq_width`、`mrr_byte_lane`、容量与 region | `orbit_config` 生成路径/SCP 运行期读取对应字段 |
+| 无直接 SCP 变量 | `gen_timing_params` 的 timing 特性阈值 | `--write-odt-upto` 等 | 每条 timing entry 的 `write_odt`、`read_dbi`、`wck_ratio` 等字段 | PHY/OMC 训练与时序控制 |
+
+### 2.3 SCP-firmware 中固定传入的 timing 参数
+
+`build/scp.mk` 中 `TIMING_TABLE_GEN_ARGS_DDR5/4` 的当前基准（会随 SCP 更新）：
+
+```text
+DDR5:
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width $(DDR_DQ_WIDTH)   # 默认 16
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000
+  --write-lecc-upto 625 --read-lecc-upto 625 --write-odt-upto 10000
+  --cpipe-depth 1 --dpipe-depth 1
+  --omc-freq-ratio 1 --phy-freq-ratio 1
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630
+  $(TIMING_FREQS_DDR5)
+
+DDR4:
+  --dram-type lpddr4 --phy-name sphy-v9r8 --speed-bin 4266 --dq-width $(DDR_DQ_WIDTH)   # 默认 16
+  --wdqs-ctrl-mode 1 --wire-length 10 --read-dbi-upto 10000
+  --write-dbi-upto 10000 --write-odt-upto 1250
+  --cpipe-depth 1 --dpipe-depth 1
+  --txsr-as-1st-ed --variable-trrd
+  $(TIMING_FREQS_DDR4)
+```
+
+注意：LP4 的 `--write-odt-upto 1250` 会被 `gen_timing_params` 在解析阶段钳位为 **1249**（`write_odt_upto > 1249` 分支）。
+
+### 2.4 SCP-firmware `DDR_FREQ_LEVEL` 与 `TIMING_FREQS_*`
+
+| `DDR_FREQ_LEVEL` | `TIMING_FREQS_DDR5`（tWCK） | `TIMING_FREQS_DDR4`（tCK） |
+|---:|---|---|
+| 0 | `314 418 628 2500` | `471 938 1631 2500` |
+| 1 | `333 418 628 2500` | `471 938 1631 2500` |
+| 2 | `364 418 628 2500` | `938 1631 2500` |
+| 3 | `418 628 2500` | `1631 2500` |
+| 4 | `628 2500` | `2500` |
+
+这些列表必须与 `ddr_config.h` 的 `t_ck_set` **保持 lockstep**：timing table 的行和 orbit_config 的 `dram_t_ck`/`dfs_lvl_t_ck` 按**精确 `t_ck` 值**匹配，不能只靠顺序。
+
+---
+
+## 3. Freq Level 与 `dram_t_ck` 的关系（重点）
+
+### 3.1 定义与公式
+
+- `Freq Level`（`DDR_FREQ_LEVEL`）是**构建选择器**，本身**不是** `orbit_config` 结构体字段。
+- `dram_t_ck` 是 `orbit_config` 字段，表示**主频/启动频率的内部 `tCK`（ps）**。
+- `dfs_lvl_t_ck[0..2]` 是主频以下的 DFS 档位，空槽为 `0`。
+- `timingtable_size` 是该 level 对应频率集合的条目数（1..4）。
+
+```text
+Freq Level ──查 ddr_config.h 的 t_ck_set──►
+    t_ck_set[0]       = dram_t_ck
+    t_ck_set[1..N-1]  = dfs_lvl_t_ck[0..N-2]
+    N                 = timingtable_size
+```
+
+### 3.2 精确映射表
+
+| DRAM | Level | 主频产品名 | 内部 `dram_t_ck` | `dfs_lvl_t_ck` | `timingtable_size` |
+|---|---:|---:|---:|---|---:|
+| LPDDR5 | 0 | 6400 | 1256 | 1672, 2512, 5000 | 4 |
+| LPDDR5 | 1 | 6000 | 1332 | 1672, 2512, 5000 | 4 |
+| LPDDR5 | 2 | 5500 | 1456 | 1672, 2512, 5000 | 4 |
+| LPDDR5 | 3 | 4800 | 1672 | 2512, 5000 | 3 |
+| LPDDR5 | 4 | 3200 | 2512 | 5000 | 2 |
+| LPDDR4 | 0 | 4246 | 471 | 938, 1631, 2500 | 4 |
+| LPDDR4 | 1 | 4246 | 471 | 938, 1631, 2500 | 4 |
+| LPDDR4 | 2 | 2133 | 938 | 1631, 2500 | 3 |
+| LPDDR4 | 3 | 1226 | 1631 | 2500 | 2 |
+| LPDDR4 | 4 | 800 | 2500 | 0, 0, 0 | 1 |
+
+> 上表产品名按 `mod_arise2_omc.c` 的 `dram_t_ck` 映射：LP4 471→4246、938→2133、1631→1226、2500→800；LP5 1256→6400、1332→6000、1456→5500、1672→4800、2512→3200。产品名 6400/5500 对应 PLL 实际约 6368/5496 MHz（见 `ddr_config.h` 注释）。
+
+### 3.3 LPDDR5 tWCK → tCK 换算
+
+`GenTimingParam.calculate()`：
+
+```python
+if dram_type == 'lpddr5':
+    wck_1to4 = (wck_1to4_upto >= tWCK)
+    data_freq_ratio = 4 if wck_1to4 else 2
+    t_ck = tWCK * data_freq_ratio
+else:
+    t_ck = tCK
+```
+
+因此：
+- LP5 `period 314` + `wck_1to4_upto >= 314` → `tCK = 1256` → 对应 level 0 的 `dram_t_ck`。
+- LP5 level 4 需要 tWCK 628 得到 2512；SCP 构建使用 `--wck-1to4-upto 630`，故 628 仍按 ×4；若把阈值降到 625，628 会按 ×2 得到 1256，**无法匹配** level 4 的 `dram_t_ck=2512`。
+- LP5 慢点 `2500` 超过 1:4 上限，按 ×2 得到 5000（800M 档位）。
+
+### 3.4 GUI / 二进制解析中的推导规则
+
+- GUI 的 `Freq Level` 下拉框值 0..4 对应上表；修改时会自动刷新 `DFS Levels` 输入框，但**不会改写 Periods**。
+- 生成时 GUI 将 `dfs_lvl_t_ck` 放进 JSON override；若用户手动改过 DFS，会覆盖 level 默认 DFS，因此必须保证这些 tCK 仍在 timing table 中。
+- 解析已有二进制时 `gui.py::_derive_freq_level()` 从 `dram_t_ck` 反查：
+  - LP5: `{1256:0, 1332:1, 1456:2, 1672:3, 2512:4}`
+  - LP4: `{471:0, 938:2, 1631:3, 2500:4}`（level 0/1 二进制完全相同，无法区分，通常报 0）
+- `orbit_init()` / `orbit_dfs()` 用精确 `t_ck == cfg->dram_t_ck` / `t_ck == cfg->dfs_lvl_t_ck[i]` 查表；查不到返回 `ORBIT_ERR_NO_DRAM_FREQUENCY`。
+
+---
+
+## 4. GUI 各参数之间的关系
+
+### 4.1 Memory Topology
+
+| GUI 参数 | 对应 CLI / JSON 字段 | `orbit_config` 字段/影响 | 依赖/约束 |
+|---|---|---|---|
+| Density (Gb) | `--orbit-config-density` / `density` | `density`、`density_code`、`chip[i].size/num_row` | LP4 GUI 可选 2/3/4/6/8/12/16；LP5 可选 2/3/4/6/8/12/16/24/32（完整密度数组 LP5 还含 1）。位置码：LP4 16→6，LP5 16→7 |
+| Byte Mode | `--orbit-byte-mode` / `byte_mode` | 影响 `orbit_update_chips()`：x8 时 `chip[i].num_row + 1` | 当前 CLI 的 `--dq-width` 会同时传给 timing 与 orbit_config；硬件上仍应保持 `byte_mode=x8 ↔ dq_width=8`、`x16 ↔ dq_width=16` 语义一致（尚未强制联动校验） |
+| Ranks | `--orbit-num-rank` / `num_rank` | `num_rank`、循环填充 `chip[0..num_rank-1]` | 仅 1 或 2；只有 rank=2 时 rank interleaving / mixed 才有实际意义 |
+| Default OMC (1ch) | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、`base_addr`、`phy_base_addr` 选择 OMC0/OMC1 | **Dual Channel 打开时被覆盖/忽略** |
+| Freq Level | `--orbit-freq-level` / `ddr_freq_level` | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size`；LP4 还影响 `lpddr4_rpre`（`dram_t_ck > 937` 时 1） | 0..4；必须与 Periods 的 tCK 匹配 |
+| Dual Channel | `--two-channel` / `two_channel` | `omc_channel=2`、4 组 base addr、region `/=2`、结构数组长度翻倍、prefix 360→408 B | 与 Ranks 独立；打开时 Default OMC 不生效；`region /=2` 只对启用的 region 生效（region1 禁用时保持 0） |
+| Mixed Mode | `--orbit-mixed` / `mixed` | 仅 num_rank=2 时：rank1 的 `density *= 2` 后计算 `num_row` 和 `chip[1].size`；容量推导 rank_factor=3 | Ranks=1 时无效果；不改变 timing/频率表；仍只支持 2× 规则 |
+
+#### `orbit_update_chips()` 几何约束
+
+- `chip[i].num_col = 10`、`chip[i].num_bg = 0`
+- LP4：`num_bank = 3`；`density` 2→row14，3/4→15，6/8→16，12/16→17（x8 再加 1）
+- LP5：`num_bank = 4`；`density` 2→13，3/4→14，6/8→15，12/16→16，24/32→17（x8 再加 1）
+- `chip[i].size = rank_effective_density * ctrl_dq_width / dq_width`（`ctrl_dq_width=16`；rank1 在 mixed 模式下 `rank_effective_density = 2 × density`）
+- **Dual Channel ≠ Ranks**：前者是 OMC 通道数，后者是每个通道的 rank 数；两者互不替代，也不改变 timing table 条数。
+- **Region/容量**：`TARGET_DDRSIZE = 128 × chip[i].size基础 × NUM_OF_OMC × rank_factor`（MB）；`region0` 固定 2GiB（总容量 `<=2GiB` 时取总容量并只启用 `region0`）；总容量 `>2GiB` 时 `region1` 大小 = `TARGET_DDRSIZE - 2GiB`；2ch 时对启用的 region 地址 `/=2`。
+
+### 4.2 Frequency Plan
+
+| GUI 参数 | CLI / JSON | 影响 | 约束 |
+|---|---|---|---|
+| Periods (tCK/tWCK) | 位置参数 `periods` | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小） |
+| DFS Levels 0..2 | JSON `dfs_lvl_t_ck[]` | orbit `dfs_lvl_t_ck[0..2]` | 必须严格慢于主频且每个值都存在于 timing table 的 `t_ck` 中；未使用槽位为 0 |
+
+#### Periods 与 Feature 阈值的关系（逐 period 判定）
+
+代码在 `GenTimingParam.calculate()` 中对每个 period（LP5 转换前是 tWCK）判定：
+
+| 条件 | 结果字段 | 判定式（`t` = 当前 period，LP5 为 tWCK） | 备注 |
+|---|---|---|---|
+| `write-odt-upto` | `write_odt` | `write_odt_upto >= t` | LP4 上限钳位 1249（SCP 传 1250 被改为 1249） |
+| `read-dbi-upto` | `read_dbi` | `read_dbi_upto >= t` | LP5 若 `read_lecc` 同时为真，`update()` 会把 `read_dbi=0` |
+| `write-dbi-upto` | `write_dbi` | `write_dbi_upto >= t` | |
+| `read-lecc-upto` | `read_lecc` / `read_link_parity` | `read_lecc_upto > t`（严格 >） | LP5 only；同时选择 `memcfgs_map[0]` |
+| `write-lecc-upto` | `write_lecc` / `write_link_parity` | `write_lecc_upto > t`（严格 >） | LP5 only |
+| `rpste-upto` / `wpste-upto` | `rpste` / `wpste` | `rpste_upto >= t` / `wpste_upto >= t` | 写 post-amble |
+| `nt-odt-upto` | `nt_odt` | `nt_odt_upto >= t` | LP5 only |
+| `bg-mode-upto` | `bg_mode` | `bg_mode_upto >= t` | LP5 bank-group mode |
+| `wck-1to4-upto` | `wck_ratio` / `data_freq_ratio` | `wck_1to4_upto >= t` → ratio=4，否则=2 | LP5 only；决定 `tCK=tWCK*ratio` |
+| `wck-hf-upto` | `wck_fm`（`wck_fm`） | `wck_hf_upto >= t` | LP5 high-frequency mode |
+| `wck-always-on-from/upto` | `wck_on` | `from_eff >= t` 且 `upto_eff <= t`；`0` 映射为 `1e6` | 语义为 `[wck_always_on_upto, wck_always_on_from]`；与字段名直觉相反 |
+| `wck-pst1/2-upto` | `wck_pst` | `pst2_upto >= t` → 2；否则 `pst1_upto >= t` → 1；否则 0 | 约束 `pst2_upto <= pst1_upto`，否则会从 0 直接跳到 2 |
+| `rdqs-pst1/2-upto` | `rdqs_pst` | 同上（RDQS） | 约束 `rdqs_pst2_upto <= rdqs_pst1_upto` |
+| `geardown-upto` | `geardown_mode` | `geardown_upto >= t` | 通用 |
+
+> `wck_pst` 的优先级：代码先判断 `wck_pst2_upto >= t`，再判断 `wck_pst1_upto >= t`；因此必须保证 `wck_pst2_upto <= wck_pst1_upto`。
+
+---
+
+## 5. Spec/Code 约束关系
+
+### 5.1 Timing table 容量与布局
+
+| 项目 | LPDDR4 | LPDDR5 | 来源 |
+|---|---:|---:|---|
+| `struct timing_param` 大小 | 0x128 (296 B) | 0x15C (348 B) | `arise2_omc.h` / `orbit_config.py` |
+| timing 区 0x000..0x7FF 最大条目 | 6 | 5 | `0x800 / entry_size` |
+| 密度数组个数 | 7 | 10 | LP4 `[2,3,4,6,8,12,16]`；LP5 `[1,2,3,4,6,8,12,16,24,32]` |
+| 每行开头字段 | `freq`, `t_ck`, `timing_zqcal` | 同左 | `timing_param` 定义 |
+| tCK 与输入 period | `t_ck = period` | `t_ck = period * wck_ratio` | `GenTimingParam.calculate()` |
+
+### 5.2 LPDDR4 周期约束（spec / memcfg 表）
+
+- `periods` 必须落在 memcfg 支持范围内；GUI 保守范围 **468–5000 ps**。
+- `lpddr4_config.py` 的 `memcfgs` 分界（从慢到快边界）：
+  - `Boundary` 上限覆盖 100000/3750/1875/1250/938/750/625/535/468 ps。
+  - `search_memcfgs(t_ck)` 使用 `lower.t_ck > t_ck >= upper.t_ck`，超出范围抛 `invalid target clock period`。
+- `write-odt-upto` 超过 **1249 ps** 会被后端强制改为 **1249**（源码打印提示为 1250，但实际赋值 1249）。
+- `speed-bin`：`lpddr4_config.py` 中 `<4266` 时 `tRRD=10ns/FAW=40ns`，否则 `7.5ns/30ns`；`--variable-trrd` 在 `t_ck >= 535` 时切回 10/40。
+
+### 5.3 LPDDR5 周期约束（memcfg + WCK 规则）
+
+`lpddr5_config.py` 有 3 张 memcfg 表，由 `read_lecc` 和 `data_freq_ratio` 选择：
+
+| 条件 | memcfg 表 | 内部 tCK 有效范围 | 对应 tWCK 范围（GUI 计算） |
+|---|---|---:|---:|
+| `read_lecc=1`, ratio=4 | `memcfgs_map[0]` | 938..2499 ps | 235..624 ps |
+| `read_lecc=1`, ratio=2 | `memcfgs_map[0]` | 938..2499 ps | 469..1249 ps |
+| `read_lecc=0`, ratio=2 | `memcfgs_map[1]` | 1250..9999 ps | 625..4999 ps |
+| `read_lecc=0`, ratio=4 | `memcfgs_map[2]` | 938..19999 ps | 235..4999 ps |
+
+对应 GUI `lp5PeriodBounds()` 的实现：
+
+```text
+wck_1to4  = (wck_1to4_upto >= tWCK)
+ratio     = wck_1to4 ? 4 : 2
+read_lecc = (read_lecc_upto > tWCK)   # 严格大于
+bounds:
+  read_lecc=1 -> [ceil(938/ratio), floor(2499/ratio)]
+  read_lecc=0 && ratio=2 -> [625, 4999]
+  read_lecc=0 && ratio=4 -> [235, 4999]
+```
+
+其他 LP5 约束：
+- `wck_1to4_upto` 决定 ratio；SCP 当前使用 630，因此 628 ps 仍按 4:1，2500 ps 按 2:1。
+- `wck-always-on` 在代码中是有效区间 `[upto_eff, from_eff]`，0 表示无界 `1e6`；SCP 传 `from=0, upto=630`，因此实际覆盖 `tWCK >= 630`（慢点 2500 会启用 always-on）。
+- SPHY-V9R8 GUI 侧额外检查：当 `t >= 1250`（WCK 1:4）或 `t >= 1836`（WCK 1:2）时必须处于 always-on 窗口内；不满足会阻止生成。
+- `write_lecc` / `read_lecc` 使用严格大于 `>`；SCP 的 `--write-lecc-upto 625 --read-lecc-upto 625` 使 628 ps 不启用 LECC。
+- `wck_pst`、`rdqs_pst` 必须满足 `pst2_upto <= pst1_upto`，否则区间会出现 0→2 的跳变。
+
+### 5.4 `orbit_config` 默认值与位宽约束（2026-12-24 同步）
+
+| 字段 | 默认值 | 来源/约束 |
+|---|---:|---|
+| `zq_calibration_period` | 160000 us | 固件注释：硬件计数上限约 160000 us（虽结构为 uint32） |
+| `periodic_training_period` | 164000 us | **结构为 uint16**，写入二进制时截断为 `164000 & 0xffff = 32928` |
+| `dynamic_self_refresh_threshold` | 32768 | 16-bit 硬件阈值，最大 65535；进入 SR 的 ACLK 周期阈值 |
+| `dynamic_power_down_threshold` | 65535 | 16-bit 硬件阈值；`>= self_refresh_threshold` 时强制组合模式（PD from SR） |
+| `regional_clock_gating` / `dram_clock_gating` / `phy_clock_gating` | 0 / 0 / 0 | 新默认均为禁用 |
+| LP5 `bg_intr_size` | `PAGE_SIZE_16` (2) | LP4 为 `BG_NOINT` (0) |
+| `default_ch` vs `two_channel` | 单通道时生效 | 双通道分支优先，忽略 default_ch |
+| `density` / `density_code` | 16 → LP4 code 6 / LP5 code 7 | 位置编码表，不是通用幂次编码 |
+| `dq_width` / `mrr_byte_lane` | 16 / 0x55 | dq_width 32→0x11，8→0xFF，否则 0x55；`byte_mode` 与 dq_width 由代码分别处理，硬件上应匹配 |
+| 结构/镜像尺寸 | 单通道 360 B prefix，双通道 408 B prefix | 完整 ctypes 结构 single 3112 B / dual 5912 B；镜像只序列化到 `region_end` 前，并将整份镜像补齐到 4 KiB |
+| `num_of_region` / `region_start/end` | 2ch 8GB：`num_of_region=2`、`region_end=[0x7FFFFFFF,0x4FFFFFFFF]`（存储值，已 `/2`） | `>2GB` 两 region（region0=2GB，region1=总容量-2GB）；`<=2GB` 单 region0、region1 清零；2ch 地址 `/2`；`TARGET_DDRSIZE` 可由 `--target-ddr-size` 指定，否则按 density/rank/channel/dq_width 推导 |
+
+### 5.5 Timing 计算的 JEDEC/几何约束
+
+`--check-jedec` 会调用 `jedec_limits.py::check_config()`，当前只校验表中列出的关键 `Timing(min_ns, min_nck,...)`：
+- LP4：`t_rppb`, `t_rpab`, `t_rcd`, `t_ras`, `t_rtp`, `t_cke`, `t_xp`, `t_mrw`, `t_mod`, `t_zqcl`
+- LP5：`t_rppb`, `t_rpab`, `t_rcd`, `t_ras`, `t_xp`（保守基线）
+- 判定规则：配置的 `min_ns < JEDEC min_ns` 或 `min_nck < JEDEC min_nck` → error（过松违规）；比 JEDEC 更严格 → warn。
+- Timing 计算公式：`calc_ceil((min_ns*1000 + t_ck*add_tck)/t_ck)` 且不低于 `min_nck`，再由 PHY 相关 adjustment（`sphy_v9r8_config.py`，按 DFS level 查表）修正最终 cycles；因此 `period`、`speed-bin`、`dq-width`、`byte_mode`、ratio 和特性阈值都会影响最终 pipeline timing 字段。
+
+---
+
+## 6. 参数联动检查清单（生成前自检）
+
+1. **Freq Level 与 Periods 对齐**：`Periods` 转换后的内部 `t_ck` 必须包含 `dram_t_ck` 及 `dfs_lvl_t_ck[]` 中所有非零值，且 `timingtable_size` 不超过 4。
+2. **LP5 ratio 对齐**：`wck_1to4_upto` 必须覆盖期望按 4:1 转换的 period（如 SCP 的 628 ps 需要 `>=628`，当前 SCP 用 630）；否则 period*2 会得到错误的 `t_ck`。
+3. **memcfg 边界**：LP5 每个 period 按 `lp5PeriodBounds()` 校验；LP4 用 468..5000 ps；越界会在 `search_memcfgs()` 抛异常或造成无法启动。
+4. **PST 层级**：`wck_pst2_upto <= wck_pst1_upto`，`rdqs_pst2_upto <= rdqs_pst1_upto`。
+5. **WCK always-on**：LP5 周期在阈值以上时检查窗口 `[upto, from]` 覆盖该 period（注意 0=1e6 的 unbounded 语义）。
+6. **拓扑一致性**：`Ranks=1` 时 Mixed 无效；Dual Channel 打开时 Default OMC 选择被忽略；`orbit-byte-mode` 应与 `dq-width` 的 x8/x16 语义一致；`TARGET_DDRSIZE` 默认由 topology 推导并经 `--target-ddr-size` 与 `gen_ddr_config -DTARGET_DDRSIZE` 传入，需与整机内存布局一致。
+7. **容量/Region**：`>2GB` 为双 region（高区=`TARGET_DDRSIZE-2GB`），`<=2GB` 为单 region0（region1=0）；2ch 时启用 region 地址 `/2`。完整 `<2GB` 启动链需额外低容量内存布局改造，当前只完成生成侧/`system_mmap.h` 适配。
+8. **镜像拼接**：`gen_ddr_config` 写入的 orbit prefix 位于 `0x800`，长度 360/408 B；`timing_table.bin` 超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
+9. **字段宽度**：`periodic_training_period` 存 uint16，输入 164000 在二进制中读回为 32928；这不是解析错误，而是结构体宽度决定的截断。
+
+---
+
+## 7. 快速参考：文件与函数对应
+
+| 内容 | 文件/函数 |
+|---|---|
+| CLI 参数定义、orbit 默认值与 CLI→JSON 映射 | `gen_timing_params::parse_args()` / `generate_orbit_config_bin()` |
+| Timing 逐 period 计算与阈值判定 | `gen_timing_params::GenTimingParam.calculate()` |
+| LPDDR4/LPDDR5 memcfg 表与 timing 公式 | `lpddr4_config.py` / `lpddr5_config.py` / `dram_config.py` / `timing.py` |
+| PHY 调整表 | `sphy_v9r8_config.py` |
+| Orbit 结构与 density 编码 | `orbit_config.py` / `orbit_tables.py` |
+| Orbit 默认值/freq level 表/容量推导 | `ddr_config_init.py`（`calculate_target_ddr_size_mb()` / `target_ddr_size_mb`） |
+| C 侧参考实现/模板 | `ddr_config.h.template` / `ddr_config_bin.c` / `gen_ddr_config`（支持 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size`） |
+| GUI 参数收集、预览、解析 | `gui.py` / `templates/gui.html` |
+| 与 SCP 参数/原始工具链一致性测试 | `tests/test_build_scp_parity.py` / `tests/test_original_toolchain_compare.py` |
+| C/Python 字节一致性、布局、解析 | `tests/test_c_python_parity.py` / `tests/test_struct_layout.sh` / `tests/test_timing_parse_compare.py` |
+| SCP-firmware 源头 | `SCP-firmware/product/arise2/module/arise2_omc/include/ddr_config.h`、`build/scp.mk`、`orbit_init.c`、`mod_arise2_omc.c` |

@@ -35,7 +35,7 @@ LP5_ARGS = [
 ]
 
 LP5_EXPECTED_SHA256 = \
-    "4f08f34b95438fccb2c60595618bf10f6feed0ab959af791721793e2a0638e66"
+    "726382c065bbd15d1b9c026b4cac11cdc666c79dc1c873768b50ce1fe771af17"
 LP5_ENTRY_SIZE = 0x15C
 # t_ck is stored in hardware units (not the CLI period — LP5 converts);
 # these are the values actually written to each entry's +0x4 slot.

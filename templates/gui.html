@@ -988,19 +988,13 @@
                                 </select>
                             </div>
                             <div class="field">
-                                <label title="DDR_FREQ_LEVEL drops N fastest timing points; boot clock comes from the frequency table">Freq Level</label>
+                                <label title="DDR_FREQ_LEVEL selects the boot/DFS timing set: LP5 0=6400, 1=6000, 2=5500, 3=4800, 4=3200; LP4 0/1=4266 max set through 4=3200">Freq Level</label>
                                 <select name="orbit-freq-level" id="orbit-freq-level" onchange="updateDfsLevelDefaults()">
-                                    <option value="0" selected>0 (all 4 points)</option>
-                                    <option value="1">1 (drop fastest)</option>
-                                    <option value="2">2 (keep 2)</option>
-                                    <option value="3">3 (keep 1)</option>
-                                </select>
-                            </div>
-                            <div class="field lp5-field">
-                                <label title="LPDDR5 boot frequency table compiled into ddr_config.h">LP5 Freq Set</label>
-                                <select name="orbit-lp5-freq-set" id="orbit-lp5-freq-set" onchange="updateDfsLevelDefaults()">
-                                    <option value="6000" selected>max6000 (1332/1428/1672/2512)</option>
-                                    <option value="6400">max6400 (1256/1428/1672/2512)</option>
+                                    <option value="0" selected>0 (LP5 6400 / LP4 max)</option>
+                                    <option value="1">1 (LP5 6000 / LP4 max)</option>
+                                    <option value="2">2 (LP5 5500 / LP4 4800)</option>
+                                    <option value="3">3 (LP5 4800 / LP4 3200)</option>
+                                    <option value="4">4 (LP5 3200 / LP4 3200)</option>
                                 </select>
                             </div>
                             <div class="field checkbox hidden" id="orbit-rank-interleaving-field">
@@ -1038,14 +1032,14 @@
                         <div class="card-body two-col">
                             <div class="field checkbox">
                                 <label class="toggle-switch">
-                                    <input type="checkbox" name="regional-clock-gating" checked>
+                                    <input type="checkbox" name="regional-clock-gating">
                                     <span class="toggle-slider"></span>
                                 </label>
                                 <label>Regional Clock Gating</label>
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch">
-                                    <input type="checkbox" name="dram-clock-gating" checked>
+                                    <input type="checkbox" name="dram-clock-gating">
                                     <span class="toggle-slider"></span>
                                 </label>
                                 <label>DRAM Clock Gating</label>
@@ -1077,7 +1071,7 @@
                             </div>
                             <div class="field" id="dynamic-power-down-threshold-field">
                                 <label>Power Down Threshold</label>
-                                <input type="number" name="dynamic-power-down-threshold" value="2048" min="0" max="1000000">
+                                <input type="number" name="dynamic-power-down-threshold" value="65535" min="0" max="1000000">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch">
@@ -1088,7 +1082,7 @@
                             </div>
                             <div class="field" id="dynamic-self-refresh-threshold-field">
                                 <label>Self-Refresh Threshold</label>
-                                <input type="number" name="dynamic-self-refresh-threshold" value="2048" min="0" max="1000000">
+                                <input type="number" name="dynamic-self-refresh-threshold" value="32768" min="0" max="1000000">
                             </div>
                         </div>
                     </div>
@@ -1154,7 +1148,7 @@
                             </div>
                             <div class="field" id="zq-calibration-period-field">
                                 <label>ZQ Calibration Period</label>
-                                <input type="number" name="zq-calibration-period" value="48000" min="1" max="10000000">
+                                <input type="number" name="zq-calibration-period" value="160000" min="1" max="10000000">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="periodic-training" id="periodic-training-cb" onchange="togglePeriodicTraining()" checked><span class="toggle-slider"></span></label>
@@ -1162,7 +1156,7 @@
                             </div>
                             <div class="field" id="periodic-training-period-field">
                                 <label>Periodic Training Period</label>
-                                <input type="number" name="periodic-training-period" value="50000" min="1" max="10000000">
+                                <input type="number" name="periodic-training-period" value="164000" min="1" max="10000000">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="temp-sensing" id="temp-sensing-cb" onchange="toggleTempSensing()" checked><span class="toggle-slider"></span></label>
@@ -1617,20 +1611,27 @@ function updatePeriodsFromDefaults() {
 
 function updateDfsLevelDefaults() {
     const dramType = getDramType();
-    let t_ck_set;
-    if (dramType === 'lpddr5') {
-        const setSel = document.getElementById('orbit-lp5-freq-set');
-        t_ck_set = (setSel && setSel.value === '6400')
-            ? [1256, 1428, 1672, 2512]
-            : [1332, 1428, 1672, 2512];
-    } else {
-        t_ck_set = [471, 938, 1631, 2500];
-    }
+    const tables = dramType === 'lpddr5'
+        ? {
+            0: [1256, 1672, 2512, 5000],
+            1: [1332, 1672, 2512, 5000],
+            2: [1456, 1672, 2512, 5000],
+            3: [1672, 2512, 5000],
+            4: [2512, 5000],
+        }
+        : {
+            0: [471, 938, 1631, 2500],
+            1: [471, 938, 1631, 2500],
+            2: [938, 1631, 2500],
+            3: [1631, 2500],
+            4: [2500],
+        };
     const levelSel = document.getElementById('orbit-freq-level');
     const level = levelSel ? parseInt(levelSel.value) || 0 : 0;
-    // The boot point is t_ck_set[level]; the remaining slower points fill
-    // dfs_lvl_t_ck.  Slots beyond the selected level stay zero/disabled.
-    const remaining = t_ck_set.slice(level + 1);
+    const t_ck_set = tables[level] || tables[0];
+    // Entry 0 is the boot/main frequency; the remaining slower points fill
+    // dfs_lvl_t_ck.  Unused slots stay zero/disabled.
+    const remaining = t_ck_set.slice(1);
     for (let i = 0; i < 3; i++) {
         const field = document.querySelector(`[name="dfs-lvl-t-ck-${i}"]`);
         if (!field) continue;
@@ -2156,9 +2157,6 @@ function fillGuiFromAnalysis(data) {
         setFieldValue('orbit-mixed', data.orbit.mixed);
         if (data.orbit.freq_level !== null && data.orbit.freq_level !== undefined) {
             setFieldValue('orbit-freq-level', data.orbit.freq_level);
-        }
-        if (data.orbit.lp5_freq_set) {
-            setFieldValue('orbit-lp5-freq-set', data.orbit.lp5_freq_set);
         }
         setCheckboxValue('orbit-rank-interleaving', data.orbit.rank_interleaving);
         setFieldValue('orbit-num-rank', data.orbit.num_rank);

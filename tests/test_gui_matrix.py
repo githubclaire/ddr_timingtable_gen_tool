@@ -17,11 +17,25 @@ sys.path.insert(0, ROOT)
 import gui  # noqa: E402
 from orbit_config import EMMC_CM4_TIME_TB_SIZE  # noqa: E402
 
-LP5_SETS = {
-    '6000': [1332, 1428, 1672, 2512],
-    '6400': [1256, 1428, 1672, 2512],
+LP5_TABLES = {
+    0: [1256, 1672, 2512, 5000],
+    1: [1332, 1672, 2512, 5000],
+    2: [1456, 1672, 2512, 5000],
+    3: [1672, 2512, 5000],
+    4: [2512, 5000],
 }
-LP4_SET = [471, 938, 1631, 2500]
+LP4_TABLES = {
+    0: [471, 938, 1631, 2500],
+    1: [471, 938, 1631, 2500],
+    2: [938, 1631, 2500],
+    3: [1631, 2500],
+    4: [2500],
+}
+
+
+def level_table(dram_type, level):
+    tables = LP5_TABLES if dram_type == 'lpddr5' else LP4_TABLES
+    return list(tables[int(level)])
 
 
 def base_params(dram_type='lpddr4', **overrides):
@@ -50,7 +64,6 @@ def base_params(dram_type='lpddr4', **overrides):
         'orbit-rank-interleaving': '1',
         'orbit-default-ch': '0',
         'orbit-freq-level': '0',
-        'orbit-lp5-freq-set': '6000',
         'orbit-reboot-with-mrw': '1',
         'orbit-rfm-en': '1',
         'orbit-ca-odt': '1',
@@ -69,22 +82,22 @@ def base_params(dram_type='lpddr4', **overrides):
         'reboot-with-training': '1',
         'init-zq-calibration': '1',
         'zq-calibration': '1',
-        'zq-calibration-period': '48000',
+        'zq-calibration-period': '160000',
         'phy-idle-cnt-th': '128',
         'phy-low-power': '0',
         'dynamic-power-down': '1',
-        'dynamic-power-down-threshold': '2048',
+        'dynamic-power-down-threshold': '65535',
         'dynamic-self-refresh': '1',
-        'dynamic-self-refresh-threshold': '2048',
+        'dynamic-self-refresh-threshold': '32768',
         'periodic-training': '1',
-        'periodic-training-period': '50000',
+        'periodic-training-period': '164000',
         'temp-sensing': '1',
         'temp-sensing-period': '32000',
         't-refiab': '3904000',
         't-refipb': '488000',
         't-zqcal': '1000000',
-        'regional-clock-gating': '1',
-        'dram-clock-gating': '1',
+        'regional-clock-gating': '0',
+        'dram-clock-gating': '0',
         'phy-clock-gating': '0',
         'orbit-dsm-en': '0',
         'orbit-zq-bg-mode': '1',
@@ -115,12 +128,11 @@ def base_params(dram_type='lpddr4', **overrides):
 
 
 def _levels(params):
-    set_name = params.get('orbit-lp5-freq-set', '6000')
     dram_type = params['dram-type']
-    table = LP5_SETS[set_name] if dram_type == 'lpddr5' else LP4_SET
     level = int(params.get('orbit-freq-level', '0'))
-    dfs = table[level + 1:] + [0] * (3 - len(table[level + 1:]))
-    return table[level], dfs
+    table = level_table(dram_type, level)
+    dfs = table[1:] + [0] * (3 - len(table[1:]))
+    return table[0], dfs
 
 
 def _expected_rows(dram_type, density, byte_mode, mixed, num_rank):
@@ -185,9 +197,16 @@ def run_case(case, params):
     case.assertEqual(orbit['density'], int(params['orbit-config-density']))
     case.assertEqual(orbit['byte_mode'], int(params['orbit-byte-mode']))
     case.assertEqual(orbit['mixed'], int(params['orbit-mixed']))
-    case.assertEqual(orbit['freq_level'], int(params['orbit-freq-level']))
-    if dram_type == 'lpddr5' and int(params['orbit-freq-level']) == 0:
-        case.assertEqual(orbit['lp5_freq_set'], params['orbit-lp5-freq-set'])
+    level = int(params['orbit-freq-level'])
+    if dram_type == 'lpddr5':
+        case.assertEqual(orbit['freq_level'], level)
+        case.assertEqual(
+            orbit['lp5_freq_set'],
+            {0: '6400', 1: '6000', 2: '5500', 3: '4800', 4: '3200'}[level])
+    else:
+        # LP4 levels 0 and 1 produce identical images; analyzer reports 0.
+        expected_level = 0 if level == 1 else level
+        case.assertEqual(orbit['freq_level'], expected_level)
     case.assertEqual(orbit['num_rank'], int(params['orbit-num-rank']))
     rows = _expected_rows(
         dram_type, int(params['orbit-config-density']),
@@ -206,7 +225,8 @@ def run_case(case, params):
 
     boot, _ = _levels(params)
     case.assertEqual(orbit['dram_t_ck'], boot)
-    case.assertEqual(orbit['timingtable_size'], 4 - int(params['orbit-freq-level']))
+    case.assertEqual(orbit['timingtable_size'],
+                     len(level_table(dram_type, level)))
     case.assertEqual(list(orbit['dfs_lvl_t_ck']), expected_dfs)
 
     for gui_name, field in (
@@ -236,13 +256,13 @@ def run_case(case, params):
                          '%s mismatch' % field)
 
     case.assertEqual(orbit['periodic_training_period'],
-                     int(params['periodic-training-period']))
+                     int(params['periodic-training-period']) & 0xFFFF)
     case.assertEqual(orbit['dynamic_power_down_threshold'],
                      int(params['dynamic-power-down-threshold']))
     case.assertEqual(orbit['dynamic_self_refresh_threshold'],
                      int(params['dynamic-self-refresh-threshold']))
     if dram_type == 'lpddr5':
-        case.assertEqual(orbit['bg_intr_size'], 3)
+        case.assertEqual(orbit['bg_intr_size'], 2)
         case.assertEqual(orbit['zq_bg_mode'], int(params['orbit-zq-bg-mode']))
         case.assertEqual(orbit['dsm_en'], int(params['orbit-dsm-en']))
     else:
@@ -286,13 +306,13 @@ class GuiCaseMatrix(unittest.TestCase):
         })
         run_case(self, p)
 
-    def test_lp5_single_6000(self):
+    def test_lp5_single_6400(self):
         run_case(self, base_params('lpddr5'))
 
     def test_lp5_dual_6400_rank2(self):
         p = base_params('lpddr5', **{
-            'two-channel': '1', 'orbit-lp5-freq-set': '6400',
-            'orbit-num-rank': '2', 'orbit-config-density': '32',
+            'two-channel': '1', 'orbit-num-rank': '2',
+            'orbit-config-density': '32',
         })
         run_case(self, p)
 
@@ -300,12 +320,14 @@ class GuiCaseMatrix(unittest.TestCase):
         p = base_params('lpddr5', **{'orbit-freq-level': '1'})
         run_case(self, p)
 
-    def test_lp5_single_level3_6400(self):
+    def test_lp5_single_level3(self):
         p = base_params('lpddr5', **{
-            'orbit-freq-level': '3', 'orbit-lp5-freq-set': '6400',
-            'orbit-config-density': '8',
+            'orbit-freq-level': '3', 'orbit-config-density': '8',
         })
         run_case(self, p)
+
+    def test_lp5_single_level4(self):
+        run_case(self, base_params('lpddr5', **{'orbit-freq-level': '4'}))
 
     def test_lp5_training_all_off(self):
         p = base_params('lpddr5', **{

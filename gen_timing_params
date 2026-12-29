@@ -590,9 +590,14 @@ class GenTimingParam():
             f.write('#define DEFAULT_DENSITY    {:d}\n'.format(orbit_config_density))
             # Thread orbit byte_mode / mixed through to the C path so that
             # gen_timing_params --orbit-byte-mode / --orbit-mixed take effect in
-            # ddr_config.h's orbit_update_chips() call.
+            # ddr_config.h's orbit_update_chips() call.  Guard them so an
+            # explicit compiler -D (e.g. from gen_ddr_config) is not clobbered.
+            f.write('#ifndef ORBIT_BYTE_MODE\n')
             f.write('#define ORBIT_BYTE_MODE    {:d}\n'.format(int(self.args.orbit_byte_mode)))
+            f.write('#endif\n')
+            f.write('#ifndef ORBIT_MIXED\n')
             f.write('#define ORBIT_MIXED        {:d}\n'.format(int(self.args.orbit_mixed)))
+            f.write('#endif\n')
             f.write('typedef unsigned int omc_dram_density_t;\n')
 
             f.write('\n#ifdef _ORBIT_GET_DENSITY_\n')
@@ -628,6 +633,7 @@ def parse_args():
     parser.add_argument('-d', '--dram-type', choices=('lpddr4', 'lpddr5'), help='target memory type')
     parser.add_argument('--densities', type=str, nargs='+', help='list of target densities as Gb. It should be 1 in case of DDR3.')
     parser.add_argument('--orbit-config-density', type=int, help='density (Gb) for orbit_config. If not specified, uses first value from --densities or defaults to 16.')
+    parser.add_argument('--target-ddr-size', type=int, default=None, help='total DDR capacity in MB; derived from topology if omitted')
     parser.add_argument('--phy-name', type=str, help='name of phy')
     parser.add_argument('--project-name', type=str, help='name of project')
     parser.add_argument('-l', '--langugage', choices=('c',), default='c', help='target language')
@@ -701,10 +707,10 @@ def parse_args():
                            help='LPDDR4 read preamble (auto by dram_t_ck when -1)')
     orbit_grp.add_argument('--orbit-default-ch', type=int, default=0, choices=[0,1],
                            help='Single-channel default OMC (0 or 1)')
-    orbit_grp.add_argument('--orbit-freq-level', type=int, default=0, choices=[0,1,2,3],
-                           help='DDR_FREQ_LEVEL: drop N fastest timing points')
+    orbit_grp.add_argument('--orbit-freq-level', type=int, default=0, choices=[0,1,2,3,4],
+                           help='DDR_FREQ_LEVEL: 0=6400, 1=6000, 2=5500, 3=4800, 4=3200 (LP5); LP4 0/1=max set')
     orbit_grp.add_argument('--orbit-lp5-freq-set', default='6000', choices=['6000','6400'],
-                           help='LPDDR5 boot frequency table (max6000 or max6400)')
+                           help='Deprecated/ignored: use --orbit-freq-level to select the LP5 boot set')
     orbit_grp.add_argument('--orbit-initial-training', type=int, default=1, choices=[0,1], help='Initial training enable')
     orbit_grp.add_argument('--orbit-phy-vref-trn-mode', type=int, default=1, choices=[0,1], help='PHY Vref training mode')
     orbit_grp.add_argument('--orbit-phy-duty-trn-mode', type=int, default=1, choices=[0,1], help='PHY duty training mode')
@@ -716,26 +722,26 @@ def parse_args():
     orbit_grp.add_argument('--orbit-reboot-with-training', type=int, default=1, choices=[0,1], help='Reboot with training')
     orbit_grp.add_argument('--orbit-init-zq-calibration', type=int, default=1, choices=[0,1], help='Initial ZQ calibration enable')
     orbit_grp.add_argument('--orbit-zq-calibration', type=int, default=1, choices=[0,1], help='Periodic ZQ calibration enable')
-    orbit_grp.add_argument('--orbit-regional-clock-gating', type=int, default=1, choices=[0,1], help='Regional clock gating enable')
-    orbit_grp.add_argument('--orbit-dram-clock-gating', type=int, default=1, choices=[0,1], help='DRAM clock gating enable')
+    orbit_grp.add_argument('--orbit-regional-clock-gating', type=int, default=0, choices=[0,1], help='Regional clock gating enable')
+    orbit_grp.add_argument('--orbit-dram-clock-gating', type=int, default=0, choices=[0,1], help='DRAM clock gating enable')
     orbit_grp.add_argument('--orbit-phy-clock-gating', type=int, default=0, choices=[0,1], help='PHY clock gating enable')
     orbit_grp.add_argument('--orbit-config-json', type=str, help='JSON file with orbit_config field overrides')
     orbit_grp.add_argument('--orbit-config-use-python', action='store_true', help='Use Python implementation instead of gen_ddr_config')
     
     # Dynamic power management
     orbit_grp.add_argument('--orbit-dynamic-power-down', type=int, default=1, choices=[0,1], help='Dynamic power down enable')
-    orbit_grp.add_argument('--orbit-dynamic-power-down-threshold', type=int, default=2048, help='Dynamic power down threshold (cycles)')
+    orbit_grp.add_argument('--orbit-dynamic-power-down-threshold', type=int, default=65535, help='Dynamic power down threshold (cycles)')
     orbit_grp.add_argument('--orbit-dynamic-self-refresh', type=int, default=1, choices=[0,1], help='Dynamic self refresh enable')
-    orbit_grp.add_argument('--orbit-dynamic-self-refresh-threshold', type=int, default=2048, help='Dynamic self refresh threshold (cycles)')
+    orbit_grp.add_argument('--orbit-dynamic-self-refresh-threshold', type=int, default=32768, help='Dynamic self refresh threshold (cycles)')
     orbit_grp.add_argument('--orbit-phy-idle-cnt-th', type=int, default=128, help='PHY idle counter threshold')
     orbit_grp.add_argument('--orbit-phy-low-power', type=int, default=0, choices=[0,1], help='PHY low power enable')
     
     # Timing intervals
     orbit_grp.add_argument('--orbit-periodic-training', type=int, default=1, choices=[0,1], help='Periodic training enable')
-    orbit_grp.add_argument('--orbit-periodic-training-period', type=int, default=50000, help='Periodic training period')
+    orbit_grp.add_argument('--orbit-periodic-training-period', type=int, default=164000, help='Periodic training period')
     orbit_grp.add_argument('--orbit-temp-sensing', type=int, default=1, choices=[0,1], help='Temperature sensing enable')
     orbit_grp.add_argument('--orbit-temp-sensing-period', type=int, default=32000, help='Temperature sensing period')
-    orbit_grp.add_argument('--orbit-zq-calibration-period', type=int, default=48000, help='ZQ calibration period')
+    orbit_grp.add_argument('--orbit-zq-calibration-period', type=int, default=160000, help='ZQ calibration period')
     orbit_grp.add_argument('--orbit-t-refiab', type=int, default=3904000, help='tREFI AB (in ps)')
     orbit_grp.add_argument('--orbit-t-refipb', type=int, default=488000, help='tREFI PB (in ps)')
     orbit_grp.add_argument('--orbit-t-zqcal', type=int, default=1000000, help='tZQCAL (in ps)')
@@ -1023,6 +1029,12 @@ def generate_orbit_config_bin(args):
             density_code = orbit_densities.index(density)
         
         overrides['density_code'] = density_code
+        if getattr(args, 'target_ddr_size', None) is not None:
+            overrides['target_ddr_size_mb'] = int(args.target_ddr_size)
+        # The physical die width is both a timing input and an orbit_config
+        # field; pass it explicitly so --dq-width reaches the Python path just
+        # as it does the C path.  JSON overrides below may still replace it.
+        overrides['dq_width'] = int(args.dq_width)
         
         # Additional overrides from JSON file
         if args.orbit_config_json:
@@ -1078,7 +1090,10 @@ def generate_orbit_config_bin(args):
                '--byte-mode', str(args.orbit_byte_mode),
                '--mixed', str(args.orbit_mixed),
                '--dq-width', str(args.dq_width),
+               '--num-rank', str(args.orbit_num_rank),
                '--lp5-freq-set', str(args.orbit_lp5_freq_set)]
+        if getattr(args, 'target_ddr_size', None) is not None:
+            cmd.extend(['--target-ddr-size', str(args.target_ddr_size)])
         print(f"Running: {' '.join(cmd)}")
         result = subprocess.run(cmd)
         if result.returncode != 0:

@@ -24,7 +24,8 @@ def check_gcc_installed() -> bool:
 def compile_test_c(ddr_type: str, two_channel: str, density: int, exec_file: str = "ddr_config_bin_exec",
                    freq_level: int = 0, default_ch: int = 0, byte_mode: int = 0,
                    mixed: int = 0, dq_width: int = 16,
-                   lp5_freq_set: str = "6000") -> bool:
+                   lp5_freq_set: str = "6000", num_rank: int = 1,
+                   target_ddr_size: int = None) -> bool:
 
     if not os.path.exists("ddr_config_bin.c"):
         print("error: ddr_config_bin.c not found in current directory")
@@ -50,7 +51,10 @@ def compile_test_c(ddr_type: str, two_channel: str, density: int, exec_file: str
         "-D", f"ORBIT_BYTE_MODE={byte_mode}",
         "-D", f"ORBIT_MIXED={mixed}",
         "-D", f"ORBIT_DQ_WIDTH={dq_width}",
+        "-D", f"ORBIT_NUM_RANK={num_rank}",
     ]
+    if target_ddr_size is not None:
+        gcc_command.extend(["-D", f"TARGET_DDRSIZE={target_ddr_size}"])
     if str(lp5_freq_set) == "6400":
         gcc_command.extend(["-D", "ORBIT_LP5_FREQ_SET_6400=1"])
     for h in header_dirs:
@@ -98,8 +102,8 @@ def main():
     parser.add_argument("macro_ddr_type", help="DDR_TYPE macro value")
     parser.add_argument("macro_two_channel", help="DDR_TWO_CHANNEL macro value (e.g. 2)")
     parser.add_argument("--density", type=int, default=None, help="density (Gb); read from orbit_init_gen.h if unset")
-    parser.add_argument("--freq-level", type=int, default=0, choices=[0, 1, 2, 3],
-                        help="DDR_FREQ_LEVEL (drops that many fastest points)")
+    parser.add_argument("--freq-level", type=int, default=0, choices=[0, 1, 2, 3, 4],
+                        help="DDR_FREQ_LEVEL (0=6400, 1=6000, 2=5500, 3=4800, 4=3200 for LP5)")
     parser.add_argument("--default-ch", type=int, default=0, choices=[0, 1],
                         help="single-channel default OMC (0 or 1)")
     parser.add_argument("--byte-mode", type=int, default=0, choices=[0, 1],
@@ -108,8 +112,12 @@ def main():
                         help="mixed rank density flag")
     parser.add_argument("--dq-width", type=int, default=16, choices=[4, 8, 16, 32],
                         help="per-device DQ width stored in orbit_config")
+    parser.add_argument("--num-rank", type=int, default=1, choices=[1, 2],
+                        help="number of ranks per channel")
+    parser.add_argument("--target-ddr-size", type=int, default=None,
+                        help="total DDR capacity in MB; derived from topology if omitted")
     parser.add_argument("--lp5-freq-set", default="6000", choices=["6000", "6400"],
-                        help="LPDDR5 boot frequency table")
+                        help="Deprecated/ignored: DDR_FREQ_LEVEL selects the LP5 boot set")
     parser.add_argument("--clean", action="store_true", help="remove the executable after running")
 
     args = parser.parse_args()
@@ -152,7 +160,9 @@ def main():
                           byte_mode=args.byte_mode,
                           mixed=args.mixed,
                           dq_width=args.dq_width,
-                          lp5_freq_set=args.lp5_freq_set):
+                          lp5_freq_set=args.lp5_freq_set,
+                          num_rank=args.num_rank,
+                          target_ddr_size=args.target_ddr_size):
         return
 
     run_success = run_executable(exec_file)

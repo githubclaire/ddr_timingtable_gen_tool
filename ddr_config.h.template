@@ -6,8 +6,9 @@
   #define DDR_DEFAULT_CH 0
 #endif
 
-/* Standalone-generator knobs.  SCP-firmware does not define these; the
- * defaults reproduce its current ddr_config.h exactly. */
+/* Build / standalone-generator topology knobs.  SCP-firmware's build passes
+ * the DDR_* knobs via CMake; the ORBIT_* defaults preserve the legacy
+ * 16Gb/x16/rank1 configuration when generating a timing table directly. */
 #ifndef ORBIT_BYTE_MODE
   #define ORBIT_BYTE_MODE 0
 #endif
@@ -20,14 +21,46 @@
   #define ORBIT_DQ_WIDTH 16
 #endif
 
+#ifndef ORBIT_DENSITY
+  #define ORBIT_DENSITY 16
+#endif
+
+#ifndef ORBIT_NUM_RANK
+  #define ORBIT_NUM_RANK 1
+#endif
+
+#ifndef DDR_TWO_CHANNEL
+  #define DDR_TWO_CHANNEL 0
+#endif
+
+/*
+ * Actual high-region capacity: total capacity is the source of truth.
+ * The DRAM0 low window is fixed at 2 GiB; the remainder lives in DRAM1.
+ * When TARGET_DDRSIZE is not supplied by the build (e.g. the legacy
+ * standalone gen_ddr_config path), derive it from the same topology knobs.
+ */
+#if (ORBIT_NUM_RANK >= 2) && (ORBIT_MIXED == 1)
+  #define ORBIT_RANK_FACTOR 3
+#elif (ORBIT_NUM_RANK >= 2)
+  #define ORBIT_RANK_FACTOR 2
+#else
+  #define ORBIT_RANK_FACTOR 1
+#endif
+
+#ifndef TARGET_DDRSIZE
+  #define TARGET_DDRSIZE (128 * ((ORBIT_DENSITY * 16) / ORBIT_DQ_WIDTH) * (2 * (1 + DDR_TWO_CHANNEL)) * ORBIT_RANK_FACTOR)
+#endif
+
 void orbit_update_chips(struct orbit_config *cfg, uint8_t byte_mode, uint8_t mixed) {
   int i;
-  int density = cfg->density;
+  int base_density = cfg->density;
 
   for (i=0; i<cfg->num_rank; i++) {
+    int density = base_density;
     if (i==1 && mixed) density *= 2;
     cfg->chip[i].num_col = 10;
     cfg->chip[i].num_bg  = 0;
+    cfg->chip[i].size = density * cfg->ctrl_dq_width / cfg->dq_width;
 #ifdef DRAM_TYPE_LPDDR4
       cfg->chip[i].num_bank = 3;
       switch (density) {
@@ -85,61 +118,101 @@ static void ddr_config_init(struct orbit_config *omc_config)
   omc_config->boot_t_ck = 20000;
   omc_config->boot_t_ck_low = 83333;
   /*
-   * DDR_FREQ_LEVEL drops the highest-frequency (least stable) points from the
-   * supported set. The fastest KEPT point is the boot/main freq (dram_t_ck) so
-   * every DFS step trains DOWN (only the final return-to-main is an UP restore,
-   * which restores rather than retrains). timingtable_size stores the runtime
-   * count so the fixed SCP-firmware can iterate the customer's timing table.
+   * DDR_FREQ_LEVEL selects the timing-table set. Level 0 is the 6400 set;
+   * levels 1..4 are the old 0..3 sets. The fastest KEPT point is the
+   * boot/main freq (dram_t_ck) so every DFS step trains DOWN (only the final
+   * return-to-main is an UP restore, which restores rather than retrains).
+   * timingtable_size stores the runtime count so the fixed SCP-firmware can
+   * iterate the customer's timing table.
    *
-   *   LPDDR5 max6000 set (asc t_ck): {1332,1428,1672,2512}  6000/5600/4800/3200
-   *     5496 (t_ck=1456) is deliberately NOT used: it cannot even boot as the
-   *     main frequency (DDR_FREQ_LEVEL=1 build reset-looped, 2026-10-23), and
-   *     switching away from it as a DFS tier flooded ECC SEC/DED on all four
-   *     channels and hung the board. The tier's timing/training is broken;
-   *     5600 (1428) is the known-good tier in its place. Restore 1456 only
-   *     after the author fixes its boot training.
-   *   LPDDR5 max6400 set (asc t_ck): {1256,1428,1672,2512}  6368/5600/4800/3200
-   *   LPDDR4 set: {471,938,1631,2500}
-   *   level 0 -> keep all 4 (size 4)   level 1 -> drop fastest, keep 3 (size 3)
-   *   level 2 -> keep 2 (size 2)        level 3 -> keep 1 (size 1)
+   *   LPDDR5 level 0 -> 6400 main + 4800/3200/800M tiers   (4 entries)
+   *   LPDDR5 level 1 -> 6000 main + 4800/3200/800M tiers   (4 entries)
+   *   LPDDR5 level 2 -> 5500 main + 4800/3200/800M tiers   (4 entries)
+   *   LPDDR5 level 3 -> 4800 main + 3200/800M tiers        (3 entries)
+   *   LPDDR5 level 4 -> 3200 main + 800M tier               (2 entries)
+   *   LPDDR4 has no 6400 grade, so level 0/1 both keep the max set:
+   *   level 0/1 {471,938,1631,2500} -> level 4 {2500}
    *
-   *   The set below is the max6000 one with 5600 in place of the broken 5496;
-   *   switch to the max6400 set only together with the matching DRAM speed
-   *   grade (the MR/timing tables are shared).
+   *   The LPDDR5 layout mirrors TIMING_FREQS_DDR5 in build/scp.mk exactly
+   *   (the gen tool takes tWCK there; here t_ck = tWCK x wck_ratio). 6400,
+   *   6000 and 5500 are mutually exclusive mains, so the old "slice one
+   *   sorted array from DDR_FREQ_LEVEL" scheme cannot express the sets - the
+   *   table is now per level. Keep this block and scp.mk in lockstep:
+   *   orbit_init matches timing-table rows by exact t_ck.
+   *
+   *   Note on the 6400/5500 tiers (t_ck=1256/1456): the PLL synthesizes
+   *   6368MHz / 5496MHz (the nearest reachable frequencies with a 24MHz
+   *   reference - neither has an exact integer M/P/K), so "6400"/"5500" are
+   *   the product names while the hardware runs 6368/5496. Keep the product
+   *   spelling in every user-visible place (rate maps, logs, mk files); the
+   *   lookup table comments record the hardware values. Level 0 needs the
+   *   matching 6400 DRAM speed grade (the MR/timing tables are shared).
    */
-  #if (DDR_FREQ_LEVEL < 0) || (DDR_FREQ_LEVEL > 3)
-  #error "DDR_FREQ_LEVEL must be in [0, 3]"
+  #if (DDR_FREQ_LEVEL < 0) || (DDR_FREQ_LEVEL > 4)
+  #error "DDR_FREQ_LEVEL must be in [0, 4]"
+  #endif
+  /* Only the selected level's set is compiled in (macros, not a [4][N]
+   * table: the unselected levels would waste flash). Entry [0] is the main
+   * frequency, the rest are the DFS tiers in ascending t_ck. */
+  #ifdef DRAM_TYPE_LPDDR5
+    #if (DDR_FREQ_LEVEL == 0)      /* 6400 main + 4800/3200/800M tiers */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {1256, 1672, 2512, 5000};
+    #define T_CK_SET_SIZE 4
+    #elif (DDR_FREQ_LEVEL == 1)    /* 6000 main + 4800/3200/800M tiers */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {1332, 1672, 2512, 5000};
+    #define T_CK_SET_SIZE 4
+    #elif (DDR_FREQ_LEVEL == 2)    /* 5500 main + 4800/3200/800M tiers */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {1456, 1672, 2512, 5000};
+    #define T_CK_SET_SIZE 4
+    #elif (DDR_FREQ_LEVEL == 3)    /* 4800 main + 3200/800M tiers */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {1672, 2512, 5000};
+    #define T_CK_SET_SIZE 3
+    #else                          /* 3200 main + 800M tier */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {2512, 5000};
+    #define T_CK_SET_SIZE 2
+    #endif
+  #else
+    #if (DDR_FREQ_LEVEL == 0) || (DDR_FREQ_LEVEL == 1) /* no 6400 LPDDR4 grade */
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {471, 938, 1631, 2500};
+    #define T_CK_SET_SIZE 4
+    #elif (DDR_FREQ_LEVEL == 2)
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {938, 1631, 2500};
+    #define T_CK_SET_SIZE 3
+    #elif (DDR_FREQ_LEVEL == 3)
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {1631, 2500};
+    #define T_CK_SET_SIZE 2
+    #else
+    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] = {2500};
+    #define T_CK_SET_SIZE 1
+    #endif
   #endif
   {
-    static const uint16_t t_ck_set[MAXSIZEOF_TIMINGTAB] =
-                          #ifdef DRAM_TYPE_LPDDR5
-                            #ifdef ORBIT_LP5_FREQ_SET_6400
-                            {1256, 1428, 1672, 2512};
-                            #else
-                            {1332, 1428, 1672, 2512};
-                            #endif
-                          #else
-                            {471, 938, 1631, 2500};
-                          #endif
-    uint8_t i, d;
-    omc_config->timingtable_size = MAXSIZEOF_TIMINGTAB - DDR_FREQ_LEVEL;
-    omc_config->dram_t_ck        = t_ck_set[DDR_FREQ_LEVEL];                /* fastest kept point */
+    uint8_t i;
+    omc_config->timingtable_size = T_CK_SET_SIZE;
+    omc_config->dram_t_ck        = t_ck_set[0];                 /* main frequency */
 
-    for (i = DDR_FREQ_LEVEL + 1, d = 0; i < MAXSIZEOF_TIMINGTAB; i++)
-      omc_config->dfs_lvl_t_ck[d++] = t_ck_set[i];                   /* remaining (slower) */
+    for (i = 1; i < T_CK_SET_SIZE; i++)
+      omc_config->dfs_lvl_t_ck[i - 1] = t_ck_set[i];            /* DFS tiers (slower) */
   }
 
-  #ifdef ORBIT_DENSITY
   omc_config->density = ORBIT_DENSITY;  // for each rank (from --orbit-config-density)
-  #else
-  omc_config->density = 16;  // for each rank
-  #endif
   omc_config->density_code = get_density_code(omc_config->density);
 
 //================================================
 // Training control
 //  - The following parameters can be modified for tests
 //================================================
+  /* Training-engine defaults are ON (vendor reference). The four that the
+   * 800M bring-up once turned off globally (phy_duty / dram_vref / dram_duty
+   * / prbs) are now restored to 1: that zero recipe is 800M-specific (the
+   * wck-always-on combination), and the 800M tier scopes it at runtime -
+   * sphy_v9r8_all_level_training_sequence forces the four to 0 while
+   * training a tp->wck_on tier, and the DFS MR queue keeps writing the
+   * static MR14/15 for wck_on targets (orbit_timing_param_mrw_lpddr5).
+   * Standard frequencies train with the full engine set and, with
+   * dram_vref_trn_mode=1, orbit_dram_vref_update stamps the trained DRAM
+   * vref into every FSP bank at boot so runtime switches can skip the
+   * per-switch static MR14/15 queue entries. */
   omc_config->initial_training      = 1;
   omc_config->phy_vref_trn_mode     = 1;
   omc_config->phy_duty_trn_mode     = 1;
@@ -151,16 +224,39 @@ static void ddr_config_init(struct orbit_config *omc_config)
   omc_config->reboot_with_training  = 1;
   omc_config->init_zq_calibration   = 1;
   omc_config->zq_calibration        = 1;
-  omc_config->zq_calibration_period = 48000; // us. Follow ZQ_INTERVAL in mr_config.h
+  /* MC-initiated periodic ZQ (PER_ZQCAL_CTRL, bg-trigger type since
+   * zq_bg_mode=1). The DRAM self-calibrates via background ZQ every 200ms
+   * (MR28 ZQ_INTERVAL=1), so this path is a redundant backstop only.
+   * HARD LIMIT: 16-bit field, tick = 128*RCLK(20ns) = 2.56us, so the max
+   * programmable period is ~168ms. Larger values silently truncate
+   * (e.g. the old 480000us actually ran at ~144ms). Keep <= 160000. */
+  omc_config->zq_calibration_period = 160000; // us -> ~159.9ms actual
 
   // DRAM Address Configuration
-  omc_config->num_of_region = 2;
-  omc_config->region_start[0] = (DRAM0_BASE);
-  omc_config->region_end[0]   = (DRAM0_BASE + DRAM0_SIZE - 1);
-  omc_config->num_of_ch[0] = 2;
-  omc_config->region_start[1] = (DRAM1_BASE);
-  omc_config->region_end[1]   = (DRAM1_BASE + DRAM1_SIZE - 1);
-  omc_config->num_of_ch[1] = 2;
+  // DRAM0 is the fixed 2 GiB low window.  DRAM1 holds the remainder of
+  // TARGET_DDRSIZE (total capacity), not the whole 30 GiB SoC address window.
+  // When total capacity <= DRAM0_SIZE only region 0 is enabled; this also
+  // covers sub-2 GiB boards without creating an underflowed/empty region 1.
+  {
+    uint64_t total_bytes = (uint64_t)TARGET_DDRSIZE * UINT64_C(0x100000);
+    uint64_t dram0_bytes = (uint64_t)DRAM0_SIZE;
+
+    if (total_bytes > dram0_bytes) {
+      omc_config->num_of_region = 2;
+      omc_config->region_start[0] = (DRAM0_BASE);
+      omc_config->region_end[0]   = (DRAM0_BASE + DRAM0_SIZE - 1);
+      omc_config->region_start[1] = (DRAM1_BASE);
+      omc_config->region_end[1]   = (DRAM1_BASE + (total_bytes - dram0_bytes) - 1);
+    } else {
+      omc_config->num_of_region = 1;
+      omc_config->region_start[0] = (DRAM0_BASE);
+      omc_config->region_end[0]   = (DRAM0_BASE + total_bytes - 1);
+      omc_config->region_start[1] = 0;
+      omc_config->region_end[1]   = 0;
+    }
+    omc_config->num_of_ch[0] = 2;
+    omc_config->num_of_ch[1] = 2;
+  }
 
 #if (DDR_TWO_CHANNEL)
   omc_config->region_start[0] /= 2;
@@ -244,8 +340,7 @@ static void ddr_config_init(struct orbit_config *omc_config)
 //  - The following parameters can be modified for tests
 //================================================
   omc_config->rank_interleaving = 1;
-  omc_config->num_rank = 1; // number of rank.
-                    // - This value should be under the maximum rank number. Maxumum number is 2.
+  omc_config->num_rank = ORBIT_NUM_RANK; // number of ranks (1 or 2)
   omc_config->reboot_with_mrw = 1;
 
 //================================================
@@ -282,7 +377,12 @@ static void ddr_config_init(struct orbit_config *omc_config)
 //  - The following parameters can be modified for tests
 //================================================
   omc_config->periodic_training = 1;
-  omc_config->periodic_training_period = 50000;//24000; // us
+  /* MC-initiated periodic PHY training (PER_TRAIN_CTRL1, gated by
+   * use_dfi_train_if). HARD LIMIT: same structure as ZQ -- 16-bit field,
+   * tick = 128*RCLK = 2.56us, max ~168ms; larger values silently truncate
+   * (500000us ran at ~164ms, 5000000us wrapped to ~52ms via uint32
+   * overflow). 164000us -> count 64058 -> ~164.0ms actual. */
+  omc_config->periodic_training_period = 164000; // us -> ~164.0ms actual
 
 //================================================
 // OMC Functions
@@ -291,16 +391,26 @@ static void ddr_config_init(struct orbit_config *omc_config)
   omc_config->temp_sensing = 1;
   omc_config->temp_sensing_period = 32000; // us
   omc_config->dynamic_self_refresh = 1;
-  omc_config->dynamic_self_refresh_threshold = 2048;    // ≈40ns 后进入 SR+PWDN
+  /*
+   * SR/PD entry thresholds (TIMING_CONFIGURE 0x660, UG Table 9.133).
+   * Unit is ACLK cycles (OMC main scheduler clock, NOT RCLK); both fields
+   * are 16-bit, max 65535. Ladder below: idle > 32768 ACLK -> self-refresh;
+   * idle > 65535 ACLK -> power-down on top of SR. Because
+   * pwdn_entry_th >= sr_entry_th, UG forces combined mode (PD only from
+   * the SR state). Time scale at ACLK 400-800MHz: ~41-82us for SR entry,
+   * ~82-164us for PD entry. Field max cannot gate frame-gap-scale idles
+   * (16.7ms); for that use the enable bits, not thresholds.
+   */
+  omc_config->dynamic_self_refresh_threshold = 32768;    // ACLK cycles -> SR entry
   omc_config->dynamic_power_down = 1;
-  omc_config->dynamic_power_down_threshold = 2048;      // > SR_TH，走组合模式
-  omc_config->regional_clock_gating = 1;
-  omc_config->dram_clock_gating = 1;
+  omc_config->dynamic_power_down_threshold = 65535;      // ACLK cycles -> PD entry (field max, combined mode)
+  omc_config->regional_clock_gating = 0;
+  omc_config->dram_clock_gating = 0;
   omc_config->phy_clock_gating = 0; // This should be 0 when DFI LP interface enabled
   omc_config->phy_low_power = 0;  // Enable DFI LP interface
   omc_config->phy_idle_cnt_th = 128; // Valid when phy_low_power is not 0
 #ifdef DRAM_TYPE_LPDDR5
-  omc_config->bg_intr_size = PAGE_SIZE_8;
+  omc_config->bg_intr_size = PAGE_SIZE_16;
 #else
   omc_config->bg_intr_size = BG_NOINT;
 #endif

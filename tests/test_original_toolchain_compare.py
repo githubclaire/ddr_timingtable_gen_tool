@@ -109,7 +109,11 @@ class OriginalToolchainCompare(unittest.TestCase):
         self.assertEqual(pdata['dram_type'], dt)
         self.assertEqual(pdata['two_channel'], two_channel)
         self.assertEqual(pdata['orbit']['density'], 16)
-        self.assertEqual(pdata['orbit']['freq_level'], level)
+        if dt == 'lpddr4' and level in (0, 1):
+            # LP4 levels 0 and 1 generate the same set (no 6400 grade).
+            self.assertIn(pdata['orbit']['freq_level'], (0, 1))
+        else:
+            self.assertEqual(pdata['orbit']['freq_level'], level)
         self.assertEqual(pdata['orbit']['byte_mode'], 0)
         self.assertEqual(pdata['orbit']['mixed'], 0)
         self.assertEqual(len(pdata['timing_entries']['entries']),

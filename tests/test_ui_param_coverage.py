@@ -18,7 +18,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from tests.test_gui_matrix import base_params  # noqa: E402
+from tests.test_gui_matrix import base_params, level_table  # noqa: E402
 from tests.test_ui_roundtrip import (  # noqa: E402
     EXACT_ORBIT, TIMING_THRESHOLDS, LP4_TIMING, form_controls,
     generate_and_analyze, set_dfs_for_level,
@@ -50,12 +50,11 @@ ALT = {
     'orbit-num-rank': '2',
     'orbit-default-ch': '1',
     'orbit-freq-level': '1',
-    'orbit-lp5-freq-set': '6400',
     'orbit-rank-interleaving': '0',
     'two-channel': '1',
     'orbit-mixed': '1',
-    'regional-clock-gating': '0',
-    'dram-clock-gating': '0',
+    'regional-clock-gating': '1',
+    'dram-clock-gating': '1',
     'phy-clock-gating': '1',
     'phy-low-power': '1',
     'phy-idle-cnt-th': '32',
@@ -160,8 +159,6 @@ class EveryUiParameter(unittest.TestCase):
             ('two-channel', 'lpddr5', {'two-channel': '1'}),
             ('orbit-default-ch', 'lpddr5', {'orbit-default-ch': '1'}),
             ('orbit-freq-level', 'lpddr5', {'orbit-freq-level': '2'}),
-            ('orbit-lp5-freq-set', 'lpddr5',
-             {'orbit-freq-level': '0', 'orbit-lp5-freq-set': '6400'}),
             ('orbit-byte-mode', 'lpddr5', {'orbit-byte-mode': '1'}),
             ('orbit-mixed', 'lpddr5',
              {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
@@ -186,9 +183,8 @@ class EveryUiParameter(unittest.TestCase):
                 elif name == 'orbit-default-ch':
                     self.assertEqual(orbit['omc_channel'], 1)
                 elif name == 'orbit-freq-level':
-                    self.assertEqual(orbit['timingtable_size'], 2)
-                elif name == 'orbit-lp5-freq-set':
-                    self.assertEqual(orbit['dram_t_ck'], 1256)
+                    self.assertEqual(orbit['dram_t_ck'], 1456)
+                    self.assertEqual(orbit['timingtable_size'], 4)
                 elif name == 'orbit-byte-mode':
                     self.assertEqual(
                         orbit['chip'][0]['num_row'] -
@@ -362,14 +358,12 @@ class EveryUiParameter(unittest.TestCase):
         for ch in [0, 1]:
             checks.append(('orbit-default-ch', 'lpddr5', str(ch),
                            lambda d, v: d['orbit']['omc_channel'] == int(v)))
-        for level in range(4):
+        for level in range(5):
+            table = level_table('lpddr5', level)
             checks.append(('orbit-freq-level', 'lpddr5', str(level),
-                           lambda d, v: d['orbit']['timingtable_size'] ==
-                           4 - int(v)))
-        for freq_set, tck in [('6000', 1332), ('6400', 1256)]:
-            checks.append(('orbit-lp5-freq-set', 'lpddr5', freq_set,
-                           lambda d, v, tck=tck:
-                           d['orbit']['dram_t_ck'] == tck))
+                           lambda d, v, table=table:
+                           d['orbit']['dram_t_ck'] == table[0] and
+                           d['orbit']['timingtable_size'] == len(table)))
         checks.append(('orbit-rank-interleaving', 'lpddr5', '0',
                        lambda d, v: d['orbit']['rank_interleaving'] == 0))
         checks.append(('orbit-dsm-en', 'lpddr5', '1',
@@ -383,9 +377,8 @@ class EveryUiParameter(unittest.TestCase):
                 p[name] = value
                 # Keep dependent fields consistent.
                 if name == 'orbit-freq-level':
-                    rest = ([1332, 1428, 1672, 2512] if dt == 'lpddr5'
-                            else [471, 938, 1631, 2500])[int(value) + 1:]
-                    rest = rest + [0] * (3 - len(rest))
+                    table = level_table(dt, value)
+                    rest = table[1:] + [0] * (3 - len(table[1:]))
                     for i in range(3):
                         p['dfs-lvl-t-ck-%d' % i] = str(rest[i])
                 data = generate_and_analyze(p)

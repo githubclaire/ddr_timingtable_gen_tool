@@ -78,7 +78,7 @@ def _orbit_score(cfg, dram_type):
     if cfg.omc_channel in (0, 1, 2):
         score += 1
     if dram_type == 'lpddr5':
-        if cfg.bg_intr_size == 3:
+        if cfg.bg_intr_size in (2, 3):  # PAGE_SIZE_16 (current) / PAGE_SIZE_8 (legacy)
             score += 2
         if cfg.phy_freq_ratio == 1:
             score += 1
@@ -169,15 +169,18 @@ def _derive_mixed(cfg, dram_type, byte_mode):
     return None
 
 
-def _derive_freq_level(cfg):
-    size = cfg.timingtable_size
-    return (MAXSIZEOF_TIMINGTAB - size) if 1 <= size <= MAXSIZEOF_TIMINGTAB else None
+def _derive_freq_level(cfg, dram_type):
+    t_ck = cfg.dram_t_ck
+    if dram_type == 'lpddr5':
+        return {1256: 0, 1332: 1, 1456: 2, 1672: 3, 2512: 4}.get(t_ck)
+    # LP4 levels 0 and 1 are identical (no 6400 grade), so report 0.
+    return {471: 0, 938: 2, 1631: 3, 2500: 4}.get(t_ck)
 
 
 def _derive_lp5_set(cfg, dram_type, level):
-    if dram_type != 'lpddr5' or level != 0:
-        return None  # levels 1-3 share the same slower points
-    return {1332: '6000', 1256: '6400'}.get(cfg.dram_t_ck)
+    if dram_type != 'lpddr5':
+        return None
+    return {0: '6400', 1: '6000', 2: '5500', 3: '4800', 4: '3200'}.get(level)
 
 
 PORT = 5010
@@ -524,20 +527,20 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
                 'mixed': (_derive_mixed(cfg, dram_type,
                                         _derive_byte_mode(cfg, dram_type))
                           if cfg is not None else None),
-                'freq_level': (_derive_freq_level(cfg)
+                'freq_level': (_derive_freq_level(cfg, dram_type)
                                if cfg is not None else None),
                 'lp5_freq_set': (_derive_lp5_set(
-                    cfg, dram_type, _derive_freq_level(cfg))
+                    cfg, dram_type, _derive_freq_level(cfg, dram_type))
                     if cfg is not None else None),
                 'ch_intr_size': orbit.get('ch_intr_size', 1),
-                'bg_intr_size': orbit.get('bg_intr_size', 3 if is_lpddr5 else 0),
+                'bg_intr_size': orbit.get('bg_intr_size', 2 if is_lpddr5 else 0),
                 'phy_freq_ratio': orbit.get('phy_freq_ratio', 1 if is_lpddr5 else 2),
                 'omc_freq_ratio': orbit.get('omc_freq_ratio', 1 if is_lpddr5 else 2),
                 'cpipe_depth': orbit.get('cpipe_depth', 1),
                 'dpipe_depth': orbit.get('dpipe_depth', 1),
                 'rank_interleaving': orbit.get('rank_interleaving', 1),
                 'num_rank': orbit.get('num_rank', 1),
-                'dfs_lvl_t_ck': dfs_list or ([1428, 1672, 2512] if is_lpddr5 else [938, 1631, 2500]),
+                'dfs_lvl_t_ck': dfs_list or ([1672, 2512, 5000] if is_lpddr5 else [938, 1631, 2500]),
                 'two_channel': 1 if two_channel else 0,
                 'omc_channel': orbit.get('omc_channel', 0),
                 'ctrl_dq_width': orbit.get('ctrl_dq_width', 16),
@@ -567,14 +570,14 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
                 'phy_duty_trn_mode': orbit.get('phy_duty_trn_mode', 1),
                 'dram_vref_trn_mode': orbit.get('dram_vref_trn_mode', 1),
                 'dram_duty_trn_mode': orbit.get('dram_duty_trn_mode', 1),
-                'regional_clock_gating': orbit.get('regional_clock_gating', 1),
+                'regional_clock_gating': orbit.get('regional_clock_gating', 0),
                 'phy_clock_gating': orbit.get('phy_clock_gating', 0),
-                'dram_clock_gating': orbit.get('dram_clock_gating', 1),
+                'dram_clock_gating': orbit.get('dram_clock_gating', 0),
                 'temp_sensing': orbit.get('temp_sensing', 1),
                 'zq_calibration': orbit.get('zq_calibration', 1),
                 'periodic_training': orbit.get('periodic_training', 1),
-                'periodic_training_period': orbit.get('periodic_training_period', 50000),
-                'zq_calibration_period': orbit.get('zq_calibration_period') or 48000,
+                'periodic_training_period': orbit.get('periodic_training_period', 164000),
+                'zq_calibration_period': orbit.get('zq_calibration_period') or 160000,
                 'temp_sensing_period': orbit.get('temp_sensing_period', 32000),
                 't_refiab': orbit.get('t_refiab', 3904000),
                 't_refipb': orbit.get('t_refipb', 488000),
@@ -584,8 +587,8 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
                 'phy_idle_cnt_th': orbit.get('phy_idle_cnt_th', 128),
                 'dynamic_power_down': orbit.get('dynamic_power_down', 1),
                 'dynamic_self_refresh': orbit.get('dynamic_self_refresh', 1),
-                'dynamic_power_down_threshold': orbit.get('dynamic_power_down_threshold', 2048),
-                'dynamic_self_refresh_threshold': orbit.get('dynamic_self_refresh_threshold', 2048),
+                'dynamic_power_down_threshold': orbit.get('dynamic_power_down_threshold', 65535),
+                'dynamic_self_refresh_threshold': orbit.get('dynamic_self_refresh_threshold', 32768),
                 'timingtable_size': orbit.get('timingtable_size', 4),
                 'non_parseable_fields': non_parseable_fields,
             },
@@ -729,9 +732,6 @@ def build_generate_cmd(params):
     freq_level = to_int(params.get('orbit-freq-level'))
     if freq_level is not None:
         cmd.extend(['--orbit-freq-level', str(freq_level)])
-    lp5_set = params.get('orbit-lp5-freq-set')
-    if dram_type == 'lpddr5' and lp5_set:
-        cmd.extend(['--orbit-lp5-freq-set', str(lp5_set)])
 
     # (GUI name, CLI flag, JSON field, default, kind)
     orbit_fields = [
@@ -753,22 +753,22 @@ def build_generate_cmd(params):
         ('reboot-with-training', '--orbit-reboot-with-training', 'reboot_with_training', 1, 'check'),
         ('init-zq-calibration', '--orbit-init-zq-calibration', 'init_zq_calibration', 1, 'check'),
         ('zq-calibration', '--orbit-zq-calibration', 'zq_calibration', 1, 'check'),
-        ('zq-calibration-period', '--orbit-zq-calibration-period', 'zq_calibration_period', 48000, 'int'),
+        ('zq-calibration-period', '--orbit-zq-calibration-period', 'zq_calibration_period', 160000, 'int'),
         ('phy-idle-cnt-th', '--orbit-phy-idle-cnt-th', 'phy_idle_cnt_th', 128, 'int'),
         ('phy-low-power', '--orbit-phy-low-power', 'phy_low_power', 0, 'check'),
         ('dynamic-power-down', '--orbit-dynamic-power-down', 'dynamic_power_down', 1, 'check'),
-        ('dynamic-power-down-threshold', '--orbit-dynamic-power-down-threshold', 'dynamic_power_down_threshold', 2048, 'int'),
+        ('dynamic-power-down-threshold', '--orbit-dynamic-power-down-threshold', 'dynamic_power_down_threshold', 65535, 'int'),
         ('dynamic-self-refresh', '--orbit-dynamic-self-refresh', 'dynamic_self_refresh', 1, 'check'),
-        ('dynamic-self-refresh-threshold', '--orbit-dynamic-self-refresh-threshold', 'dynamic_self_refresh_threshold', 2048, 'int'),
+        ('dynamic-self-refresh-threshold', '--orbit-dynamic-self-refresh-threshold', 'dynamic_self_refresh_threshold', 32768, 'int'),
         ('periodic-training', '--orbit-periodic-training', 'periodic_training', 1, 'check'),
-        ('periodic-training-period', '--orbit-periodic-training-period', 'periodic_training_period', 50000, 'int'),
+        ('periodic-training-period', '--orbit-periodic-training-period', 'periodic_training_period', 164000, 'int'),
         ('temp-sensing', '--orbit-temp-sensing', 'temp_sensing', 1, 'check'),
         ('temp-sensing-period', '--orbit-temp-sensing-period', 'temp_sensing_period', 32000, 'int'),
         ('t-refiab', '--orbit-t-refiab', 't_refiab', 3904000, 'int'),
         ('t-refipb', '--orbit-t-refipb', 't_refipb', 488000, 'int'),
         ('t-zqcal', '--orbit-t-zqcal', 't_zqcal', 1000000, 'int'),
-        ('regional-clock-gating', '--orbit-regional-clock-gating', 'regional_clock_gating', 1, 'check'),
-        ('dram-clock-gating', '--orbit-dram-clock-gating', 'dram_clock_gating', 1, 'check'),
+        ('regional-clock-gating', '--orbit-regional-clock-gating', 'regional_clock_gating', 0, 'check'),
+        ('dram-clock-gating', '--orbit-dram-clock-gating', 'dram_clock_gating', 0, 'check'),
         ('phy-clock-gating', '--orbit-phy-clock-gating', 'phy_clock_gating', 0, 'check'),
     ]
     if dram_type == 'lpddr5':
