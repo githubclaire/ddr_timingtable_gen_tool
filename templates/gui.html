@@ -1295,7 +1295,8 @@
             <div class="buttons">
                 <button type="button" class="btn btn-outline" onclick="saveJson()">Save JSON</button>
                 <button type="button" class="btn btn-outline" onclick="loadJson()">Load JSON</button>
-                <button type="button" class="btn btn-outline" onclick="loadBinary()">Load Binary</button>
+                <button type="button" class="btn btn-outline" onclick="loadBinary()">Load Binary / FIP</button>
+                <button type="button" class="btn btn-outline" onclick="replaceTimingInFirmware()">Replace Timing...</button>
                 <span class="btn-spacer"></span>
                 <button type="button" class="btn btn-success" onclick="generate()" id="generateBtn">Generate Binary</button>
             </div>
@@ -1314,6 +1315,7 @@
                 <p style="margin-top:8px;"><button class="btn btn-outline" onclick="switchTab('configure')">Go to Configure</button></p>
             </div>
             <div id="inspectContent" style="display:none;">
+                <div id="sourceInfo" class="status" style="display:none;margin-bottom:12px;"></div>
                 <h3 style="margin-bottom:12px;">CLI Command</h3>
                 <div class="cli-preview" id="cliPreview">
                     <button class="copy-btn" onclick="copyCliCmd()">Copy</button>
@@ -2075,15 +2077,81 @@ function showStatus(msg, type) {
 }
 
 // ============================================================
-// Load Binary via file path dialog
+// Load Binary / FIP / FWU_FIP / FWPK via file path dialog
 // ============================================================
+function escapeHtmlText(s) {
+    return String(s).replace(/[&<>"']/g, function(ch) {
+        return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch];
+    });
+}
+
+function renderSourceInfo(data) {
+    const el = document.getElementById('sourceInfo');
+    if (!el) return;
+    const src = data.source;
+    if (!src) {
+        el.style.display = 'none';
+        return;
+    }
+    let html = '';
+    const kind = src.container_kind || 'timing_table';
+    if (kind === 'fip' || kind === 'fwu_fip') {
+        const ent = (src.fip && src.fip.timing_entry) || {};
+        const off = (ent.offset || 0);
+        const sz = (ent.size || 0);
+        html += '<div><strong>Source:</strong> ' + escapeHtmlText(kind.toUpperCase()) +
+                ' &middot; scp-timing @0x' + off.toString(16) +
+                ' size 0x' + sz.toString(16) +
+                ' &middot; payload=' + escapeHtmlText(src.timing_payload_kind || '') + '</div>';
+    } else if (kind === 'fwpk_container') {
+        html += '<div><strong>Source:</strong> FWPK container</div>';
+    } else {
+        html += '<div><strong>Source:</strong> raw timing table</div>';
+    }
+    if (src.fwpk && src.fwpk.tables && src.fwpk.tables.length > 0) {
+        const tables = src.fwpk.tables;
+        html += '<div style="margin-top:6px;"><strong>Table:</strong> ';
+        if (tables.length > 1 && src.input_path) {
+            html += '<select id="sourceTableSelect">';
+            tables.forEach(function(t) {
+                const selected = (t.name === src.selected_table) ? ' selected' : '';
+                html += '<option value="' + escapeHtmlText(t.name) + '"' + selected + '>' +
+                        escapeHtmlText(t.name) + '</option>';
+            });
+            html += '</select>';
+        } else {
+            html += escapeHtmlText(src.selected_table || '');
+        }
+        html += ' &middot; default=' + escapeHtmlText(src.fwpk.default_table || '') + '</div>';
+    } else if (src.selected_table) {
+        html += '<div style="margin-top:6px;"><strong>Table:</strong> ' +
+                escapeHtmlText(src.selected_table) + '</div>';
+    }
+    html += '<div style="margin-top:6px;font-size:12px;opacity:0.8;">timing MD5: ' +
+            escapeHtmlText(src.extracted_timing_md5 || '') + '</div>';
+    if (src.warnings && src.warnings.length) {
+        src.warnings.forEach(function(w) {
+            html += '<div style="margin-top:4px;color:#92400e;">Warning: ' +
+                    escapeHtmlText(w) + '</div>';
+        });
+    }
+    el.innerHTML = html;
+    el.style.display = 'block';
+    const select = document.getElementById('sourceTableSelect');
+    if (select && src.input_path) {
+        select.onchange = function() {
+            analyzeBinaryFile(src.input_path, select.value);
+        };
+    }
+}
+
 function loadBinary() {
-    openFilePathDialog('Load Binary', 'ddr_timing_table.bin', 'load_binary', '.bin', (filePath) => {
+    openFilePathDialog('Load Binary / FIP / FWU_FIP', 'ddr_timing_table.bin', 'load_binary', '.bin', (filePath) => {
         analyzeBinaryFile(filePath);
     });
 }
 
-async function analyzeBinaryFile(filePath) {
+async function analyzeBinaryFile(filePath, table) {
     showStatus('Analyzing binary...', '');
     document.getElementById('status').className = 'status';
     document.getElementById('status').style.display = 'block';
@@ -2094,7 +2162,8 @@ async function analyzeBinaryFile(filePath) {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
                 file_path: filePath,
-                dram_type_override: 'auto'
+                dram_type_override: 'auto',
+                table: table || null
             })
         });
         const result = await response.json();
@@ -2102,6 +2171,7 @@ async function analyzeBinaryFile(filePath) {
         if (result.success) {
             fillGuiFromAnalysis(result.data);
             showInspectorResults(result.data);
+            renderSourceInfo(result.data);
             switchTab('inspect');
 
             if (result.data.orbit?.available === false) {
@@ -2112,11 +2182,56 @@ async function analyzeBinaryFile(filePath) {
                 showStatus('Binary loaded and analyzed successfully.', 'success');
             }
         } else {
-            showStatus('<strong>Error:</strong> ' + result.message, 'error');
+            showStatus('<strong>Error:</strong> ' + escapeHtmlText(result.message), 'error');
         }
     } catch (e) {
-        showStatus('<strong>Error:</strong> ' + e.message, 'error');
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
     }
+}
+
+function replaceTimingInFirmware() {
+    openFilePathDialog('Select Input Firmware (FIP/FWU_FIP/FWPK)', 'fip.bin', 'replace_input', '.bin', (inputPath) => {
+        openFilePathDialog('Select New Timing Table / FWPK', 'ddr_timing_table.bin', 'replace_timing', '.bin', (timingPath) => {
+            const table = window.prompt('Target table (blank = auto/default, or lpddr4 / lpddr5):', '');
+            if (table === null) return;
+            openFilePathDialog('Output New Firmware Path', inputPath + '.new.bin', 'replace_output', '.bin', async (outputPath) => {
+                showStatus('Replacing timing table...', '');
+                try {
+                    const response = await fetch('/replace-timing', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            input_path: inputPath,
+                            timing_path: timingPath,
+                            output_path: outputPath,
+                            table: table.trim() || null,
+                            dry_run: false,
+                            force: false
+                        })
+                    });
+                    const result = await response.json();
+                    if (result.success) {
+                        const rep = result.report || {};
+                        const out = rep.output || {};
+                        let msg = '<strong>Timing replaced.</strong> output=' + escapeHtmlText(outputPath) +
+                                  '<br>changed=' + escapeHtmlText(out.changed_bytes) +
+                                  ' bytes, md5=' + escapeHtmlText(out.md5 || '');
+                        if (rep.written === false && rep.note) {
+                            msg += '<br>' + escapeHtmlText(rep.note);
+                        }
+                        (rep.warnings || []).forEach(function(w) {
+                            msg += '<br>Warning: ' + escapeHtmlText(w);
+                        });
+                        showStatus(msg, 'success');
+                    } else {
+                        showStatus('<strong>Error:</strong> ' + escapeHtmlText(result.message || 'replace failed'), 'error');
+                    }
+                } catch (e) {
+                    showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+                }
+            });
+        });
+    });
 }
 
 function fillGuiFromAnalysis(data) {

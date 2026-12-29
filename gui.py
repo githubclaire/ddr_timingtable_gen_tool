@@ -13,6 +13,8 @@ import struct
 import subprocess
 import sys
 
+import firmware_image
+
 from orbit_config import (
     make_orbit_config_class, EMMC_CM4_TIME_TB_SIZE, MAXSIZEOF_TIMINGTAB,
 )
@@ -342,26 +344,19 @@ def parse_timing_entries(data, dram_type, density=None, density_index=None):
     }
 
 
-def analyze_binary_file(file_path, dram_type_override=None, two_channel_override=None):
-    """Analyze a per-DRAM timing-table image.
+def analyze_timing_data(data, file_path='<memory>', file_size=None, source=None,
+                        dram_type_override=None, two_channel_override=None):
+    """Analyze a raw 4 KiB timing-table image (timing + orbit_config prefix).
 
-    The SCP build pads each image to 4 KiB and stores only the orbit_config
-    prefix at 0x800, so identification is content-based (see
-    ``_identify_binary``).  Timing-only images are still accepted: the timing
-    entries are parsed and the orbit section is reported as unavailable.
+    ``data`` must already be the extracted per-DRAM timing table; container
+    extraction (raw/FWPK/FIP/FWU_FIP) is handled by
+    :func:`firmware_image.load_timing_source` and
+    :func:`analyze_binary_file`.
     """
-    if not os.path.exists(file_path):
-        return {'success': False, 'message': f'File not found: {file_path}'}
-    try:
-        with open(file_path, 'rb') as f:
-            data = f.read()
-    except Exception as e:
-        return {'success': False, 'message': f'Error reading file: {str(e)}'}
-
-    file_size = len(data)
-    if file_size < 32:
+    file_size = len(data) if file_size is None else file_size
+    if len(data) < 32:
         return {'success': False,
-                'message': 'File too small to be a valid binary: %d bytes' % file_size}
+                'message': 'File too small to be a valid binary: %d bytes' % len(data)}
 
     # Identify (dram_type, two_channel) from content unless overridden.
     dram_type = dram_type_override if dram_type_override and dram_type_override != 'auto' else None
@@ -590,11 +585,46 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
                 'dynamic_power_down_threshold': orbit.get('dynamic_power_down_threshold', 65535),
                 'dynamic_self_refresh_threshold': orbit.get('dynamic_self_refresh_threshold', 32768),
                 'timingtable_size': orbit.get('timingtable_size', 4),
+                'num_of_region': orbit.get('num_of_region', 0),
+                'region_start': orbit.get('region_start', [0, 0]),
+                'region_end': orbit.get('region_end', [0, 0]),
                 'non_parseable_fields': non_parseable_fields,
             },
+            'source': source,
         },
     }
     return result
+
+
+def analyze_binary_file(file_path, dram_type_override=None, two_channel_override=None,
+                        table=None):
+    """Analyze a raw timing table, FWPK container, FIP or FWU_FIP image.
+
+    Input format is detected by content.  For FIP/FWU_FIP, the
+    ``scp-timing`` entry is extracted (recursively supporting an inner FWPK
+    container); ``table`` may select ``lpddr4``/``lpddr5`` or a full table
+    name for multi-table containers.
+    """
+    if not os.path.exists(file_path):
+        return {'success': False, 'message': f'File not found: {file_path}'}
+    try:
+        with open(file_path, 'rb') as f:
+            input_data = f.read()
+    except Exception as e:
+        return {'success': False, 'message': f'Error reading file: {str(e)}'}
+    try:
+        loaded = firmware_image.load_timing_source(
+            input_data, path=file_path, table=table)
+    except firmware_image.ImageToolError as e:
+        return {'success': False, 'message': str(e)}
+    return analyze_timing_data(
+        loaded['timing_data'],
+        file_path=file_path,
+        file_size=len(input_data),
+        source=loaded['source'],
+        dram_type_override=dram_type_override,
+        two_channel_override=two_channel_override,
+    )
 
 
 
@@ -885,7 +915,65 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             file_path = params.get('file_path', 'ddr_timing_table.bin')
             dram_type_override = params.get('dram_type_override', 'auto')
             two_channel_override = params.get('two_channel_override', None)
-            result = analyze_binary_file(file_path, dram_type_override, two_channel_override)
+            table = params.get('table') or None
+            result = analyze_binary_file(
+                file_path, dram_type_override, two_channel_override, table=table)
+
+            self.send_response(200)
+            self.send_header('Content-type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+
+        elif self.path == '/replace-timing':
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length).decode('utf-8')
+            params = json.loads(body)
+            input_path = params.get('input_path', '')
+            timing_path = params.get('timing_path', '')
+            output_path = params.get('output_path', '')
+            table = params.get('table') or None
+            allow_incompatible = bool(params.get('allow_incompatible', False))
+            force = bool(params.get('force', False))
+            dry_run = bool(params.get('dry_run', False))
+            try:
+                if not input_path or not timing_path or not output_path:
+                    raise firmware_image.ImageToolError(
+                        'input_path, timing_path and output_path are required')
+                with open(input_path, 'rb') as f:
+                    input_data = f.read()
+                with open(timing_path, 'rb') as f:
+                    timing_data = f.read()
+                old_src = firmware_image.load_timing_source(
+                    input_data, path=input_path, table=table)
+                target_table = old_src['source'].get('selected_table')
+                new_src = firmware_image.load_timing_source(
+                    timing_data, path=timing_path,
+                    table=target_table or table)
+                out_bytes, report = firmware_image.replace_timing_in_bytes(
+                    input_data,
+                    new_src['timing_data'],
+                    table=target_table or table,
+                    allow_incompatible=allow_incompatible,
+                )
+                report['dry_run'] = dry_run
+                if dry_run:
+                    report['written'] = False
+                else:
+                    if os.path.abspath(input_path) == os.path.abspath(output_path):
+                        raise firmware_image.ImageToolError(
+                            'input_path and output_path must differ (in-place replacement is refused)')
+                    if report['output']['noop'] and not force:
+                        report['written'] = False
+                        report['note'] = 'no-op: new timing table is identical; output not written'
+                    else:
+                        firmware_image.write_file_atomic(
+                            output_path, out_bytes, force=force)
+                        report['written'] = True
+                result = {'success': True, 'report': report}
+            except firmware_image.ReplacementRejected as e:
+                result = {'success': False, 'message': str(e), 'report': e.report}
+            except Exception as e:
+                result = {'success': False, 'message': str(e)}
 
             self.send_response(200)
             self.send_header('Content-type', 'application/json')

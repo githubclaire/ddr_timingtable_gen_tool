@@ -126,6 +126,58 @@ Features:
   - dsm-en (shows only for LPDDR5)
   - rank-interleaving (shows when num-rank=2)
 
+## Firmware Image (FIP / FWU_FIP) Inspection and Replacement
+
+`ddr_image_tool.py` (backed by `firmware_image.py`) works with four input
+shapes, detected by **content** rather than filename:
+
+- raw 4 KiB timing table (existing generator output)
+- FWPK multi-table container (`ddr_timing_table.bin`, 8316 bytes)
+- TF-A FIP image (`fip.bin`; `scp-timing` payload is usually an FWPK container)
+- FWU FIP image (`fwu_fip.bin`; `scp-timing` payload may be a raw 4 KiB table)
+
+All inputs can be parsed into the same timing/orbit parameters:
+
+```bash
+# Parse JSON (includes source metadata, selected FWPK table, timing entries)
+python3 ddr_image_tool.py parse fip.bin --json
+python3 ddr_image_tool.py parse fwu_fip.bin --json
+python3 ddr_image_tool.py parse ddr_timing_table.bin --table lpddr5 --json
+
+# Extract one 4 KiB timing table
+python3 ddr_image_tool.py extract fip.bin --table lpddr5 --output timing_lp5.bin
+
+# Replace timing in a firmware image (writes a new file, never in-place)
+python3 ddr_image_tool.py replace --input fip.bin --timing new_lp5.bin \
+    --table lpddr5 --output fip_new.bin --json --report-json replace_report.json
+```
+
+Safety/validation behavior of `replace`:
+
+- Same-size slot replacement only (normal timing tables are 4096 bytes; FWPK
+  container metadata is preserved; other FIP entries, TOC, padding and
+  certificates are untouched).
+- Rejects `--input == --output` and existing `--output` without `--force`;
+  `--dry-run` validates and reports without writing; no-op is not written by
+  default.
+- Compatibility check rejects `dram_type`, `two_channel`, `omc_channel`,
+  `num_of_region`/`region_start`/`region_end` mismatches unless
+  `--allow-incompatible` is explicitly given; density/rank/dq/byte/frequency
+  changes are reported as warnings for board validation.
+- Re-parses the output and verifies all bytes outside the target timing slice
+  are unchanged.
+- FIP/FWU_FIP certificate entries are reported with a signing warning; for
+  secure-boot/signed images regenerate signatures/certificates through the
+  signing flow. Replacing `fip.bin` does not update `fwu_fip.bin`.
+- Pure Python standard library; no dependency on TF-A `fiptool` or its
+  shared-library environment.
+
+The Web GUI's **Load Binary / FIP** accepts all four input types and shows the
+source chain (`FIP -> scp-timing entry -> FWPK table -> timing table`), with a
+table selector when a container has multiple tables. **Replace Timing...**
+writes a new firmware image through the same backend API and shows warnings and
+the changed-byte summary.
+
 ## Testing
 
 ```bash

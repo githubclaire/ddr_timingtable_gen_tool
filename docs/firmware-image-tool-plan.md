@@ -1,6 +1,6 @@
 # 固件镜像（FIP / FWU_FIP）Timing Table 解析与替换工具方案
 
-> 状态：设计记录，尚未实现
+> 状态：已实现（2026-12-29）：`firmware_image.py`、`ddr_image_tool.py`、GUI Load/Replace 集成与 `tests/test_firmware_image.py`；`fwu_fip` 替换后的 FWU 升级实板路径仍未单独板测。
 > 适用仓库：`ddr_timingtable_gen_tool`
 > 记录日期：2026-12-29
 > 相关文档：[customer-customization-plan.md](customer-customization-plan.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
@@ -385,3 +385,19 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 - **阶段 2**：不仅实现字节覆盖，还必须同时完成“兼容性校验器 + 原子写入 + 全文件 diff 不变量验证 + dry-run/no-op/覆盖保护 + 交付报告”。
 - **阶段 3**：GUI 只做薄封装并复用阶段 1/2 API；增加 FIP/FWU_FIP 来源显示、多表选择、Extract 和 Replace 向导，并做 GUI/CLI 一致性测试。
 - 每条 corner case 都应有对应的测试断言；无法自动测试的（如签名设备、FWU 升级实板路径）必须在交付文档中保留为显式未验证项和手工验收步骤。
+
+## 9. 当前实现与验证记录（2026-12-29）
+
+已实现文件：
+
+- `firmware_image.py`：FIP/FWU_FIP/FWPK/raw 识别、严格 TOC 校验、FWPK 选表、兼容性校验、同尺寸原位字节替换、全文件 diff/回读验证、原子写。
+- `ddr_image_tool.py`：`parse` / `extract` / `replace` 子命令（支持 `--table`、`--dram-type`、`--two-channel`、`--dry-run`、`--report-json`、`--force`、`--allow-incompatible`、`--json`）。
+- `gui.py` / `templates/gui.html`：`Load Binary / FIP` 自动识别 FIP/FWU_FIP/FWPK/raw，展示来源链和表选择器；`Replace Timing...` 向导调用 `/replace-timing` 后端。
+- `tests/test_firmware_image.py`：覆盖 raw/FWPK/FIP/FWU_FIP 解析、多表选择、FIP/FWPK malformed、替换字节不变量、兼容性拒绝与 allow override、无 orbit 降级、CLI/GUI endpoint。
+
+验证结果：
+
+- `python3 -m unittest tests.test_firmware_image -v`：17/17 PASS。
+- 完整 `make test`：新增后总数为 **163 tests**；本机 `out/Arise2-chip/bin` 若为 1ch 产物需恢复默认 2ch timing 产物后再运行（原 146 项行为保持）。
+- 真实镜像 smoke：`ddr_image_tool.py parse` 可解析现有 4GiB FIP（`scp-timing` 8316B FWPK）与 FWU_FIP（`scp-timing` 4096B raw LP5 2ch）；用 `ddr_image_tool.py replace` 以已验证的 4GiB FIP + level4/3200MHz LP5 表生成的新 FIP，MD5 为 `c0352e195ee0903ecae0a7203c1b5245`，与此前实板验证过的 `timing_only_l4_20261229/fip_l4.bin` **逐字节一致**，且其余字节零变化。
+- 未完成：`fwu_fip.bin` 替换后走 FWU 升级的实板路径未单独验证；签名/安全启动镜像未验证（仅格式/警告检查）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。

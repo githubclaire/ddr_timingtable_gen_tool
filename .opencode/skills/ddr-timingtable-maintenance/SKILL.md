@@ -21,6 +21,7 @@ the SCP build output.
 | Build config headers | `/home/se/git/arise2/build/arise2/include/arise2_config.h` |
 | Full-stack capacity / low-capacity chain | `/home/se/.config/opencode/skills/arise2-soc-ddr-layout/SKILL.md` |
 | Delivery/decision/validation doc | `docs/customer-customization-plan.md` |
+| FIP/FWU_FIP parsing & replacement tool | `firmware_image.py`、`ddr_image_tool.py`、`docs/firmware-image-tool-plan.md` |
 
 The original toolchain output is the byte-level oracle. Do not "improve"
 generation semantics without also updating the parity tests.
@@ -126,6 +127,42 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   `DDR_DEFAULT_CH`; `test_build_scp_parity` parses the build args from
   `build/scp.mk`.
 
+## Firmware image (FIP / FWU_FIP / FWPK) parsing and replacement (2026-12-29)
+
+- `firmware_image.py` (pure Python stdlib) detects input by content:
+  - raw 4 KiB timing table
+  - FWPK container (`0x4657504B` / bytes `KPWF`, 8316B for LP4+LP5)
+  - FIP (`0xAA640001`) with `scp-timing` UUID raw
+    `33 9a bc 9c d9 b4 4a c3 a7 05 23 d7 1d 5f 29 ce`
+  - FWU_FIP (same FIP magic; often raw 4 KiB `scp-timing` and FWU entries)
+- In current images the nested shapes differ and must be detected dynamically:
+  `fip.bin` `scp-timing` is an FWPK container (LP4+LP5 tables, default
+  `timing_table_lpddr5`); `fwu_fip.bin` `scp-timing` is a raw 4096B table.
+  Never assume filenames/sizes or hardcode offsets.
+- `ddr_image_tool.py` commands:
+  ```bash
+  python3 ddr_image_tool.py parse fip.bin --json
+  python3 ddr_image_tool.py parse fwu_fip.bin --table lpddr5 --json
+  python3 ddr_image_tool.py extract fip.bin --table lpddr5 --output t.bin
+  python3 ddr_image_tool.py replace --input fip.bin --timing new_lp5.bin \
+      --table lpddr5 --output fip_new.bin --json --report-json report.json
+  ```
+  `replace` refuses in-place/overwrite without `--force`, supports `--dry-run`,
+  same-size slot replacement only, full-file byte-diff verification, and
+  compatibility checks for `dram_type`/`two_channel`/`omc_channel`/regions
+  (`--allow-incompatible` override). Certificate/FWU warnings are reported;
+  signed images require external re-signing. GUI `Load Binary / FIP` and
+  `Replace Timing...` call the same backend.
+- Regression tests: `python3 -m unittest tests.test_firmware_image -v` (17 tests;
+  synthetic FWPK/FIP/FWU builders + malformed TOC, compatibility, CLI/GUI
+  endpoint). `make test` total is now 163 tests; `test_original_repo_4k_images_auto_identify`
+  still requires `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
+  to be default 2ch artifacts.
+- Real smoke: replacing the verified 4GiB FIP's LP5 table with the level4/3200MHz
+  table reproduces previously board-tested `fip_l4.bin` byte-for-byte
+  (MD5 `c0352e195ee0903ecae0a7203c1b5245`). `fwu_fip` replacement FWU upgrade path
+  is not yet board-tested.
+
 ## Sync workflow
 
 1. Update local headers from SCP:
@@ -161,7 +198,7 @@ explicit `TARGET_DDRSIZE` > `TARGET_DDR_SIZE` > derive from
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
 
-make test          # 146 tests (2026-12-29)
+make test          # 163 tests (2026-12-29; includes test_firmware_image)
 make coverage      # overall ~92%, orbit_config 100%
 ./tests/test_struct_layout.sh
 
@@ -171,6 +208,7 @@ python3 -m unittest tests.test_original_toolchain_compare -v
 python3 -m unittest tests.test_timing_parse_compare -v
 python3 -m unittest tests.test_ui_roundtrip tests.test_ui_param_coverage -v
 python3 -m unittest tests.test_gui_matrix tests.test_gui_server -v
+python3 -m unittest tests.test_firmware_image -v
 ```
 
 - `test_build_scp_parity` parses `TIMING_TABLE_GEN_ARGS` / `TIMING_FREQS`
