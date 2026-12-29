@@ -3,7 +3,7 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；完整 `<2GB` 启动链仍受低容量内存布局限制（见 4.7 与第 9 节）。
+> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB 与 1ch OMC0 4GB 均已上板验证通过**；完整 `<2GB` 启动链仍受低容量内存布局限制（见 4.7 与第 9 节）。
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）
 
 ---
@@ -733,6 +733,10 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 1ch → 4096；1ch 8Gb → 2048；2ch 8Gb rank2 → 8192；2ch 8Gb rank2 mixed → 12288；2ch 16Gb dq8 → 16384；显式 `TARGET_DDRSIZE=1234` 生效；haps 目标仍为 2048。
 - 构建生成矩阵实测（上述 4.7 结果）全部符合预期。
 - SCP 编译：1ch LP5 `TARGET_DDRSIZE=4096` 构建通过；1ch LP5 `TARGET_DDRSIZE=1024` 在 `config_sw_info.c` 暴露低容量保留区固定布局溢出（完整 `<2GB` 待改造）。
+- 1ch 4GB 全栈构建（容器 `buildenv-se_1000`，清理旧 `tf-a-build/tf-a-fwu-build/edk2_out/Build/scp_rom_build` 以确保所有依赖 `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL` 的组件重编）：
+  - 命令：`make arm-tf-fwu DDR_TWO_CHANNEL=0 DDR_DENSITY_GB=16 DDR_DQ_WIDTH=16 DDR_NUM_RANK=1 DDR_FREQ_LEVEL=1 SUPPORTED_BOARDS='Arise2-20A3'` → `build_rc=0`
+  - EDK2 编译参数确认：`-D DDR_TWO_CHANNEL=0 -D TARGET_DDRSIZE=4096`；`PcdSystemMemory01Size` 随之为 2GB 高区。
+  - 新 `ddr_timing_table_lpddr5.bin`（1ch prefix 360B）：`num_of_region=2`，`region_start=[0x80000000,0x880000000]`，`region_end=[0xFFFFFFFF,0x8FFFFFFFF]`，`omc_channel=0`，density/code/rank/dq/mrr = 16/7/1/16/0x55，chip size=16。
 
 ### 9.3 板级验证（8GB 2ch LPDDR5 Arise2 板）
 
@@ -753,8 +757,33 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 内存压测：`soc_memstress 4096 1 5`（4GiB×1 round×5 patterns）全部 `bad1=0 bad2=0`，`RESULT total_bad=0 ... PASS`（平均 3461.7 MB/s）；`stress-ng --vm 4 --vm-bytes 768M --vm-method all --timeout 15s` 成功完成（exit 0）。
   - 回读刷写后的 `/dev/mmcblk0boot0` 与 `boot1` MD5 均为 `84aca5425ee2eea0cdd3289eeaaa23cd`，与 hybrid `fip.bin` 一致。
 
-### 9.4 待办/边界
+### 9.4 1ch 4GB 板级验证（2026-12-29，OMC0）
 
-- **1ch OMC1**：本轮未改 `DDR_DEFAULT_CH`/CMN600 `snf_table`/hash-remap；`DDR_RM_TYPE` 仍只随通道数变化（2ch=2，1ch=0xf），1ch 仅保证 OMC0 现有路径，OMC1 仍需按第 3 节完成硬件验证后才能宣称支持。
+- 刷机前备份当时运行的 2ch 8GB `ddr_capacity_20261229` hybrid 启动分区：
+  - `/home/se/proj/arise2/soc_fw/backup_20261229/fip_2ch_capacity_boot0.bin`
+  - `/home/se/proj/arise2/soc_fw/backup_20261229/fip_2ch_capacity_boot1.bin`
+  - 两者 MD5 均为 `84aca5425ee2eea0cdd3289eeaaa23cd`（与 2ch hybrid `fip.bin` 一致）。
+- 全栈 1ch 4GB 固件产物目录：`/home/se/proj/arise2/soc_fw/fw_1ch_4gb_20261229/`
+  - `fip.bin` MD5 `fdf459c99b8f2cc8d0cd873586fd31d4`（包含新编 1ch SCP、TF-A、EDK2、OP-TEE、packed config/certs；非 hybrid）
+  - `arise2-bl2_lpddr5.bin` MD5 `7ac87da403b8831196ecaf2ce2d7dd3b`
+  - `ddr_timing_table_lpddr5.bin` MD5 `2d745cbb638310176ae1255e841bd60c`
+  - `fwu_fip.bin` 保持原始 `7dc2a0d2d838c0e3b0d163b388cdbf6a`（仅用于刷写载体）
+- 刷写：`SSH_OPTS="-i ... -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=5" flash_fip_auto.sh -m optee -p .../fw_1ch_4gb_20261229 -H root@192.168.1.123` → fwu/fip 写入成功、重启返回 SSH。
+- 启动与内存布局验证（`root@192.168.1.123`，重启前后各验证一次）：
+  - `SwInfo`：`ChannelSize=0x1000`（4096MB）、`ChannelNum=0x1`、`TotalMemSize=0x1000`（4096MB）、`DdrFreqIdx=0xf`（6000MT/s）；`mem_start_addr=0x8e0000000`、`mem_end_addr=0x8ffffffff`（1ch 4GB 高区 2GB 顶部，GPU 512MB 保留区 0x8e0000000..0x8ffffffff）。
+  - `dmesg`：`Memory: 3278700K/4106620K available`（物理 4GB）；`/proc/iomem`：高区 `880000000-8dfffffff : System RAM`（1.5GB 可用，低区另有约 1.9GB System RAM）；`/proc/meminfo MemTotal=3394088 kB`。
+  - 设备频率：`/sys/class/devfreq/GLF0005:00/cur_freq=6000000000`，available `800M 3200M 4800M 6000M`。
+  - GDM：`gdm3`/`gdm` active，`gnome-shell`/`Xorg` 正常运行。
+  - 高/低物理区访问确认（`highmem_probe`，读取 `/proc/self/pagemap`）：
+    - `highmem_probe 1024`：present=262144 pages，`low_dram0=195072`，`high_dram1=67072`，max_phys=`0x8dafff000`（确认落到高区 `0x880000000..0x8dfffffff`，而非只使用低区）。
+    - `highmem_probe 1536`：present=393216，`low_dram0=326144`，`high_dram1=67072`。
+  - 内存压测：`soc_memstress 1536 1 5` 5 种 pattern 全部 `bad1=0 bad2=0`，`RESULT total_bad=0 elapsed_s=6.97 avg_MBps=3464.3 PASS`；`stress-ng --vm 4 --vm-bytes 512M --vm-method all --timeout 15s` 成功完成（exit 0）。
+  - 回读 `/dev/mmcblk0boot0` 与 `boot1` MD5 均为 `fdf459c99b8f2cc8d0cd873586fd31d4`，与完整 1ch 4GB `fip.bin` 一致。
+- 结论：**1ch OMC0 / 4GB 配置已在实板完成全栈构建、刷写、启动、SwInfo 容量/通道上报、低/高物理地址访问和内存压力验证**。
+
+### 9.5 待办/边界
+
+- **1ch OMC1**：本轮未改 `DDR_DEFAULT_CH`/CMN600 `snf_table`/hash-remap；`DDR_RM_TYPE` 仍只随通道数变化（2ch=2，1ch=0xf），1ch 仅验证了默认 OMC0 路径；OMC1 仍需按第 3 节完成 CMN600 映射/板级验证后才能宣称支持。
 - **完整 `<2GB`**：本轮完成 `orbit_config` 单 region0 与 `system_mmap.h` 顶部计算，并确认构建生成值正确；但 `arise2_config.h` TZC/固件保留区、视频/GPU 保留区、内核/ramdisk 固定地址（`KERNEL_LOAD_ADDR=0x90000000` 等）、TF-A/U-Boot/EDK2 低容量布局尚未改造；`TARGET_DDRSIZE=1024` 的 SCP 编译已复现固定布局冲突。需完成跨启动链低容量内存布局设计后再开放 `<2GB` 产品支持。
-- 若需恢复刷机前固件：使用 `soc_6369_gpu` 目录（`fip.bin` MD5 `56de62012488fe202a5328b4cf765954`）或 `orig_20261204` 原始备份通过 `flash_fip_auto.sh` 刷回；当前板卡保留在已验证的 `ddr_capacity_20261229` hybrid（6000MT/s 档）。
+- 当前板卡停留在已验证的 1ch OMC0 4GB 全栈固件（`fip.bin` MD5 `fdf459c99b8f2cc8d0cd873586fd31d4`，6000MT/s 档）。
+- 若需恢复 2ch 8GB：可刷回已验证的 `ddr_capacity_20261229` hybrid（`fip.bin` MD5 `84aca5425ee2eea0cdd3289eeaaa23cd`，启动分区备份在 `backup_20261229/fip_2ch_capacity_boot*.bin`）或更早的 `soc_6369_gpu` 目录（`fip.bin` MD5 `56de62012488fe202a5328b4cf765954`）/ `orig_20261204` 原始备份，通过 `flash_fip_auto.sh` 刷回即可。
