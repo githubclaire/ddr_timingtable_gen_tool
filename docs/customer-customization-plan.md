@@ -818,7 +818,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 板测：AP BL2 仍搬运 4096B timing 与 125784B scp-bl2；SCP 日志 `Get Power-Board Type: 20A3` 后 `[DMC] DDR FREQ: 3200 MHz`；Linux 启动，`MemTotal=3394088 kB`，`highmem_probe 1024`，`soc_memstress 1536 1 5` PASS，`stress-ng --vm 4 --vm-bytes 256M --timeout 15s` PASS。
   - 产物/日志目录 `/home/se/proj/arise2/soc_fw/timing_only_l4_20261229/`。
   - 约束：仅支持同一 `TARGET_DDRSIZE`/通道/DRAM 类型的 timing/频率替换；改变总容量仍需重编全套固件。
-- **工具化实现（2026-12-29）**：新增 `firmware_image.py` + `ddr_image_tool.py`，支持 raw 4KiB timing table、FWPK 容器、`fip.bin`、`fwu_fip.bin` 解析与同尺寸替换；GUI 增加 FIP/FWU_FIP Load 和 Replace Timing 向导。用该工具对已验证 4GiB FIP 替换 level4 LP5 表，生成的 FIP MD5 `c0352e195ee0903ecae0a7203c1b5245`，与上述已实板验证 `fip_l4.bin` 逐字节一致（其余字节零变化）。设计/覆盖范围/corner cases 见 [firmware-image-tool-plan.md](firmware-image-tool-plan.md)。
+- **工具化实现（2026-12-29）**：新增 `firmware_image.py` + `ddr_image_tool.py`，支持 raw 4KiB timing table、FWPK 容器、`fip.bin`、`fwu_fip.bin` 解析与同尺寸替换；GUI 增加 FIP/FWU_FIP Load 和 Replace Timing 向导。工具生成的 3200MHz FIP 已上板验证（SCP 1ch/3200MHz、Linux/SwInfo、停 GDM 后内存遍历/压测 PASS；3200MHz 下 GDM/GPU 持续 hang detect 的桌面稳定性问题需单独评估）；工具替换后的 `fwu_fip.bin` 也已完成实板 fastboot FWU 流程验证（已知良好 `fwu_fip` 的 raw timing slot 1 字节替换，FWU 2ch/5500 阶段 + 正常 1ch/6000 启动均通过）。设计/覆盖范围/corner cases 与完整日志路径见 [firmware-image-tool-plan.md](firmware-image-tool-plan.md) 第 6/8/9 节。
 
 ### 9.6 低容量布局板级验证（1GB / 2GB，2026-12-29）
 

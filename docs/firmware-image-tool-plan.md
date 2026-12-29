@@ -1,6 +1,6 @@
 # 固件镜像（FIP / FWU_FIP）Timing Table 解析与替换工具方案
 
-> 状态：已实现（2026-12-29）：`firmware_image.py`、`ddr_image_tool.py`、GUI Load/Replace 集成与 `tests/test_firmware_image.py`；`fwu_fip` 替换后的 FWU 升级实板路径仍未单独板测。
+> 状态：已实现并完成工具生成 FIP/FWU_FIP 的实板验证（2026-12-29）：`firmware_image.py`、`ddr_image_tool.py`、GUI Load/Replace 集成与 `tests/test_firmware_image.py`；安全启动/签名镜像仍需外部签名流程（未做签名设备板测）。
 > 适用仓库：`ddr_timingtable_gen_tool`
 > 记录日期：2026-12-29
 > 相关文档：[customer-customization-plan.md](customer-customization-plan.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
@@ -346,6 +346,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 - **单表 FWPK / 默认名与内容不一致**：即使 FWPK 只有一张表，也以 TOC name 和 default_name 为准；若 default 名指向不存在表或表名/内容类型矛盾，应报错或要求显式 `--table`，不能按顺序取第 0 个。
 - **输入/输出跨文件系统/符号链接/只读挂载**：原子写临时文件必须与目标输出同目录；临时文件清理和错误返回要覆盖写入失败、磁盘满、权限不足；不要部分覆盖原文件。
 - **GUI 与 CLI 行为一致**：GUI 的 Load/Extract/Replace 必须调用同一个 `firmware_image.py` API，测试覆盖两者结果一致，避免 GUI 自己再写一套解析/替换逻辑。
+- **字段兼容 != 时序语义合法（2026-12-29 实板反例）**：替换前比较 `dram_type/two_channel/omc_channel/regions` 只能拦截打包/拓扑级错误；`dram_t_ck`/`dfs_lvl_t_ck`/`timingtable_size`/timing entries 之间还需满足 SCP `orbit_init` 的 rate-map、training/DFS 顺序和 JEDEC 约束。实板曾出现 `fwu_fip` raw 表改成 4800/3 档后通过字段检查但 `SCP_BL2U` `[DMC] init fail: 1`。工具调用者应使用生成器约束检查或实板验证；后续可在 `validate_timing_compatibility` 增加 DRAM 频率集合/DFS/格式约束强校验。
 
 ## 7. 实施阶段与验收
 
@@ -400,4 +401,8 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 - `python3 -m unittest tests.test_firmware_image -v`：17/17 PASS。
 - 完整 `make test`：新增后总数为 **163 tests**；本机 `out/Arise2-chip/bin` 若为 1ch 产物需恢复默认 2ch timing 产物后再运行（原 146 项行为保持）。
 - 真实镜像 smoke：`ddr_image_tool.py parse` 可解析现有 4GiB FIP（`scp-timing` 8316B FWPK）与 FWU_FIP（`scp-timing` 4096B raw LP5 2ch）；用 `ddr_image_tool.py replace` 以已验证的 4GiB FIP + level4/3200MHz LP5 表生成的新 FIP，MD5 为 `c0352e195ee0903ecae0a7203c1b5245`，与此前实板验证过的 `timing_only_l4_20261229/fip_l4.bin` **逐字节一致**，且其余字节零变化。
-- 未完成：`fwu_fip.bin` 替换后走 FWU 升级的实板路径未单独验证；签名/安全启动镜像未验证（仅格式/警告检查）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。
+- **工具生成的 FIP 板测（3200MHz level4）**：用本工具对 `restore_omc1_verified_20261229/fip.bin` 替换 LP5电平表得到 `fip.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（与旧 `fip_l4.bin` 逐字节一致），使用已知良好 `fwu_fip.bin` 刷写。SCP 日志 `BUILD OPTIONS: lp5 1ch!` / `DDR FREQ: 3200 MHz` / `Module initialization complete!`；Linux 启动 `SwInfo.ChannelSize=0x1000`、`DdrFreqIdx=0x7`、`MemTotal=3394088 kB`、devfreq `3200000000`；停 GDM 后 `highmem_probe 1024`（`other=0`）、`soc_memstress 1536` PASS、`stress-ng` PASS。日志目录 `/home/se/proj/arise2/soc_fw/tool_fip_l4_verify_20261229/`。
+  - 观察限制：3200MHz + GDM 运行时 `arise2` 驱动持续 `hang detect` 并周期打印寄存器/watermark，GDM 停止后循环消失；此前 6000MHz 固件 GDM 正常。说明该低速档在桌面/GPU 场景仍需单独评估，不能把内存压测 PASS 等同于 GDM/GPU 渲染稳定。本轮板测需要临时静态 IP（主机无 DHCP 服务）；该现象与 timing 替换无关。
+- **工具生成的 FWU_FIP 板测（FWU raw slot 替换路径）**：对已知良好 `fwu_fip.bin` 的 4096B raw `scp-timing` 条目做 1 字节差异替换（padding 字节 0→1，保持时序行为不变；工具报告 changed=1、目标范围外 changed=0、新 MD5 `449f158aa4dfbc62e79c4dabcd7ae022`），配合已验证 `fip.bin` 走完整 `fastboot flash fwu_fip` → `NS_BL2U` → `flash fip` → 重启流程：fastboot 写入成功，SCP 日志先 FWU 阶段 `lp5 2ch!`/`DDR FREQ: 5500 MHz`/模块初始化完成，再正常启动 `lp5 1ch!`/`6000 MHz`；板卡返回 SSH，`boot0/1` MD5 恢复为 `81a61f7d633b193226b1a40a4a3ecc68`。日志目录 `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229b/`。
+  - 反例记录：尝试把 `fwu_fip` 的 raw timing 从 5500 改为 4800（`dram_t_ck=1672`, `timingtable_size=3`, `dfs=[2512,5000]`）虽通过字段级兼容性检查，但实板 `SCP_BL2U` 报 `[DMC] init fail: 1`，fastboot 停留；经 J-Link 恢复 magic + 已知良好 `fwu_fip`/`fip` 刷回。说明字段兼容性检查不能替代 SCP `orbit_init`/rate-map/JEDEC 语义校验，后续可把 SCP DFS/波表约束纳入替换前校验；该反例日志在 `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229/`。
+- 未完成：签名/安全启动镜像的实板验签路径未验证（当前调试固件 `EDKSECURE_BOOT=0`，工具仅验证警告和不修改证书条目）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。

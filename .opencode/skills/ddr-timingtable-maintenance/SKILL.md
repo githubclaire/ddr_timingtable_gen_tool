@@ -158,10 +158,32 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   endpoint). `make test` total is now 163 tests; `test_original_repo_4k_images_auto_identify`
   still requires `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
   to be default 2ch artifacts.
-- Real smoke: replacing the verified 4GiB FIP's LP5 table with the level4/3200MHz
-  table reproduces previously board-tested `fip_l4.bin` byte-for-byte
-  (MD5 `c0352e195ee0903ecae0a7203c1b5245`). `fwu_fip` replacement FWU upgrade path
-  is not yet board-tested.
+- Real smoke / board validation (2026-12-29):
+  - Replacing the verified 4GiB FIP's LP5 table with the level4/3200MHz table
+    reproduces previously board-tested `fip_l4.bin` byte-for-byte (MD5
+    `c0352e195ee0903ecae0a7203c1b5245`). Board booted SCP 1ch 3200MHz / Linux
+    (`MemTotal=3394088`, `DdrFreqIdx=0x7`, devfreq 3200000000);
+    `highmem_probe 1024`, `soc_memstress 1536`, `stress-ng` PASS after stopping
+    GDM. With GDM running at 3200MHz the GPU driver loops `hang detect` register
+    dumps; this low-speed desktop/GPU stability issue is separate from the tool
+    and needs follow-up.
+  - `fwu_fip` raw-slot replacement board flow verified: 1-byte padding change in
+    raw `scp-timing` (tool reported changed=1, zero outside target), full
+    `fastboot flash fwu_fip` -> `NS_BL2U` -> `flash fip` -> reboot succeeded;
+    SCP logged FWU `2ch/5500` then normal `1ch/6000`, board returned SSH and
+    `boot0/1` MD5 restored to `81a61f...`. Logs in
+    `/home/se/proj/arise2/soc_fw/tool_fwu_verify_20261229b/`.
+  - Counterexample: changing `fwu_fip` timing to 4800/3 levels passed field-level
+    compatibility but `SCP_BL2U` printed `[DMC] init fail: 1` and fastboot hung;
+    recovered via J-Link magic + known-good fastboot. Field compatibility is not
+    full SCP `orbit_init`/rate-map/JEDEC semantic validation; avoid arbitrary
+    DFS/table edits in `fwu_fip` without generator/board validation.
+- Board environment notes (2026-12-29): serial console `/dev/ttyACM0` login
+  `glf`/`root` password `123` (sudo password `123`); if `NetworkManager` shows
+  `connecting (getting IP configuration)` there may be no DHCP server on host:
+  check `nmcli device status`, use `sudo ip addr add 192.168.1.123/24 dev
+  enaglf13i0` or set `Wired connection 1` manual (currently static 192.168.1.123).
+  Keep GDM stopped for low-memory/3200MHz memory tests; reboot restores it.
 
 ## Sync workflow
 
