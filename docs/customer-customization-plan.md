@@ -875,7 +875,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - 低容量下 `BOOT_WITH_RAMDISK=1` 未板测（地址已调整到 AP 窗口内，默认 eMMC 启动已板测）。
 - 1ch OMC0/OMC1 仍为编译期二选一，客户 blob 的 `omc_channel` 必须匹配固件 `DDR_DEFAULT_CH`；不支持同一固件运行时切换 OMC。
 - 仅替换 timing table 仅支持同一 `TARGET_DDRSIZE`/通道/LP4-LP5 类型下的 timing/频率/DFS 调整；容量变化必须重编整套固件。
-- 低容量 GDM 桌面空闲可用内存约 63MB（1GB）／约 1GB（2GB），重负载需按内存预算评估；**1GB 无法稳定运行 4K GNOME 桌面（373MB MemTotal，DRM/fbcon 4K 正常且无 GPU hang），4K 桌面要求 >=2GB**。
+- 低容量 GDM 桌面空闲可用内存约 63MB（1GB）／约 1GB（2GB），重负载需按内存预算评估；**1GB 无法进入 GNOME 桌面（4K 下内存不足；2026-12-30 强制 1080p 复测仍失败，见 9.8.5），桌面要求 >=2GB（1080p/4K 均 PASS）**。
 - 1ch OMC1 4K 依赖 SCP-firmware 本地提交 `4bb35094`（`DDR_DEFAULT_CH` 控制 `VMM_HASH/VMEM_HASH +0xC`）；旧 OMC1 固件不可用于 4K 桌面。
 - 安全启动/签名镜像（`EDKSECURE_BOOT=1`）仍缺签名镜像/密钥，未做实板验签验证（见 9.8.4）。
 
@@ -920,3 +920,16 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - 历史调试中间产物（`debug_1ch_omc1*`、`test_omc1_hashc1`、`test_omc1_cmakefix`、`4k_diag_20261229/omc1_hashc1`）是 OMC1 启动问题排查阶段构建，其中 `test_omc1_hashc1` 已知 SCP 超时；不作为 4K 发布候选，不重复执行破坏性刷写。
 - **仍未验证**：安全启动/签名镜像（`EDKSECURE_BOOT=1`）缺签名镜像与密钥，无法实板验签；当前所有板测使用 `EDKSECURE_BOOT=0` 调试固件，工具仅验证签名警告且不修改证书条目。
 - **硬件限制**：1GB 低容量（物理为 4GB 颗粒 + `TARGET_DDRSIZE=1024`）可启动 Linux/内存压测，但 373MB `MemTotal` 无法稳定运行 4K GNOME 桌面；4K 桌面最低 2GB 档位。
+
+
+#### 9.8.5 1GB 1080p 桌面复测（2026-12-30）
+
+- 目标：强制屏幕分辨率 1080p，验证 1GB 低容量能否进入桌面。
+- 方法：
+  - 屏幕固定 1080p：GRUB kernel cmdline 增加 `video=HDMI-A-1:1920x1080@60`（原配置备份 `/boot/grub/grub.cfg.bak_20261230`），并写入 `/home/glf/.config/monitors.xml`（1920x1080@60.000）；先在 4GB 最终固件 `a4f2d1...` 上重启验证 primary plane 1920x1080、Wayland active、hang 计数 0，PASS。
+  - 刷入 1GB 修复后固件 `verify_hashfix_20261229/1gb/fip.bin`（MD5 `8d37e8a5b832a73f363ea1f40252cf50`），测试结果目录 `/home/se/proj/arise2/soc_fw/4k_matrix_20261229/low_1gb_omc1_hashfix_1080p/`。
+- 结果：**FAIL，1GB 在 1080p 下仍无法进入桌面**。
+  - 启动后 DRM `connected/enabled`、fbcon/primary plane 为 `1920x1080`、`MemTotal=373284 kB`、`hang detect` 等计数为 0（无 GPU hang）。
+  - 串口/持久化 journal（`journalctl -b -1`）显示：`org.gnome.Shell@wayland.service` 启动时 gnome-shell 长时间卡在服务激活/启动阶段，10:01:34 启动，10:03:04 systemd 报 `start operation timed out. Terminating.`，10:03:09 以 SIGKILL 杀死 `gnome-shell`，`Failed to start org.gnome.Shell@wayland.service`；随后 GDM 回退 X11（`gdm-x-session[983]`，1920x1080），但 `org.gnome.Shell@x11.service` 同样在 10:04:50 timeout 被 SIGKILL，系统随后处于高负载/SSH banner 超时、串口命令无输出状态。
+  - 4K 下 1GB 同样是内存压力导致 Wayland/X11 shell 无法完成启动；1080p 减少 framebuffer 内存后仍无法满足 GNOME 默认服务（tracker/evolution/vfs/goa 等）启动内存与超时要求。结论：1GB 低容量默认 GNOME 桌面对 1080p/4K 均不可用，桌面配置最低要求 2GB。
+- 测试结束后板卡已恢复为最终 4GB OMC1 固件 `a4f2d1c086d8fe00b2d3d042d730de12`，保持屏幕 1080p；回读 `boot0/1` MD5 一致，1080p 桌面检查 PASS（Wayland active、primary plane 1920x1080、hang=0）。如需恢复 4K：恢复 `/boot/grub/grub.cfg.bak_20261230` 并删除 `/home/glf/.config/monitors.xml`。
