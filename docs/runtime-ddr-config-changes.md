@@ -144,6 +144,25 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 - 记录与证据：`/home/se/proj/arise2/soc_fw/merge_verify_20261230/`（`summary.tsv`、`summary.md`、构建/串口/4K 截图/压测日志）。测试后已恢复稳定回退固件 `a4f2d1c086d8fe00b2d3d042d730de12`（`MemTotal=3394088 kB`、`DEVFREQ=6000000000`、4K PASS），并清理板端测试工具。
 - 待办：ACPI 路径要默认恢复 Ethernet/eMMC/devfreq，需同步更新板端内核驱动 ACPI ID（支持 `GLNF0005/0006/0013`）或在 firmware/rootfs 兼容策略中保留 `GLF` 匹配；本次未改动该上游 HID 迁移。
 
+## 5.2 合并后板端 rootfs/内核更新与固化验收（2026-12-30）
+
+- **ACPI HID 兼容根因与解决**：合并后上游 ACPI DSDT/EDK2 使用 `GLNF0005`（devfreq）、`GLNF0006`（eMMC/SDHCI）、`GLNF0013`（Ethernet），板端旧内核 `6.18.39+deb12-arm64`（提交 `1cc374616906`）只匹配 `GLF*`，默认 ACPI 启动无 Ethernet/eMMC/devfreq。更新板端内核到 `linux-6.18` `gerrit/master` `b5704652832542e4a212b681540b98855b4ffbf1` + 板端 `board_kernel.config`（`LOCALVERSION=+deb12-arm64`，gcc 10.2.1）；该提交含 `78c2ebf99b54 change HID from GLF to GLNF`，在 clk/gpio/pinctrl/i2c/spi/uart/rtc/pwm/audio/usb/watchdog 等 39 个驱动中同时保留旧 `GLF` 并新增 `GLNF` 双匹配。
+- **gf_dmc probe 挂死与修复**：master 版 `drivers/devfreq/gf_dmc.c` 在板端旧 SCP 固件上 probe 停在 `SMCCC: SOC_ID` 后（`gf-dmc-freq ... ready` 不打印）；将 `gf_dmc.c` 回退为 `1cc374616906` 版本并仅在 ACPI 表补 `GLNF0005`（保留原用户态 governor，不启用 master 新 policy/ICC 路径）后正常。最终内核 `vmlinuz` MD5 `68ff9b98df5669765bb5cbcae8fd111f`；补丁、配置、日志与 artifacts 记录在 `/home/se/proj/arise2/soc_fw/rootfs_update_20261230/`（`summary.md`、`artifacts/`）。
+- **板端部署与备份**：更新 `/boot/vmlinuz-6.18.39+deb12-arm64`、`/boot/initrd.img-6.18.39+deb12-arm64`、`/boot/config-*`、`/boot/System.map-*` 及 `/lib/modules/6.18.39+deb12-arm64`（保留 `updates/dkms` 外部模块）；原内核/initrd 备份在 `/boot/*.old` 与 `/root/kernel_backup_glnf_20261230/boot/`，原模块树备份在 `/root/kernel_backup_glnf_20261230/lib_modules/`。`modules.alias` 确认 `GLNF0013/GLF0013 -> dwmac_generic`；Image 内建 `GLNF0005/GLF0005`（gf_dmc）与 `GLNF0006/GLF0006`（sdhci-glf）。
+- **默认设备与双 HID 兼容 smoke**：
+  - 合并 ACPI `fip.bin` `42eeee4a2a370e7328c1fc33ec134086`（1ch 4GB OMC1）：无需任何 `driver_override`/手工绑定，默认 `enaglnf13i0=192.168.1.123/24`、eMMC `boot0/1` MD5 与 `fip.bin` 一致、`GLNF0005:00=6000000000`，`board_4k_check` `RESULT=PASS`（4K 截图 3840x2160、非黑 1.0000、颜色 126、hang=0）。
+  - 稳定 GLF 固件 `a4f2d1c086d8fe00b2d3d042d730de12`：新内核默认 `enaglf13i0`、eMMC、`GLF0005:00=6000000000` 正常，确认不破坏旧固件回退兼容。
+  - 2ch LP5 8GB 合并产物 smoke：ACPI `fip.bin` `2ab93fe2c1b1e780048376880464a72a` 与 DTS `fip.bin` `3114f44be00f95f1224f73157dcc5c12` 均 `table accepted: 2ch OMC2 total=8192 MB geometry=8192 MB`、BL2 DDR 8192MB、默认网络/devfreq/eMMC 正常（证据 `acpi_2ch_smoke/`、`dts_2ch_smoke/`）。
+- **固化验收矩阵（分两级）**：
+  - 完整 42 项主矩阵（`scripts/run_runtime_matrix.sh`，每次合入必跑）：ACPI/DTS 各 9 正向 + 12 负向；正向覆盖 1ch OMC0/OMC1 × 1024/2048/4096MB、2ch 2048/4096/8192MB；负向覆盖 512MB/超上限/非法 OMC/region 错/geometry 减半/跨 channel 表；每项校验 SCP accept/reject、AP BL2、boot0/1 MD5、默认 Ethernet/eMMC/devfreq、4K 真实截图、hang/OOM；负向验证 reject+halting 日志+无 USAGE FAULT+20s 超时+JTAG 恢复。
+  - 固定 6 项补充验收（`scripts/run_merge_acceptance.sh`）：ACPI/DTS × {1ch 4GB OMC1, 1ch 2GB OMC1, 2ch 8GB}，每项默认设备+4K → 停 GDM 执行 highmem_probe/soc_memstress/stress-ng → reboot → 默认设备+4K；另有阶段 3 恢复稳定 GLF 固件并校验默认设备+4K（`HID_COMPAT_GLF`）。
+  - 脚本增强：`board_4k_check.sh` 默认校验 Ethernet IPv4 ready、eMMC boot0/1 非空且 MD5 一致、devfreq 自动选择 `*0005*`/`omcfreq`/`*dmc*` 节点并支持 `EXPECTED_DEVFREQ`；`run_board_memtest.sh` 增加 `MEMTEST_VERIFY`（三项 RC 必须全 0）；新增 `run_merge_acceptance.sh` 串联完整 42 项 + 6 项补充 + HID 双兼容恢复 + 清理，强校验 `fwu_fip` MD5 `7dc2a0d2d838c0e3b0d163b388cdbf6a`。
+- **完整 42+6+restore 实跑结果（2026-12-31，`/home/se/proj/arise2/soc_fw/merge_acceptance_20261230/`）**：
+  - `FULL_MATRIX_RESULT=PASS`（`full/summary.tsv`）：42 项 = 18 正向（14 PASS + 4 个 1GB KNOWN_LIMIT）+ 24 负向全部 PASS；14/14 个 ≥2GB 正例真实 4K 截图 PASS（非黑 1.0000、颜色 126）、`HANG_DETECT=NOC_HANG=0`、OOM=0；默认设备/eMMC boot0/1 MD5/devfreq 均通过。
+  - `SUPPLEMENTAL_RESULT=PASS`（`supplemental/summary.tsv`）：6/6 PASS（ACPI/DTS × 1ch OMC1 4GB、1ch OMC1 2GB、2ch 8GB）；每项默认设备+4K、`HIGHMEM_RC=MEMSTRESS_RC=STRESSNG_RC=0`、reboot 后默认设备+4K 全部 PASS（截图颜色 127）。对应 FIP MD5：ACPI 1ch OMC1 4GB `35fa7abf9ed2decf886d855f73a528dc`、DTS 4GB `067b7eb89957704818986c20026139b3`、ACPI 2GB `18d080ae0879dcce185745c6cc3f8441`、DTS 2GB `578628d079bdbcec33ab03b7442c3d5b`、ACPI 2ch 8GB `c297ca96f4cd691841304bcb6e30e51d`、DTS 2ch 8GB `ad6d6f843d1e6c9f7c00eab47d7213fe`。
+  - `RESTORE_RESULT=PASS`、`HID_COMPAT_GLNF=PASS`、`HID_COMPAT_GLF=PASS`：稳定 GLF 固件 `a4f2d1c086d8fe00b2d3d042d730de12` boot0/1 一致、`MemTotal=3394088 kB`、`DEVFREQ=6000000000`、`enaglf13i0`、4K 截图 PASS（颜色 127）；板端已清理临时工具并保留内核/模块回退备份。
+  - 首轮补充验收失败根因（非功能失败）：`deploy_tools` 上传 `/root/verify_tools` 后未 `sync`，紧接着刷机重启导致工具未落盘（`Exec format error`）；且补充用例使用 here-string 驱动 while，循环内命令消费 stdin 只跑第一项。已修复为上传后 `sync; chmod +x`、`mapfile/for` 遍历并复跑 6/6 PASS；失败记录保留在 `acceptance_summary.attempt1.txt` / `supplemental_attempt1_tool_not_synced/`。
+
 ## 6. GPU mode 适配：已加入的代码与待测试事项
 
 > 结论：当前 `SCP-firmware` 的 SOC 修改不会自动作用于 GPU mode；其中“timing table 契约 + runtime parser/validation + runtime OMC/capacity 消费”的核心部分已按 GPU 固件架构移植到独立仓库 `arise2_gpu` 的 `product/arise2` 代码中，并完成了交叉编译与主机侧 parser 测试。由于当前没有 GPU 卡，**尚未做刷写、启动、DDR 初始化、4K/渲染和压力测试**。
