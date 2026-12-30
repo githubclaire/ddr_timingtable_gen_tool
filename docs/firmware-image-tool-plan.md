@@ -313,9 +313,9 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 17. **替换后其他字节被改变**：必须用全文件对比验证只有目标 payload 的目标范围变化；不能只比文件大小。
 18. **替换后文件大小变化**：拒绝（同尺寸替换）。
 19. **新旧表完全相同/no-op**：默认不写文件并提示，避免无意义改动。
-20. **新 timing table 来自 `gen_timing_params` 但 `omc_channel` 与目标固件不一致**（典型：1ch OMC1 固件 vs 默认 `default-ch=0` 生成表）→ 默认拒绝。
-21. **容量/region 不一致**（典型：用 2GB/8GB 配置生成的 timing 去替换 4GB FIP）→ 默认拒绝；提醒容量变化需要整套重编。
-22. **`dram_type`/channel 不一致**（LP4 表替换 LP5 槽位、2ch 表替换 1ch 槽位）→ 拒绝。
+20. **新 timing table 来自 `gen_timing_params` 但 `omc_channel` 与目标固件不同**（2026-12-30 更新：1ch 固件允许运行时 OMC0↔OMC1，工具同 channel/类型下允许该变化并输出 `runtime topology change omc_channel ...; board validation required` 警告；2ch 必须 `omc_channel=2`，非法值拒绝）。
+21. **容量/region 变化**（2026-12-30 更新：同 channel/类型下允许合法的运行时容量/region 变化并给出警告，要求上板验证；容量必须 MB 对齐、`[1024, 32768]MB`、`<= geometry` 且 region 数与区间严格匹配；非法/越界拓扑拒绝）。
+22. **`dram_type`/channel 不一致**（LP4 表替换 LP5 槽位、2ch 表替换 1ch 槽位）→ 仍然硬拒绝。
 23. **target table 在新/旧表中 `orbit_available=false` 或解析失败** → 记录警告/拒绝；不能盲目写。
 24. **FWU_FIP vs 正常 FIP 混淆**：替换 `fip.bin` 不等于更新 `fwu_fip.bin`；两者需分别处理并各自验证；工具最好在报告中明确标出输入类型和影响范围。
 25. **安全启动/签名镜像**：替换会改变受签名保护的镜像字节；工具不得静默声称可用，报告应提示重新签名/证书校验风险；`fwu_fip` 证书条目不得被修改。
@@ -336,9 +336,9 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
     - FIP + 新 4KiB 表：输出目标表内容等于新表，其余字节/表/容器头/default flag 完全不变，输出可重新 parse；
     - FWPK 输入（若支持）或 FWPK 内表替换：另一张表与 default 保持不变；
     - FWU_FIP raw 表替换：仅 4096B entry payload 变化，其他证书/updater 条目/文件大小不变；
-    - 不兼容表（dram_type/two_channel/omc_channel/region 不一致、大小不对、无效表）拒绝；
+    - 不兼容表（dram_type/two_channel 不一致、新表自身非法 topology/容量、大小不对、无效表）拒绝；同类型同 channel 的 runtime `omc_channel/region/容量` 变化允许并产生 `runtime topology change` 警告；
     - `--dry-run` 不写文件；in-place/已存在输出拒绝；no-op 行为。
-32. 与现有工具回归：`make test` 146 项不得回归；新增测试加入 `tests/` 自动发现。
+32. 与现有工具回归：`make test` 165 项不得回归（其中 `test_firmware_image.py` 19 项；唯一环境依赖 `test_original_repo_4k_images_auto_identify` 需默认 2ch `out/` 产物）；新增测试加入 `tests/` 自动发现。
 33. 上板验证：用新工具生成的新 FIP 走 `flash_fip_auto.sh -m optee` 刷写（使用已知良好 `fwu_fip.bin`），确认 SCP `BUILD OPTIONS: lp5 1ch!`、`DDR FREQ: 6000 MHz`（或替换后的目标频率）、Linux 启动、`SwInfo`、内存压测 PASS；测试后恢复已验证的 1ch OMC1 4GB 固件（含 OMC1 hash/remap 修复的 `a4f2d1c086d8fe00b2d3d042d730de12`）。
 34. 如果需要同时更新 `fip.bin` 和 `fwu_fip.bin`，分别验证正常启动路径与 FWU 更新路径；当前 `fwu_fip` 替换后的升级路径尚未板测，需单独列入验收。
 
@@ -368,7 +368,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
    - Replace 向导 + 报告展示；
    - 更新 README / docs 使用说明。
 
-验收标准：用户只拿 `ddr_image_tool.py`（以及 GUI）即可完成“从 FIP/FWU_FIP 读取 timing 参数”和“替换 timing 生成新 FIP”；任何替换输出都能在写入前后证明只改了目标 timing 字节，且不匹配类型/通道/OMC/容量的表会被默认拒绝。
+验收标准：用户只拿 `ddr_image_tool.py`（以及 GUI）即可完成“从 FIP/FWU_FIP 读取 timing 参数”和“替换 timing 生成新 FIP”；任何替换输出都能在写入前后证明只改了目标 timing 字节；`dram_type`/channel 不匹配、新表自身非法 topology/容量/大小不对会被拒绝，同类型同 channel 的 runtime 容量/OMC/region 变化以警告形式允许并要求上板验证（2026-12-30 更新）。
 
 ## 8. Corner case 对实施与测试方案的影响
 
@@ -380,7 +380,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 | FIP TOC 严格校验 | 2, 3, 4, 26, 6.4 flags/非排序 TOC | 独立 `parse_fip_toc()`：`<` 小端、遍历至全 0 终止项、边界/溢出校验、原始 16B UUID 精确且唯一、保留所有 flags/非目标项与 padding | 真实 `fip.bin`/`fwu_fip.bin`；合成截断/缺终止/越界/重复 UUID/无 UUID/非零 flags/乱序 TOC |
 | FWPK 解析与选表 | 8, 9, 10, 6.4 单表/default 无效 | 独立 `parse_fwpk()`；严格校验 header/TOC/offset/size/重叠/重名；`--table` > default > 唯一单表的选择顺序；同槽位同尺寸才允许替换；保留 default_name/flags/另一张表 | 真实双表 FWPK；合成 0 表/坏 default/坏表名/越界/重叠/重名；`--table` 选择正确性；表大小不一致拒绝 |
 | 替换写入与不变量 | 15~19, 27, 28, 6.4 fiptool 重排 | `replace` 只改目标 payload 字节；同目录临时文件+原子 rename；拒绝 in-place/默认拒绝覆盖输出；no-op 不写；`--dry-run`；输出文件大小/TOC/padding 必须与输入一致 | 全文件逐字节对比仅目标范围变化；target 重新解析等于新表；其他 entry/table/default/flags/证书/padding 不变；无输入破坏；模拟写失败清理临时文件 |
-| 兼容性校验 | 11, 20, 21, 22, 23 | 独立 `validate_replacement(old_table, new_table)`：dram_type/two_channel/omc_channel/regions 硬拒绝；density/rank/dq/freq 警告；orbit 不可用降级警告；显式 override 记录风险 | 矩阵测试：各硬拒绝字段逐一触发；1ch OMC1 配默认 `default-ch=0` 生成表拒绝；不同容量/region 拒绝；合法 density/freq 调整通过；timing-only 旧表降级 |
+| 兼容性校验 | 11, 20, 21, 22, 23 | 2026-12-30 实现：`validate_timing_compatibility()` 硬拒绝 `dram_type`/`two_channel` 与非法新表 topology（1ch omc 0/1、2ch omc=2、rank/chip、region/geometry、容量 `<1024`/`>32768`/非 MB 对齐/超 geometry）；同 channel/类型的 `omc_channel`/region/容量与 density/rank/dq/byte/freq 变化作为 `changes`+`warnings` 要求板测；orbit 不可用降级警告；`--allow-incompatible` 仅作危险覆盖 | 矩阵测试：类型/channel mismatch 与非法 topology 拒绝；1ch OMC0/OMC1/容量/2ch 合法运行时变化通过并输出 warning；512MB/8GB/16GB/region 错误拒绝；新增 1ch OMC1 默认表仅在与旧表不同时作为 warning（不再默认拒绝，2ch 必须 omc=2） |
 | 签名/FWU/目标区分 | 24, 25, 34 | 报告/元数据区分 FIP/FWU_FIP；检测证书/updater 条目并输出签名风险警告；绝不修改证书条目；不自动同步 fip/fwu_fip | 断言只改目标 timing entry、证书/其他条目字节完全不变；警告/标签存在；`fwu_fip` 替换单独做升级路径验收（未验证前明确标注） |
 | GUI/CLI 一致性 | 6.4 | GUI 不另写解析/替换逻辑，统一调用 `firmware_image.py`；多表选择、来源展示、Extract、Replace 向导复用同一校验和报告 | GUI/server 测试：Load FIP/FWU_FIP/FWPK、切换表、Extract、Replace 输出校验；CLI 与 GUI 输出/报告一致 |
 | 回归与上板 | 29~34 | 新增测试基于真实 fixture + 运行时合成最小 FIP/FWPK fixture；保留已有 146 测试不回归；替换后的 FIP 走 `flash_fip_auto.sh` 板测 | 全量 `make test`；工具生成新 FIP 上板启动/4K 桌面与内存压测 PASS；测后恢复修复后 1ch OMC1 4GB 固件 |
@@ -419,12 +419,12 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 - 未完成：签名/安全启动镜像的实板验签路径未验证（当前调试固件 `EDKSECURE_BOOT=0`，工具仅验证警告和不修改证书条目）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。
 
 
-## 10. 后续：运行时容量/Channel 配置对镜像工具的影响（规划）
+## 10. 后续：运行时容量/Channel 配置对镜像工具的影响
 
-> 当前工具按“预编译固件 + 替换同布局 timing table”设计；运行容量/channel 灵活配置的方案见 `customer-customization-plan.md` 第 10 节，尚未实现。后续工具改造需要同步：
+> 2026-12-30 更新：运行时容量与 1ch OMC0/OMC1 已在 **同 DRAM 类型/channel** 的现有 v1 表布局上实现（无需等 v2 header）；工具已支持合法运行时拓扑变化并做校验，详见 `runtime-ddr-config-changes.md`。以下 v2 自描述表/CRC 与更严格语义校验仍是后续演进方向（尚未实现）：
 
-- timing table 升级为自描述格式：新增 magic/version/header_size/payload_size/CRC、`dram_type`、`channels/active_omc_mask`、`total_size_mb`、region/channel 槽位与 chip geometry 等元数据；可能采用固定最大 2ch/4PHY 布局或版本化/TLV 布局，解析器必须按新 header 严格校验，不能假设 360/408 B 前缀固定。
-- `parse/extract/replace` 与 GUI 展示：来源中展示表版本、已声明容量/channel/active OMC、region 列表与目标固件能力；`replace` 需区分“合法 topology 变化（若目标固件支持运行时配置）”与“错误/越界拓扑”，而不再一律拒绝 `two_channel/omc_channel/regions` 变化。
-- 校验器升级：除字段级兼容外，增加 header/CRC、拓扑一致性（total_size/region/density/rank/mixed/dq_width/channel）、timing entries 与 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`、rate-map/JEDEC 语义检查；保留 `--allow-incompatible` 仅作显式危险覆盖。
+- timing table v2（后续）：新增 magic/version/header_size/payload_size/CRC、`dram_type`、`channels/active_omc_mask`、`total_size_mb`、region/channel 槽位与 chip geometry 等元数据；采用固定最大 2ch/4PHY 布局或版本化/TLV 布局，解析器按新 header 严格校验，不能假设 360/408 B 前缀固定；当前 v1 表无 header/CRC，靠编译期类型/channel + runtime parser 校验。
+- `parse/extract/replace` 与 GUI 展示：来源中展示表版本、已声明容量/channel/active OMC、region 列表与目标固件能力；`replace` 对当前 v1 已区分“同类型/channel 合法 runtime 变化（警告+上板验证）”与“类型/channel 不一致/非法 topology（拒绝）”；v2 后继续展示 CRC/头字段。
+- 校验器升级：当前已校验 runtime 拓扑一致性（capacity/region/geometry/OMC/rank/chip、1024..32768MB、MB 对齐、32GB 上限）；后续增加 v2 header/CRC、timing entries 与 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`、rate-map/JEDEC 语义强校验；`--allow-incompatible` 仍仅作危险覆盖。
 - 字节级不变量/原子写/全文件 diff、FWU_FIP 证书/签名警告与分离更新策略保持；签名镜像仍需外部签名流程。
-- 测试增加新表头/错误 header/CRC/容量或 channel 越界/旧格式迁移/固定最大布局或 TLV 的 fixtures，并保留现有 17 个 `test_firmware_image` 与 163 项总测试回归。
+- 测试：现有 19 个 `test_firmware_image` / 165 项总测试回归保持；v2 表头上线时再扩展 header/CRC/旧格式迁移/TLV fixtures。

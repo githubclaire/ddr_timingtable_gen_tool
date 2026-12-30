@@ -1,5 +1,7 @@
 # Detailed Design: Orbit Config
 
+> 2026-12-30 update: runtime capacity and 1ch OMC0/OMC1 selection now come from the timing-table `orbit_config` (`num_of_region/region_start/end`, `omc_channel`, chip geometry); `TARGET_DDRSIZE` / `DDR_DEFAULT_CH` are firmware capability/build defaults (see [timing-table-variables-and-examples.md](timing-table-variables-and-examples.md) and [runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)). The struct/binary-writer design below remains the baseline, with newer topology/frequency parameters now passed through `gen_ddr_config` / `gen_timing_params` (`--density`, `--num-rank`, `--mixed`, `--dq-width`, `--byte-mode`, `--default-ch`, `--target-ddr-size`, `DDR_FREQ_LEVEL 0..4`).
+
 ## 1. Scope
 
 This document covers the code that builds the `orbit_config` struct written at offset `0x800` in `ddr_timing_table.bin`.
