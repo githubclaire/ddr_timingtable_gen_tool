@@ -3,7 +3,7 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-30 更新）：在 2026-12-29 的容量派生/低容量布局基础上，**阶段 0/1 与阶段 2 的 1ch OMC 子集已实现并完成全量板测**（见第 11 节）：同一 1ch 固件仅替换 timing table 可运行时切换 OMC0/OMC1 与 1024/2048/4096 MB 容量；同一 2ch 固件仅替换 timing table 可运行时切换 2048/4096/8192 MB 容量；channel 数量（1ch/2ch）仍为编译期固件属性，错表被拒绝；负向表（512MB、超上限、非法 OMC/channel、region 损坏等）全部验证拒绝。**U-Boot 因仓库缺少 `Arise2-base-template.dtsi` 仅完成源码适配，尚未编译/板测；安全启动未验证。** 设计/实现明细、板测矩阵、分析、风险与最终板卡恢复见第 11 节。
+> 实现状态（2026-12-30 更新）：在 2026-12-29 的容量派生/低容量布局基础上，**阶段 0/1 与阶段 2 的 1ch OMC 子集已实现并完成全量板测**（见第 11 节）：同一 1ch 固件仅替换 timing table 可运行时切换 OMC0/OMC1 与 1024/2048/4096 MB 容量；同一 2ch 固件仅替换 timing table 可运行时切换 2048/4096/8192 MB 容量；channel 数量（1ch/2ch）仍为编译期固件属性，错表被拒绝；负向表（512MB、超上限、非法 OMC/channel、region 损坏等）全部验证拒绝。**2026-12-30 续作已完成 32GB 上限守卫、非法表安全停机、错 channel 诊断、U-Boot 编译/DTS 板载启动（ACPI+DTS 双路径）以及真实 GNOME Shell 4K 截图验证/自动化矩阵脚本，见第 12 节；安全启动未验证。** 设计/实现明细、板测矩阵、分析、风险与最终板卡恢复见第 11/12 节。
 > 历史说明（2026-12-29）：`TARGET_DDRSIZE` 推导、低容量布局、2ch 8GB/1ch OMC0/OMC1 4GB 与仅替换 timing table 均已验证，相关记录见第 4/9 节。
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
@@ -1218,3 +1218,115 @@ SCP 对非法表的通用行为：先输出 `SCP-firmware 08.20.01.01-qt1-9-g4bb
   - `boot0`/`boot1` 回读均为 `a4f2d1c086d8fe00b2d3d042d730de12`；
   - Linux `MemTotal=3394088 kB`、devfreq `6000000000`、Wayland active、gnome-shell 3840x2160、`HANG_DETECT=0`、`NOC_HANG=0`、4K check `RESULT=PASS`；
   - 已清理板端 `/root/verify_tools` 测试工具。
+
+---
+
+## 12. 风险修复续作与 ACPI/DTS 双路径、实际 4K 桌面验证（2026-12-30）
+
+### 12.1 本轮风险修复
+
+1. **显式 32GB 地址空间上限（DRAM0 2GB + DRAM1 30GB = 32768MB）**
+   - `build/arise2/include/arise2_config.h` 新增 `ARISE2_DDR0_MAX_MB=2048`、`ARISE2_DDR1_MAX_MB=30720`、`ARISE2_DDR_MAX_MB=32768`；
+   - `SCP-firmware` 运行时 `arise2_ddr_runtime.c` 拒绝 `total_bytes > 32768MB`（以及低于 1GB、超过 geometry/`TARGET_DDRSIZE`）；
+   - `build/Arise2_soc.mk` 对 `TARGET_DDRSIZE > 32768` 直接 make 报错（实测 `33792` 报错）；
+   - `gen_ddr_config` 拒绝 `--target-ddr-size > 32768`（实测 32768MB/48GB geometry 接受，33792MB 拒绝）；
+   - `firmware_image.py` 顶层增加 `MAX_RUNTIME_DDR_MB=32768` 并校验（`tests/test_firmware_image.py` 19 项全通过，含 32GB 边界接受、33GB 拒绝）；
+   - TF-A `arise_bl2_setup.c`、OP-TEE `sw_info.c`、EDK2 `Arise2DdrInfo.h`、U-Boot `arise2_ddr_info.h` 的 SwInfo 容量读取均增加 `<= ARISE2_DDR_MAX_MB` 校验，非法值回退编译期值/0。
+2. **非法表优雅停机（消除 SCP `USAGE FAULT`）**
+   - `mod_arise2_omc.c` 在 Chip 平台检测到 `arise2_ddr_runtime_valid()==false` 时不再从 init 返回 `FWK_E_DATA`（framework 的 `fwk_trap()` 会生成 `USAGE FAULT/Undefined instruction`），而是打印 `[DMC] invalid DDR timing table, halting SCP boot` 后 `__DSB()` + `__WFI()` 循环安全停机；
+   - AP BL2 仍在 20s 后输出 `ERROR: Timeout of 20000 ms expired waiting for SCP RAM Ready flag`；板卡恢复方式仍为 J-Link fastboot magic；
+   - 非 Chip 平台（HAPS/QT/QEMU）仍保留编译期 fallback（`runtime_use_fallback` 在非 chip 分支置 `valid=true`）。
+3. **错 channel 表诊断修复**
+   - `arise2_ddr_runtime.c` 新增相反 channel 布局探测（基于 `NUM_OF_PHY/NUM_OF_OMC` 导致的固定字段偏移差，且对 LP4/LP5 一致）：1ch 固件收到 2ch 表报 `channel mismatch 2ch>1ch`，2ch 固件收到 1ch 表报 `channel mismatch 1ch>2ch`；不再误报 `invalid rank count`；
+   - 同时把原因字符串缩短（如 `capacity out of range`、`channel mismatch 2ch>1ch`），确保 SCP 80 字节日志行完整输出 `, reject` 与后续 halting 日志；
+   - 注意仍未引入自描述 header/CRC，布局漂移的根本风险仍在，正式统一 1ch/2ch 或引入 LP4/LP5/ECC 时应升级为固定最大布局/versioned header。
+4. **U-Boot 从“仅源码适配”推进到可编译 + DTS 实板启动**
+   - U-Boot 仓库补齐缺失的 DTS 与 GOP 资源：`arch/arm/dts/Arise2-20A3.dts`、`Arise2-base-template.dtsi`、`Arise2-pinctrl.dtsi`（同步自 EDK2）及 `board/glenfly/arise2/gop.efi`（`CONFIG_EMBED_GOP_EFI` 需要的预编译 GFGGop.efi）；
+   - `build/uboot.mk` 动态探测本机 dtc 支持的 `-Wno-*` 警告参数，兼容 Ubuntu 20.04 的 dtc 1.5.0（不支持 `dma_ranges_format`/`interrupt_provider`）；
+   - U-Boot `board/glenfly/arise2/arise2.c` 的 `ft_board_setup()` 新增 `arise2_update_memory_node()`：按 SwInfo 实际容量 patch `/memory` 节点的 Range A/B/C `reg`（与 EDK2 `DtPatchDxe` 对齐），此前 U-Boot DTS 路径只会暴露编译期 Range A；
+   - U-Boot `include/configs/arise2.h` 新增 SATA 启动路径 `sataboot`/`sataargs`，`autoboot` 先 `scsi scan` 并尝试 `load scsi 0:1 /EFI/BOOT/BOOTAA64.EFI`（该板 Ubuntu 实际在 SATA `sda1` ESP + `sda2` root；eMMC 分区内是 Windows bootmgfw，不能启动 Linux），失败再回落 eMMC/Android 路径；
+   - DTS 启动时网络接口名为 `end1`（ACPI 为 `enaglf13i0`），已在板端 rootfs 新增 NetworkManager profile `Wired connection end1`（静态 `192.168.1.123/24`），使 ACPI 与 DTS 两条路径均可通过 SSH 管理；
+   - DTS 同步修复固定低地址布局遗留地址：`Arise2-20A3.dts` 的 EC 共享区由旧布局 `0xFDB7F000/0xFDB7F100` 改为 `0x9DB7F000/0x9DB7F100`（与 `ACPI_CHANNEL_BUFF_BASE` 和运行时 `EC_BUFF_EVENT_BASE` 一致）。原地址是固定布局前的历史值，2GB/4GB/8GB 下恰好落在 DRAM 内而未崩溃（但 EC 事件实际读写错误物理地址），1GB 下在 `ec_events_probe` 触发 SError panic；修复后 DTS 1GB 正常启动到系统（`MemTotal=379420 kB`，桌面仍受 1GB 已知限制），≥2GB 也使用正确的 EC 共享地址；
+   - 编译产物：U-Boot 1ch `65ac36a937884e70722262a1b211042a`、2ch `7496dc2671956868d7907701f3a60c0e`；U-Boot/DTS FIP 1ch `8423200b6309328c557523a69972f16f`、2ch `288392df20e17e66acd72d08e64b6157`（U-Boot 提交 `36609cd0b3`，EDK2 DTS 同步提交 `b6dce361`）。
+5. **实际 4K 桌面内容验证（解决“脚本 PASS 但黑屏/hang”）**
+   - `board_4k_check.sh` 升级：等待 primary plane 达到期望分辨率、增加稳定等待、记录 `FIRMWARE_KIND`（`ACPI` 或 `DEVICE_TREE`）、`OOM_KILL`、宽化的 hang 计数；
+   - 新增 `shell_screenshot.py`：GNOME Shell 的 `org.gnome.Shell.Screenshot` 仅允许 allowlist 中的 well-known bus name 调用；helper 在用户 session bus 临时持有 `org.gnome.Screenshot` 名称，等待 Shell allowlist 更新后调用 `Screenshot` D-Bus 方法抓取真实 3840x2160 PNG（此前直接调用返回 `AccessDenied: Screenshot is not allowed`）；
+   - 新增 `check_desktop_png.py`（主机 Pillow）：检查截图尺寸、非黑像素比例、去重颜色数、平均亮度、暗像素比例；要求 `SCREENSHOT_RESULT=PASS` 才判桌面 PASS，截图保存在 `4k_check.png` 供人工复核；
+   - 自动矩阵脚本 `run_runtime_matrix.sh` + `runtime_matrix_tables.py`：自动生成 1ch OMC0/OMC1 × 1/2/4GB 与 2ch × 2/4/8GB 正向表、12 个负向表，按 ACPI/DTS 模式逐项刷写、检查 SCP/BL2/MD5/固件类型/实际截图/hang/OOM，支持 `--reboot`、`--memtest`、`--only`、`--no-prepare`、`--restore-fip`，结果写入 `summary.tsv`。
+
+### 12.2 之前验证路径结论
+
+- 此前所有实板 case **均为 EDK2 BL33 + ACPI 固件路径**：`build/Arise2_soc.mk` 默认 `DT_SUPPORT=FALSE`、EDK2 `DtPatchDxe` 只在 DT 启用时使用；实板确认存在 `/sys/firmware/acpi/tables`、无 `/proc/device-tree`，`FIRMWARE_KIND=ACPI`。
+- 本轮已补测 U-Boot BL33 + DTS 路径：确认 `/proc/device-tree` 存在、`/sys/firmware/acpi/tables` 不存在，`FIRMWARE_KIND=DEVICE_TREE`；`/proc/device-tree/memory@80000000/reg` 为 3 个运行时 Range（A/B/C），U-Boot 日志打印 `updated /memory with 3 runtime range(s), total 4096 MB`；第一次手工 1ch 4GB DTS 启动实际截图 `SCREENSHOT_NONBLACK_RATIO=1.0000`、`SCREENSHOT_COLORS=126`、`RESULT=PASS`。
+- 首轮 DTS 1GB 正例暴露 `ec_events_probe` SError panic，定位为 DTS 中 EC 共享区仍使用旧布局地址 `0xFDB7F000`；修复为 `0x9DB7F000` 后 1ch OMC0/OMC1 1GB 均正常启动并到达系统（无 SError、无 hang，`MemTotal=379420 kB`），仅因固定 512MB GPU 窗口导致桌面无法启动，按已知限制记 `KNOWN_LIMIT`。
+
+### 12.3 全量矩阵结果
+
+测试脚本（后续每次固件改动可按此执行）：
+
+```bash
+# 正向 + 负向、ACPI + DTS 全矩阵（默认每个正向 case 均做真实 4K 桌面截图验证）
+scripts/run_runtime_matrix.sh --workdir <workdir> \
+  --acpi-1ch <edk2-1ch-fip> --acpi-2ch <edk2-2ch-fip> \
+  --dts-1ch <uboot-1ch-fip> --dts-2ch <uboot-2ch-fip> \
+  --modes acpi,dts --cases positive,negative \
+  [--reboot] [--memtest] [--only REGEX] \
+  [--restore-fip <stable-fip>]
+# 已 prepare 过同一 workdir 时，可加 --no-prepare 单独重跑 positive 或 negative
+```
+
+执行结果（2026-12-30，全量 42 项，`MATRIX_EXIT=0`，汇总表与证据目录：`/home/se/proj/arise2/soc_fw/runtime_matrix_final_20261230_r2/`）：
+
+- **汇总**：`summary.tsv` 共 42 个 case 行。正向 18 项（ACPI 9 + DTS 9）= 14 项 `PASS` + 4 项 1GB `KNOWN_LIMIT`；负向 24 项（ACPI 12 + DTS 12）全部 `PASS`。结束时自动恢复稳定固件 `RESTORE_RESULT=PASS`（`restore_1798622602/4k_check.log`：`FW_MD5_BOOT0=FW_MD5_BOOT1=a4f2d1c086d8fe00b2d3d042d730de12`、`MEM_TOTAL_KB=3394088`、`DEVFREQ=6000000000`、`FIRMWARE_KIND=ACPI`、`SCREENSHOT_RESULT=PASS`）。
+- **真实 4K 桌面验证**：所有 `expected=PASS` 的正向 case（14/14）均完成 GNOME Shell 实际截图和像素检查：`PRIMARY_SIZE=3840x2160`、`SCREENSHOT_SIZE=3840x2160`、`SCREENSHOT_NONBLACK_RATIO=1.0000`、`SCREENSHOT_COLORS=126`、`SCREENSHOT_RESULT=PASS`、`RESULT=PASS`、`HANG_DETECT=0`、`ONLY_RESET=0`、`NOC_HANG=0`、`RESET_TIMEOUT=0`、`OOM_KILL=0`；截图保存于每个 case 目录的 `4k_check.png`（如 `acpi/positive/1ch_o0_4096/4k_check.png`、`dts/positive/2ch_8192/4k_check.png`）。每个正向 case 同时校验 SCP `[DDR_RT] table accepted: ... total=... MB geometry=... MB`、BL2 传输、`boot0/boot1` MD5 与运行时 FIP 一致，以及 `FIRMWARE_KIND=ACPI`（EDK2）或 `DEVICE_TREE`（U-Boot）。
+- **正向矩阵**（每格为 `结果 / MemTotal_kB / 截图`；`KNOWN_LIMIT` 表示 1GB 固定 512MB GPU 窗口导致 4K 桌面无法启动的已知限制）：
+
+| case | 通道/OMC | 容量 MB | ACPI (EDK2) | DTS (U-Boot) |
+|---|---|---|---|---|
+| `1ch_o0_1024` | 1ch / OMC0 | 1024 | KNOWN_LIMIT / 373284 / FAIL（缺 PNG） | KNOWN_LIMIT / 379420 / FAIL（缺 PNG） |
+| `1ch_o0_2048` | 1ch / OMC0 | 2048 | PASS / 1401120 / PASS（126 色） | PASS / 1407256 / PASS（126 色） |
+| `1ch_o0_4096` | 1ch / OMC0 | 4096 | PASS / 3394088 / PASS（126 色） | PASS / 3400224 / PASS（126 色） |
+| `1ch_o1_1024` | 1ch / OMC1 | 1024 | KNOWN_LIMIT / 373284 / FAIL（缺 PNG） | KNOWN_LIMIT / 379420 / FAIL（缺 PNG） |
+| `1ch_o1_2048` | 1ch / OMC1 | 2048 | PASS / 1401120 / PASS（126 色） | PASS / 1407256 / PASS（126 色） |
+| `1ch_o1_4096` | 1ch / OMC1 | 4096 | PASS / 3394088 / PASS（126 色） | PASS / 3400224 / PASS（126 色） |
+| `2ch_2048` | 2ch / OMC2 | 2048 | PASS / 1401120 / PASS（126 色） | PASS / 1407256 / PASS（126 色） |
+| `2ch_4096` | 2ch / OMC2 | 4096 | PASS / 3394088 / PASS（126 色） | PASS / 3400224 / PASS（126 色） |
+| `2ch_8192` | 2ch / OMC2 | 8192 | PASS / 7508504 / PASS（126 色） | PASS / 7514644 / PASS（126 色） |
+
+- **1GB 已知限制实测**：ACPI 1GB 两 case 均 `flash_rc=0`、`scp_ok=1`、`bl2_ok=1`、`FIRMWARE_KIND=ACPI`、SSH 可达（MemTotal 373284 kB），但 GNOME 桌面因内存不足/DRM disabled 无法截图，记为 `KNOWN_LIMIT`；DTS 1GB 两 case 同样 `flash_rc=0`、`scp_ok=1`、`bl2_ok=1`、`FIRMWARE_KIND=DEVICE_TREE`、MemTotal 379420 kB，修复 EC 地址后日志无 SError/Kernel panic，桌面同样无法启动，记为 `KNOWN_LIMIT`。因此两条启动路径对 ≥2GB 均实测 4K 桌面 PASS，1GB 仅保留系统启动/内存范围验证，不宣称 4K 桌面可用。
+- **负向矩阵**（12 个负向表 × ACPI/DTS 两种启动路径，共 24 项全部 `PASS`；每个 case 验证 `scp_ok=1`、`bl2_ok=1`、SCP 明确输出拒绝原因、`[DMC] invalid DDR timing table, halting SCP boot`、无 `USAGE FAULT`/`Undefined instruction`、AP 输出 `Timeout of 20000 ms expired waiting for SCP RAM Ready flag`、`flash_rc=1` 后经 JTAG fastboot 恢复；逐项日志位于 `<mode>/negative/<case>/`）：
+
+| 负向 case | 通道 | 预期拒绝原因 | ACPI | DTS |
+|---|---|---|---|---|
+| `1ch_region_bad` | 1ch | region/geometry mismatch | PASS | PASS |
+| `1ch_512mb` | 1ch | region/geometry mismatch | PASS | PASS |
+| `1ch_8gb` | 1ch | capacity out of range | PASS | PASS |
+| `1ch_omc2` | 1ch | channel mode mismatch | PASS | PASS |
+| `1ch_chip_geom` | 1ch | capacity out of range | PASS | PASS |
+| `1ch_2ch_table` | 1ch | channel mismatch 2ch>1ch | PASS | PASS |
+| `2ch_512mb` | 2ch | region/geometry mismatch | PASS | PASS |
+| `2ch_16gb` | 2ch | capacity out of range | PASS | PASS |
+| `2ch_omc0` | 2ch | channel mode mismatch | PASS | PASS |
+| `2ch_region_bad` | 2ch | region/geometry mismatch | PASS | PASS |
+| `2ch_chip_geom` | 2ch | capacity out of range | PASS | PASS |
+| `2ch_1ch_table` | 2ch | channel mismatch 1ch>2ch | PASS | PASS |
+
+- **复现方式**：上一条命令在 `<workdir>` 生成 `summary.tsv`、每个 `positive/<case>/4k_check.png` 与 `negative/<case>/{scp_boot,ap_boot,matrix_flash}.log`，并在结束时自动执行稳定固件恢复；本轮实际执行时使用 `DESKTOP_WAIT_TIMEOUT=50 STABILITY_SEC=8`。
+
+### 12.4 覆盖范围与残余风险
+
+- **已覆盖**：
+  - 正向容量/OMC/channel 矩阵：1ch OMC0/OMC1 × 1024/2048/4096MB（6 项）、2ch OMC2 × 2048/4096/8192MB（3 项）；
+  - 双启动栈：ACPI（EDK2 BL33，`FIRMWARE_KIND=ACPI`）与 DTS（U-Boot BL33，`FIRMWARE_KIND=DEVICE_TREE`）均做 SCP/BL2/SwInfo/内存范围 + 实际 4K 截图验证；
+  - 负向表：1ch/2ch 各 6 项（512MB、8GB/16GB 超上限、非法 OMC、region 非对齐、chip geometry 减半、双向错 channel 表），校验 SCP 明确 reject、无 `USAGE FAULT`、安全停机、AP 20s 超时并 JTAG 恢复；
+  - 1GB 固定 512MB GPU 窗口导致的 4K 桌面不可用作为已知限制记录（`KNOWN_LIMIT`），2GB/4GB/8GB 正向必须实际截图 PASS；
+  - 边界值在单元/工具/构建层额外覆盖：32GB 接受、33GB 拒绝（`firmware_image.py` 19 项单测）、`gen_ddr_config` 32768MB 接受/33792MB 拒绝、`make TARGET_DDRSIZE=33792` 报错；
+  - 脚本支持 `--reboot`（重启后重复 SCP/4K/截图检查）和 `--memtest`（`highmem_probe/soc_memstress/stress-ng`）；本轮之前已板测 1GB/2GB/4GB/8GB 物理地址探测与内存 pattern 压测，本轮风险修复不改有效内存路径；
+  - 自动化测试：`tests.test_firmware_image` 19/19 通过；全量 `tests/` 165 项中 164 通过，唯一失败 `test_gui_matrix.test_original_repo_4k_images_auto_identify` 为本机环境依赖（断言 `/home/se/git/arise2/out/Arise2-chip/bin` 仍是 2ch 默认产物，实际该目录是旧 1ch 4GB root-owned 产物；与本轮改动无关）。
+  - 本轮全量矩阵实际完成 42/42：正向 18 项中 14 项 PASS + 4 项 1GB KNOWN_LIMIT（ACPI/DTS 各 7 PASS + 2 KNOWN_LIMIT），负向 24/24 PASS（ACPI/DTS 各 12/12）；14 个 ≥2GB 正例均有实际 3840x2160 截图与像素检查 PASS，未把已知 1GB 限制或负向拒绝误计为桌面通过。
+- **未覆盖/阻塞项（不宣称已全部覆盖）**：
+  - 真实 >8GB 物理 DRAM 板卡（当前板仅 8GB，32GB 上限仅代码/工具/构建校验，无法实板压测）；
+  - S3 休眠/唤醒、热复位、DFS 各频率切换组合；本轮仅做冷启动与部分 page-level 重启；
+  - 安全启动 `EDKSECURE_BOOT=1` / 正式签名 FIP/FWU 更新流程（无生产密钥与签名镜像）；
+  - LP4/LP5 同固件、ECC timing table、GPU reserved 大小 UI 调整（152..512MB）后的 GOP/SwInfo/内核驱动一致性；
+  - 长时间（>10 分钟）GPU/桌面浸泡与连续反复重启；1GB 桌面因固定布局无法通过（若需要 1GB 桌面需实质性缩小/重构固定 GPU 窗口，不是本次运行时配置修复范围）。
