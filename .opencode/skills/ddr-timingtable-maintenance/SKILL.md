@@ -201,7 +201,7 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   `connecting (getting IP configuration)` there may be no DHCP server on host:
   check `nmcli device status`, use `sudo ip addr add 192.168.1.123/24 dev
   enaglf13i0` or set `Wired connection 1` manual (currently static 192.168.1.123).
-  Keep GDM stopped for 1GB low-memory tests; reboot restores it. 1GB cannot enter the GNOME desktop at 4K (373MB MemTotal) or 1080p (Wayland gnome-shell start times out and is SIGKILLed by systemd; X11 fallback also fails); 2GB/4GB/3200MHz fixed OMC1 images pass 4K/1080p desktop. Current final board firmware is `verify_hashfix_20261229/4gb_derived/fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12` (1ch OMC1 4GB 6000, boot0/1 same, 4K PASS).
+  Keep GDM stopped for 1GB low-memory tests; reboot restores it. 1GB cannot enter the GNOME desktop at 4K (373MB MemTotal) or 1080p (Wayland gnome-shell start times out and is SIGKILLed by systemd; X11 fallback also fails); 2GB/4GB/3200MHz fixed OMC1 images pass 4K/1080p desktop. Current final board firmware is `verify_hashfix_20261229/4gb_derived/fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12` (1ch OMC1 4GB 6000, boot0/1 same, 4K PASS; temporary 1080p grub/monitors config reverted and 4K desktop re-verified).
 
 ## Sync workflow
 
