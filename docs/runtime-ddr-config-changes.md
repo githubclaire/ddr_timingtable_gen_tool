@@ -135,6 +135,15 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
   - U-Boot/DTS：1ch `8423200b6309328c557523a69972f16f`，2ch `288392df20e17e66acd72d08e64b6157`
   - 稳定回退：`/home/se/proj/arise2/soc_fw/verify_hashfix_20261229/4gb_derived/fip.bin` `a4f2d1c086d8fe00b2d3d042d730de12`
 
+## 5.1 合并 origin/master 后的实板验证（2026-12-30）
+
+- 合并了 `SCP-firmware`、`build`、`trusted-firmware-a`、`optee_os`、`edk2-platforms`、`u-boot`、`toolchains` 的最新 `origin/master`（`SCP-firmware` 额外修复新 `scp_bl2u` 目标的 runtime source/CMake 3.18 兼容，提交 `d503c410`）；`edk2` checkout 同步到 `b929478c8f`。
+- 以 1ch LP5 4GB OMC1 配置重新构建两个路径的 `fip.bin` 并上板（`fwu_fip.bin` 固定使用已知良好 `7dc2a0d2d838c0e3b0d163b388cdbf6a`）：
+  - ACPI/EDK2 `fip.bin` MD5 `42eeee4a2a370e7328c1fc33ec134086`：SCP `[DDR_RT] table accepted: 1ch OMC1 total=4096 MB geometry=4096 MB`、AP BL2 DDR 4096MB、4K Wayland 截图 PASS（非黑 1.0000、颜色 130）、1024MB `soc_memstress` 5 patterns `total_bad=0`、`stress-ng` 15s PASS、`HANG_DETECT=NOC_HANG=OOM_KILL=0`。但上游 `GLF→GLNF` ACPI HID 迁移（`build 2de8624`、`edk2-platforms 5ff09630`）与当前板端旧内核 6.18.39 的 GLF 匹配表不一致，默认启动无 Ethernet/eMMC/devfreq；验证时临时用 driver_override 绑定 `stmmaceth` + 手工 IP，并绑定 `glf_sdhci` 核对 eMMC `boot0/1` MD5 与 `fip.bin` 一致。
+  - U-Boot/DTS `fip.bin` MD5 `1ee9be7bc442c731632d8cb7d541bc33`：SCP/BL2/4K 截图（颜色 127）/内存压测全部 PASS，DTS 默认网络 `end1`、eMMC、`omcfreq=6000000000`、`boot0/1` MD5 均正常。
+- 记录与证据：`/home/se/proj/arise2/soc_fw/merge_verify_20261230/`（`summary.tsv`、`summary.md`、构建/串口/4K 截图/压测日志）。测试后已恢复稳定回退固件 `a4f2d1c086d8fe00b2d3d042d730de12`（`MemTotal=3394088 kB`、`DEVFREQ=6000000000`、4K PASS），并清理板端测试工具。
+- 待办：ACPI 路径要默认恢复 Ethernet/eMMC/devfreq，需同步更新板端内核驱动 ACPI ID（支持 `GLNF0005/0006/0013`）或在 firmware/rootfs 兼容策略中保留 `GLF` 匹配；本次未改动该上游 HID 迁移。
+
 ## 6. GPU mode 适配：已加入的代码与待测试事项
 
 > 结论：当前 `SCP-firmware` 的 SOC 修改不会自动作用于 GPU mode；其中“timing table 契约 + runtime parser/validation + runtime OMC/capacity 消费”的核心部分已按 GPU 固件架构移植到独立仓库 `arise2_gpu` 的 `product/arise2` 代码中，并完成了交叉编译与主机侧 parser 测试。由于当前没有 GPU 卡，**尚未做刷写、启动、DDR 初始化、4K/渲染和压力测试**。
