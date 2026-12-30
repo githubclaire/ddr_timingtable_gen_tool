@@ -168,6 +168,31 @@ def _make_small_capacity_table(data, dram_type, two_channel, total_mb):
     return out
 
 
+def _mutate_orbit_chip_size(data, dram_type, two_channel, index, value):
+    cls = orbit_config.make_orbit_config_class(dram_type, two_channel)
+    chip_desc = getattr(cls, 'chip')
+    out = bytearray(data)
+    off = ORBIT_OFFSET + chip_desc.offset + index * 20  # chip_config is 20 bytes
+    struct.pack_into('<I', out, off, int(value) & 0xffffffff)
+    return bytes(out)
+
+
+def _make_capacity_table_with_high(data, dram_type, two_channel, total_mb):
+    """Set a valid one- or two-region table for any MB capacity > 2GiB."""
+    div = 2 if two_channel else 1
+    out = _mutate_orbit_field(data, dram_type, two_channel, 'num_of_region', 2)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_start', 0,
+                                   0x80000000 // div)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_end', 0,
+                                   (0x80000000 + 0x80000000 - 1) // div)
+    high_bytes = (total_mb << 20) - 0x80000000
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_start', 1,
+                                   0x880000000 // div)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_end', 1,
+                                   (0x880000000 + high_bytes - 1) // div)
+    return out
+
+
 class FirmwareImageTestBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -477,6 +502,32 @@ class ReplacementTests(FirmwareImageTestBase):
             firmware_image.replace_timing_in_bytes(dual_fip, self.lp5_single)
         self.assertTrue(any('two_channel mismatch' in e
                             for e in cm_ch.exception.report['compatibility']['errors']))
+
+    def test_runtime_topology_32gb_max_capacity_guard(self):
+        # A 2ch table with enough physical geometry for 32GiB: chip[0].size=64Gb.
+        max_table = _mutate_orbit_chip_size(
+            self.lp5_dual, 'lpddr5', True, 0, 64)
+        max_table = _make_capacity_table_with_high(
+            max_table, 'lpddr5', True, 32768)
+        res = gui.analyze_timing_data(max_table, file_path='<max32g>')
+        self.assertTrue(res['success'])
+        out, report = firmware_image.replace_timing_in_bytes(
+            build_fip_with_timing(self.lp5_dual), max_table)
+        self.assertTrue(report['success'])
+        self.assertTrue(report['compatibility']['compatible'])
+        self.assertEqual(firmware_image.load_timing_source(out)['timing_data'],
+                         max_table)
+
+        # 33GiB with matching geometry is still rejected by the 32GiB ceiling.
+        over_table = _mutate_orbit_chip_size(
+            self.lp5_dual, 'lpddr5', True, 0, 66)
+        over_table = _make_capacity_table_with_high(
+            over_table, 'lpddr5', True, 33792)
+        with self.assertRaises(firmware_image.ReplacementRejected) as cm:
+            firmware_image.replace_timing_in_bytes(
+                build_fip_with_timing(self.lp5_dual), over_table)
+        self.assertTrue(any('maximum supported 32768 MB' in e
+                            for e in cm.exception.report['compatibility']['errors']))
 
     def test_replace_rejects_malformed_new_table_even_with_allow_incompatible(self):
         fip = build_fip_with_timing(self.lp5_single)

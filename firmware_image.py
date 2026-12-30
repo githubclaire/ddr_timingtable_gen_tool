@@ -31,6 +31,10 @@ FWPK_TOC_ENTRY_FORMAT = '<32sII'
 FWPK_HEADER_SIZE = struct.calcsize(FWPK_HEADER_FORMAT)
 FWPK_TOC_ENTRY_SIZE = struct.calcsize(FWPK_TOC_ENTRY_FORMAT)
 
+# Maximum total DDR capacity addressable by the fixed DRAM0 (2 GiB) + DRAM1
+# (30 GiB, ending at PCIE1_ECM_BASE = 64 GiB) windows.
+MAX_RUNTIME_DDR_MB = 32768
+
 # Raw bytes of UUID_MEM_TIMING_BINARY (firmware_image_package.h).  Match the
 # raw 16 bytes; string renderings of UUID arrays can differ by endianness.
 MEM_TIMING_UUID_RAW = bytes.fromhex('339abc9cd9b44ac3a70523d71d5f29ce')
@@ -498,6 +502,10 @@ def _validate_runtime_topology(analysis):
         errors.append(
             'capacity too small: %d MB (minimum supported is 1024 MB)' %
             total_mb)
+    if total_mb > MAX_RUNTIME_DDR_MB:
+        errors.append(
+            'capacity %d MB exceeds maximum supported 32768 MB '
+            '(DRAM0 2GB + DRAM1 30GB window)' % total_mb)
     if total_bytes > geometry_bytes:
         errors.append(
             'capacity %d MB exceeds chip geometry %d MB' %
