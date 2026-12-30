@@ -244,11 +244,15 @@ and examples: `docs/timing-table-variables-and-examples.md` and
 - Current branch: `feature/ddr-runtime-config`.
 - **GPU mode (separate repo `arise2_gpu`, no GPU card currently)**: core runtime
   parser/validator + OMC/capacity/hash-remap/SwInfo code has been ported into
-  `arise2_gpu` `product/arise2` and cross-compiles (`gpu_ramfw`, 2ch LP5 and 1ch
-  LP4 configs); host parser tests pass; **not flashed/booted/tested on GPU card**.
-  GPU `build/gpu.mk` generator arg alignment and `gpu_onestagefw` pre-existing
-  link overflow remain follow-ups before GPU board testing; see
-  `docs/runtime-ddr-config-changes.md` section 6.
+  `arise2_gpu` `product/arise2` (commit `eb9b657`) and cross-compiles
+  (`gpu_ramfw`, 2ch LP5 and 1ch LP4 configs); host parser tests pass; **not
+  flashed/booted/tested on GPU card**. `build/gpu.mk` (commit `cc1fd46`) now
+  passes `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size/--clean`
+  to `gen_ddr_config` and supports `GPU_DDR_TIMING_OVERRIDE` for 4096B runtime
+  table replacement; 1ch LP4 1024 `GPU_DDR_DEFAULT_CH=0/1` selects default/fallback
+  OMC. Generated LP5 2ch 8192MB and LP4 1ch 1024MB OMC1 tables parse/validate
+  correctly. `gpu_onestagefw` link `mem0` overflow remains before onestage
+  testing; see `docs/runtime-ddr-config-changes.md` section 6.
 
 ## Sync workflow
 

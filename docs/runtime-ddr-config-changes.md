@@ -91,7 +91,7 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 | `Arise2_soc.mk`/`scp.mk`：从 `DDR_DENSITY_GB/DDR_NUM_RANK/DDR_MIXED/DDR_DQ_WIDTH/DDR_TWO_CHANNEL` 推导 `TARGET_DDRSIZE`，传给 `gen_ddr_config`/SCP/TF-A/OP-TEE/EDK2；校验 1ch 仅允许 `DDR_DEFAULT_CH=0/1`；`TARGET_DDRSIZE` 下限 1024MB、上限 32768MB（`ARISE2_DDR_MAX_MB`） | 拓扑与生成器使用同一套公式；非法构建参数在 make 阶段就失败；32GB 地址窗口（DRAM0 2GB + DRAM1 30GB）之外的容量无法安全映射 |
 | 低容量布局（`14d443a`）后演进为**通用固定低地址布局**（`38a80c7`）：GPU/TZC/secure/日志/ACPI channel/固件/内核/ramdisk 地址不再随容量移动；`edk2.mk` 生成时使用低 FD 基址/公共布局宏；`optee.mk` 传入低布局宏 | 解决 1GB/2GB 下旧 top-anchored GPU 保留区与 FD 基址冲突、SCP/EDK2/OP-TEE 各自切换布局的问题；让同一套固件无需为每个容量维护不同代码路径，只需根据 SwInfo 增减 SystemMemory range |
 | 32GB 上限宏 `ARISE2_DDR_MAX_MB=32768` 在 `arise2_config.h` 统一；`uboot.mk` 探测本机 dtc 支持的 `-Wno-*` 选项（兼容 dtc 1.5.0） | 防止越界表/日志溢出；U-Boot DTS 在旧工具链（Ubuntu 20.04）可编译 |
-| `build/gpu.mk` 仍是 GPU 模式独立构建入口；GPU 侧 runtime 代码已在 `arise2_gpu` 仓库修改（见第 6 节），`gpu.mk` 工作区本地修改保持不动 | GPU 模式使用独立 `arise2_gpu` 仓库和 `GPU_TARGET_DDRSIZE` 编译期拓扑；构建参数对齐与实板验证待 GPU 卡可用后进行 |
+| `build/gpu.mk`（GPU 模式，2026-12-30 已修改，commit `cc1fd46`） | GPU 模式使用独立 `arise2_gpu` 仓库；`GPU_TARGET_DDRSIZE` 推导 LP5 8192/4096/2048（density 16/8/4，2ch）与 LP4 2048/1024（2ch density4 / 1ch density4）；`GPU_DDRCFG_COMMON_ARGS` 为 `gen_ddr_config` 传递 `--density $(GPU_DDR_DENSITY) --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 --target-ddr-size $(GPU_TARGET_DDRSIZE) --clean`；新增 `GPU_DDR_TIMING_OVERRIDE`（校验 4096B 后直接覆盖 `gpu_ddr_timing_table.bin`，跳过 generator）；1ch LP4 1024 可用命令行 `GPU_DDR_DEFAULT_CH=0/1` 选择默认/fallback OMC；运行时仍可通过 4KiB timing table 替换选择容量与 1ch OMC0/OMC1（类型/channel/geometry 固定） | 之前仅传 6 个位置参数会让 toolchains `gen_ddr_config` 默认 density=16/geometry=8192，和 `GPU_TARGET_DDRSIZE=4096/2048` 的固件不一致并被 runtime parser 拒绝；修正后基础表和 custom/override 表均按固件拓扑生成，支持容量/1ch OMC 表替换构建 flash 镜像 |
 
 ### 4.3 SCP-firmware
 
@@ -142,7 +142,7 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 ### 6.1 GPU mode 的代码位置
 
 - GPU 模式固件由 `build/gpu.mk` 构建，使用独立仓库 `/home/se/git/arise2/arise2_gpu`（`ARISE2_GPU_PATH`），目标为 `firmware-gpu_romfw` / `firmware-gpu_ramfw` / `firmware-gpu_onestagefw`；不是 `SCP-firmware` 的 `scp_ramfw`。`SCP-firmware` 中 2024 年的 `origin/GPU_MODE_VALIDATION` 分支是旧结构，不是当前 `build/gpu.mk` 使用的代码源。
-- `arise2_gpu` 当前工作分支 `feature/gpu-ddr6400-mr-opt` 下已修改/新增（GPU 侧独立提交 `eb9b657`，已同步 GitHub `githubclaire/arise2_gpu`）：
+- `arise2_gpu` 当前工作分支 `feature/gpu-ddr6400-mr-opt` 下已修改/新增（GPU 侧独立提交 `eb9b657`，已同步 GitHub `githubclaire/arise2_gpu`）；GPU 构建入口 `build/gpu.mk` 已修改（`build` 仓库提交 `cc1fd46`，同步 `githubclaire/build`）：
 
 | 文件 | 改动与原因 |
 |---|---|
@@ -154,8 +154,9 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 | `product/arise2/include/system_mmap.h` | 给 `VIDEO_PROTECTED_BASE`/`GPU_RESVED_BASE` 增加 `#ifndef` 保护，兼容共享 `build/arise2/include/arise2_config.h` 已定义的固定低地址布局宏（消除 `-Werror=redefined`）；`DRAM1_END` 仅保留为编译期 fallback，运行时容量消费方使用 `arise2_ddr_runtime_*()` |
 | `product/arise2/gpu_onestagefw/config_sw_info.c` | 删除当前 `struct mod_sw_info_cfg` 不存在的 `.reserved_table/.reserved_size` 初始化项，恢复 onestage 目标可编译 |
 | `product/arise2/module/arise2_omc/include/ddr_config.h` | 同步 `DDR_FREQ_LEVEL=0..4` 频率集合、`ORBIT_*` 拓扑参数、`TARGET_DDRSIZE` 推导、单/双 region 容量逻辑、`dq_width/mrr_byte_lane/num_rank` 参数化，同时保留 GPU 分支的 DDR6400 调优默认值（`phy_odt=6`、`otd=0/0/0`、`periodic_training_period=100000`、`dynamic_self_refresh_threshold=32`、`dynamic_power_down_threshold=64`、`regional/dram_clock_gating=1`、`phy_low_power=1`、`bg_intr_size=PAGE_SIZE_8` 等） |
+| `build/gpu.mk`（`build` 仓库 `cc1fd46`，原工作区已有 0..4 频率/`GPU_TARGET_DDRSIZE` 推导改动一并提交） | ① 修正 `GPU_TARGET_DDRSIZE` 注释（LP5 4096 为 2ch 8Gb die）；② 新增 `GPU_DDRCFG_COMMON_ARGS` 向 toolchains `gen_ddr_config` 传 `--density $(GPU_DDR_DENSITY) --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 --target-ddr-size $(GPU_TARGET_DDRSIZE) --clean`；③ 新增 `GPU_DDR_TIMING_OVERRIDE`：非空时校验文件 4096B 并直接复制为 `GPU_TIMING_BIN`，跳过 `gen_timing_params/gen_ddr_config`，便于构建指定容量/1ch OMC 表的 flash 镜像；④ 1ch LP4 1024 构建可用命令行 `GPU_DDR_DEFAULT_CH=0/1` 覆盖默认/fallback OMC |
 
-- **未修改**：`build/gpu.mk` 仍保留当前用户工作区内容；SOC 侧 TF-A/OP-TEE/EDK2/U-Boot/ACPI/DTS 固定低地址布局改动不适用于 GPU 卡固件（GPU 固件没有 AP BL33/ACPI/DTS 启动链，也不需要复制这些文件）。
+- **未修改/不适用**：SOC 侧 TF-A/OP-TEE/EDK2/U-Boot/ACPI/DTS 固定低地址布局改动不适用于 GPU 卡固件（GPU 固件没有 AP BL33/ACPI/DTS 启动链，也不需要复制这些文件）。`build/.vscode/` 与其他用户文件保持不动。
 
 ### 6.2 已完成的代码验证（无 GPU 卡，不代表实板通过）
 
@@ -168,14 +169,19 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
    - 2ch 接受：`2ch_2048`、`2ch_4096`、`2ch_8192`（OMC2）；
    - 2ch 拒绝：`2ch_region_bad`、`2ch_512mb`、`2ch_16gb`、`2ch_omc0`、1ch 表（channel mismatch 1ch>2ch）。
    所有结果与 SCP-firmware 侧校验语义一致，证明 parser/容量/OMC/region/反向 channel 逻辑在 GPU 适配代码中可用。
-3. **`gpu_onestagefw`**：所有 C 对象编译通过，但链接 `mem0` 溢出（本仓库 HEAD 在当前 `build/arise2/include/arise2_config.h` 下已有约 1576 字节 `.rodata` 溢出；加入 runtime parser 后约溢出 3180 字节）。该目标当前未纳入 `make gpu` 的常规构建（`build/gpu.mk` 的 `gpu` 目标构建 `gpu_romfw`+`gpu_ramfw`；`gpu_onestage` 为单独目标），如需启用 onestage 需另行调整其链接/内存布局（或裁剪日志/功能），不属于本次 runtime 逻辑失败。
-4. **证据**：编译日志、host parser harness、SUMMARY 保存在 `/home/se/proj/arise2/soc_fw/runtime_rt_20261230/gpu_mode_code_check/`（代码级验证，无 GPU 卡实机测试）。
+3. **`build/gpu.mk` 生成/覆盖验证**（`OUT_BUILD_PATH=/tmp/...`）：
+   - LP5 2ch：`GPU_LPDDR_TYPE=lpddr5 GPU_TARGET_DDRSIZE=8192 GPU_DDR_FREQ_LEVEL=1` 生成 `gpu_ddr_timing_table.bin`，解析为 `lpddr5/two_channel=True`、`omc_channel=2 density=16 num_rank=1 dq_width=16 num_of_region=2`、region 覆盖 8192MB；GPU runtime parser host 测试 `accepted: 2ch OMC2 total=8192 geometry=8192 regions=2`。
+   - LP4 1ch：`GPU_LPDDR_TYPE=lpddr4 GPU_TARGET_DDRSIZE=1024 GPU_DDR_FREQ_LEVEL=4 GPU_DDR_DEFAULT_CH=1` 调用 generator 参数为 `... 2 0 4 1 --density 4 ... --target-ddr-size 1024 --clean`，解析 `two_channel=False omc_channel=1 density=4 num_of_region=1 region 0x80000000..0xBFFFFFFF`；GPU runtime parser host 测试 `accepted: 1ch OMC1 total=1024 geometry=1024 regions=1`。
+   - `GPU_DDR_TIMING_OVERRIDE=<4096B table>` 分支跳过 generator 并复制表到 `GPU_TIMING_BIN`，`cmp` 验证与输入完全一致。
+4. **`gpu_onestagefw`**：所有 C 对象编译通过，但链接 `mem0` 溢出（本仓库 HEAD 在当前 `build/arise2/include/arise2_config.h` 下已有约 1576 字节 `.rodata` 溢出；加入 runtime parser 后约溢出 3180 字节）。该目标当前未纳入 `make gpu` 的常规构建（`build/gpu.mk` 的 `gpu` 目标构建 `gpu_romfw`+`gpu_ramfw`；`gpu_onestage` 为单独目标），如需启用 onestage 需另行调整其链接/内存布局（或裁剪日志/功能），不属于本次 runtime 逻辑失败。
+5. **证据**：编译日志、host parser harness、SUMMARY 保存在 `/home/se/proj/arise2/soc_fw/runtime_rt_20261230/gpu_mode_code_check/`（代码级验证，无 GPU 卡实机测试）。
 
 ### 6.3 上 GPU 卡前仍需确认/修改的事项
 
-1. **`build/gpu.mk` 表生成参数对齐（重要）**
-   - 当前 `build/gpu.mk` 的 `GPU_DDRCFG_ARGS_DDR5/4` 只传 6 个位置参数：`machine_mode use_release ddr_type two_channel freq_level default_ch`，未给 `gen_ddr_config` 传 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size`；toolchains `gen_ddr_config` 默认 `density=16`，2ch 会生成 8192MB geometry/region 表。若固件按 `GPU_TARGET_DDRSIZE=4096` 或 `2048` 编译，当前 runtime parser 会按设计拒绝该表（`capacity out of range`）。
-   - 测试前需按 `GPU_TARGET_DDRSIZE` 对应关系把 `--density $(GPU_DDR_DENSITY)`（或 `--target-ddr-size $(GPU_TARGET_DDRSIZE)` 等）传入 generator，并确保 `GPU_TARGET_DDRSIZE` 表示该 GPU 固件支持的最大 runtime 容量/geometry；`build/gpu.mk` 因工作区已有用户本地修改，本次未改动。
+1. **`build/gpu.mk` 已对齐（commit `cc1fd46`）**
+   - `GPU_DDRCFG_COMMON_ARGS` 已把 `--density/--target-ddr-size/--dq-width/--num-rank/--mixed/--byte-mode` 传入 `gen_ddr_config`；`GPU_DDR_TIMING_OVERRIDE` 允许用预生成的 4KiB 表直接构建 flash 镜像；`GPU_DDR_DEFAULT_CH=0/1` 可在 1ch LP4 1024 构建时覆盖默认 OMC。
+   - 使用方式示例：基础固件 `make -C build gpu GPU_LPDDR_TYPE=lpddr5 GPU_TARGET_DDRSIZE=8192 GPU_DDR_FREQ_LEVEL=1`（8GB 物理卡，运行时可换 2/4/8GB 表）；1ch LP4 `make -C build gpu GPU_LPDDR_TYPE=lpddr4 GPU_TARGET_DDRSIZE=1024 GPU_DDR_FREQ_LEVEL=4 GPU_DDR_DEFAULT_CH=0`；替换表构建 `make -C build gpu ... GPU_DDR_TIMING_OVERRIDE=/path/to/runtime_table.bin`（必须 4096B、同 DRAM 类型/channel/物理 geometry）。
+   - 生成 1ch OMC1 替换表时用 toolchains `gen_ddr_config 0 0 2 0 <freq> 1 --density 4 --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 --target-ddr-size 1024 --clean`（第 6 个位置参数 `macro_deflaut_ch=1`；第 4 个 `macro_two_channel=0`），再把得到的 `ddr_config.bin` 与 timing half 合成 4KiB 表；或在独立生成器中用 `--orbit-default-ch 1` 生成完整 4KiB 表，再由 `GPU_DDR_TIMING_OVERRIDE` 打包。
 2. **`TARGET_DDRSIZE` 上限语义**：当前 GPU runtime parser 与 SOC 一致，强制 `total_bytes <= TARGET_DDRSIZE`。若希望 GPU 固件在 `TARGET_DDRSIZE=4096` 编译时也能接受 8GB 表（只要 `geometry` 允许），需要把上限改为 `min(geometry, 32768)` 并确认 GPU 所有内存/VRAM/framebuffer/驱动路径都不依赖编译期 `TARGET_DDRSIZE`；建议等实板测试时再确认策略。
 3. **实板验证项（拿到 GPU 卡后）**：
    - 通过 GPU flash 流程（YMODEM/现有 gpu flash 工具）刷入 `gpu_ramfw` 镜像，确认 UART 出现 `[DDR_RT] table accepted: ...`，无 `[DMC] invalid DDR timing table, halting GPU boot`；检查 SwInfo 的 channel/total/ddr freq 字段；
@@ -187,8 +193,8 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 ### 6.4 对“当前 SCP 修改能否改到 GPU mode”的直接回答
 
 - **不能直接 `cp`/`cherry-pick` SCP-firmware 文件**：GPU 固件在 `arise2_gpu` 仓库，模块副本、启动顺序、内存映射、构建入口和 SOC 不同；SOC 的 CMN600/CMM、AP BL2/EDK2/ACPI/DTS、固定低地址 FD/ramdisk/kernel 布局均不适用。
-- **核心思路可以并且已经移植到 GPU 代码**：runtime parser/validation、32GB/1GB 边界、1ch OMC0/OMC1 与 capacity 校验、hash/remap 运行时 OMC 选择、SwInfo runtime total/channel、异常表安全停机等已落入 `arise2_gpu` 并完成编译/主机 parser 验证；GPU 硬件驱动本身在 `orbit_init.c` 中已按 `orbit_config.omc_channel`/`region_*` 编程，只缺 runtime 校验和几个编译期消费方。
-- **测试待通知**：当前无 GPU 卡，未做刷写/启动/DDR/渲染测试；`build/gpu.mk` 的 generator 参数与 `gpu_onestage` 链接溢出需在实板测试前收尾，不影响本次已完成的 SoC ACPI/DTS 验证结论。
+- **核心思路可以并且已经移植到 GPU 代码**：runtime parser/validation、32GB/1GB 边界、1ch OMC0/OMC1 与 capacity 校验、hash/remap 运行时 OMC 选择、SwInfo runtime total/channel、异常表安全停机等已落入 `arise2_gpu` 并完成编译/主机 parser 验证；`build/gpu.mk` 已补齐 generator 拓扑/容量参数与 `GPU_DDR_TIMING_OVERRIDE` 覆盖入口，生成表已通过 parser 校验；GPU 硬件驱动本身在 `orbit_init.c` 中已按 `orbit_config.omc_channel`/`region_*` 编程，只缺 runtime 校验和几个编译期消费方。
+- **测试待通知**：当前无 GPU 卡，未做刷写/启动/DDR/渲染测试；`gpu_onestagefw` 的 `mem0` 链接溢出需在启用 onestage 前处理（`gpu` 常规目标不受影响），不影响本次已完成的 SoC ACPI/DTS 验证结论。
 
 ## 7. 风险与未覆盖项
 
