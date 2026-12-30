@@ -3,7 +3,8 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB（含 hash/remap 通道选择修复后的 OMC1 4K 桌面）均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。 **运行时容量/channel 配置（同一固件不重编、仅替换 timing table 配置容量或 channel）目前仍是规划项，改造范围见第 10 节，尚未实现。**
+> 实现状态（2026-12-30 更新）：在 2026-12-29 的容量派生/低容量布局基础上，**阶段 0/1 与阶段 2 的 1ch OMC 子集已实现并完成全量板测**（见第 11 节）：同一 1ch 固件仅替换 timing table 可运行时切换 OMC0/OMC1 与 1024/2048/4096 MB 容量；同一 2ch 固件仅替换 timing table 可运行时切换 2048/4096/8192 MB 容量；channel 数量（1ch/2ch）仍为编译期固件属性，错表被拒绝；负向表（512MB、超上限、非法 OMC/channel、region 损坏等）全部验证拒绝。**U-Boot 因仓库缺少 `Arise2-base-template.dtsi` 仅完成源码适配，尚未编译/板测；安全启动未验证。** 设计/实现明细、板测矩阵、分析、风险与最终板卡恢复见第 11 节。
+> 历史说明（2026-12-29）：`TARGET_DDRSIZE` 推导、低容量布局、2ch 8GB/1ch OMC0/OMC1 4GB 与仅替换 timing table 均已验证，相关记录见第 4/9 节。
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---
@@ -937,10 +938,10 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 
 ---
 
-## 10. 容量与 Channel 运行时配置改造方案（规划，尚未实现）
+## 10. 容量与 Channel 运行时配置改造方案（2026-12-30 已按阶段 0/1 + 阶段 2 的 1ch OMC 子集实现，见第 11 节）
 
 > 目标：同一板型/同一 DRAM 类型固件通过替换 timing table 运行时配置容量与 channel，不再为每个 `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL`/`DDR_DEFAULT_CH` 组合预编译固件。
-> 当前状态（2026-12-30）：仍是编译期宏决定布局；本节记录完整改造范围、阶段和仅做容量灵活配置时的边界，尚未在代码中实现。
+> 当前状态（2026-12-30）：已实现并板测：**channel 数量仍按固件编译期固定**（1ch/2ch 独立固件），同一固件运行时容量与 1ch OMC0/OMC1 切换已通过；LP4/LP5 同固件（阶段 3）未实现。本节保留原始设计与范围分析，**实际实现、验证结果与风险见第 11 节**。
 
 ### 10.1 现状与主要阻塞点
 
@@ -1072,3 +1073,148 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 - **S3/warm reboot/DFS**：`vmem_hash_remap_setup()` 等复位后 re-assert 逻辑必须使用同一运行时 topology；验证冷/热启动、S3 resume、DFS 与 GPU 4K/1080p（无 hang）。
 - **工具语义校验**：字段兼容仍不等于完整语义合法；需校验 timing entries 与 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`、rate-map/JEDEC、region/chip 一致性，并保留当前离线 FWU 实板测试流程。
 - **验证矩阵**：同一固件 × 容量（1G/2G/4G/8G）× channel（阶段1固定/阶段2 1ch OMC0/OMC1/2ch）× 正向/错误表（CRC/版本/容量不一致/通道不匹配/region 越界）→ 启动、SwInfo、内存压力、4K/1080p、S3、重启；保存日志与固件 MD5。
+
+---
+
+## 11. 运行时容量 / 1ch OMC 切换实现与全量板测报告（2026-12-30）
+
+### 11.1 实现范围与设计结论
+
+本轮完成 **阶段 0/1 + 阶段 2 的 1ch OMC 子集**：
+
+- **编译期固定**：channel 数量（`DDR_TWO_CHANNEL=0/1`，1ch/2ch 独立固件）、DRAM 类型（LP5/LP4）；`TARGET_DDRSIZE` 作为固件支持容量能力上限（默认拓扑推导）；1ch 的 `DDR_DEFAULT_CH` 仅作为默认生成 timing table 与 fallback 的默认 OMC。
+- **运行时配置**：
+  - 1ch 固件内由 timing table 的 `orbit_config.omc_channel` 运行时选择 OMC0/OMC1；
+  - 由 timing table 的 `num_of_region/region_start[]/region_end[]` 运行时决定实际容量（最低 1024MB，最高 `min(芯片 geometry, TARGET_DDRSIZE)`）；
+  - 2ch 固件的 timing table 地址按 /2 编码（`omc_channel` 必须为 2），容量由 region 长度 ×2 计算；
+  - 无效表（容量 <1024MB、超过 geometry/上限、OMC/channel 非法、region 不对齐/不匹配、chip geometry 非法等）在 SCP `arise2_omc_init` 返回 `FWK_E_DATA` 拒绝启动；非 Chip 平台（HAPS/QT/QEMU）保留编译期 fallback。
+- **固定公共低地址布局（所有容量 >=1GB 统一）**：
+  - GPU 保留窗口 `0xA0000000..0xC0000000`（512MB；video protected `0xB6800000..0xC0000000` 152MB；配置 GPU reserved 大小 152..512MB 时基址在窗口内 top-anchored `0xA0000000 + 512MB - GpuReservedSize`）；
+  - TZC `0x9E000000..0xA0000000`；BL33/FD `0x88000000`；kernel `0x92000000`；ramdisk `0x8A000000`；
+  - Range A：`0x83000000..0x9DA5F000`（始终存在）；
+  - Range B：`0xC0000000..` 向上 `min(total-1024, 1024) MB`（total=2/4/8GB 为 1GB；1GB 无）；
+  - Range C：`0x880000000..` 向上 `max(total-2048, 0) MB`（4GB 为 2GB，8GB 为 6GB；<=2GB 无）。
+- **跨组件实现**：
+  - **SCP-firmware**：新增 `product/arise2/include/arise2_ddr_runtime.h` 与 `product/arise2/src/arise2_ddr_runtime.c`，从 `EMMC_CM4_DDR_CONG_BASE` 读取 orbit 配置并校验，派生 `total_mb/geometry_mb/omc_channel/num_region`；运行时更新 `arise2_cmn_snf_table`（1ch OMC0→DMC0/DMC0，OMC1→DMC1/DMC1，2ch→DMC0/DMC1）；`mod_arise2_omc.c` 的 hash/remap/VMM、`omc_get_channel/total_size` 与启动日志改用运行时值；`mod_arise2_misc_setting_ram.c` 的 `VMM_HASH+0xC` 按运行时 OMC 选择；SwInfo 通过既有 `omc_get_*` 输出实际容量与 channel size。
+  - **build**：`arise2_config.h` 改为通用固定布局宏（`ARISE2_LOW_DDR_LAYOUT=1`、`ARISE2_RUNTIME_DDR_LAYOUT=1`、`ARISE2_DRAM_RANGE_MID_BASE=0xC0000000`、固定 GPU/TZC/DT memory fallback），去除按容量切换 FD/kernel/ramdisk 地址；`Arise2_soc.mk`/`edk2.mk` 固定 kernel/ramdisk/FD 地址并保留最低 1024MB 守卫。
+  - **TF-A**：`platform_def.h` 固定 `NS_IMAGE_OFFSET=0x88000000`；`arise_bl2_setup.c` 读取 SwInfo total_mb 并动态 mmap Range B/C（固定映射 Range A `NS_DRAM0`），日志输出 `BL2: SCP_BL2 transferred to SCP (DDR <N> MB)`。
+  - **OP-TEE**：`main.c` 注册固定 Range A 与 B/C 占位；`boot.c` 按 SwInfo `total_mb` 重写 B/C 大小并丢弃 0 项；`sw_info.c/h` 增加 magic 校验与 `get_total_memory_mb()`；`platform_config.h` 的 `DRAM0_TOP` 改为固定 `AP_TZC_DRAM_BASE-1`。
+  - **EDK2**：新增 `Silicon/Glenfly/Arise2/Include/Platform/Arise2DdrInfo.h`（读 SwInfo、计算 Range B/C 与 GPU top-anchored base）；`RTSMMem.c` 按运行时发布 Range B/C 映射/资源 HOB，并固定 GPU 窗口映射+reserved HOB；`AcpiPatchDxe/DtPatchDxe`（新增 `/memory` 节点按 Range A/B/C patch）/`FirmwareDxe/NocCfgDxe/SmbiosPlatformDxe/BootMaintenanceManagerCustomizedUiSupport` 全部改为固定窗口/runtime 范围；`AcpiPatchDxe.inf`/`SmbiosPlatformDxe.inf` 补 IoLib。
+  - **U-Boot**：已做源码适配（`include/arise2_ddr_info.h`、动态 `dram_init_banksize`/MMU mem_map/DT reserved-memory、5 个 defconfig 改 `CONFIG_NR_DRAM_BANKS=3`/固定 TEXT_BASE/SP/loadaddr；`include/configs/arise2.h` 同步固定 init RAM/loadaddr）。**因仓库缺少 `Arise2-base-template.dtsi`，本轮未能编译/板测**，列为风险项。
+  - **ddr_timingtable_gen_tool**：`firmware_image.py` 兼容性策略改为允许同 channel 下 `omc_channel/num_of_region/region_start/region_end`/density 等运行时变化并校验新表自身 topology（MB 对齐、>=1024、region 与 total/geometry 一致、1ch OMC0/1、2ch OMC=2）；`two_channel/dram_type` mismatch 仍拒绝；`tests/test_firmware_image.py` 更新并新增 1ch/2ch 运行时容量、OMC 非法、512MB 拒绝、channel mismatch 测试（18/18 通过）。
+  - **生成器校验**：`toolchains/ddr_timingtable_gen_tool/gen_ddr_config` 增加 `validate_target_ddr_size()`，生成前校验 `target_mb` 必须在 `[1024, 拓扑 geometry]`，超范围报错退出。
+
+### 11.2 构建产物与刷写前提
+
+- 刷写用 `fwu_fip.bin` 全程使用已知良好版本：
+  `/home/se/proj/arise2/soc_fw/fw_1ch_4gb_20261229/fwu_fip.bin`，MD5 `7dc2a0d2d838c0e3b0d163b388cdbf6a`。
+- 全量板测（构建 A）固件基线：
+  - 1ch 4GB 固件：`DDR_TWO_CHANNEL=0 DDR_DEFAULT_CH=1 TARGET_DDRSIZE=4096`，`fip.bin` MD5 `e4fbd80f05db0e7e4582fefa76c7a9c6`，内建 4GB OMC1 timing table MD5 `9bb7b6196c254d719465d9b876cdf9c5`（日志 `4gb_o1_base/build.log`）。
+  - 2ch 8GB 固件：`DDR_TWO_CHANNEL=1 DDR_DEFAULT_CH=2 TARGET_DDRSIZE=8192`，`fip.bin` MD5 `b8b746191231a57dd38c2360907c53d8`，内建 8GB 2ch timing table MD5 `b7ca0c95a560a959a6d3a488da34738f`（日志 `2ch_8gb_default/build.log`）。
+  - 所有 runtime 替换 FIP 仅修改 timing table 4KiB 槽内字节，`ddr_image_tool.py replace` 报告 `changed_bytes` 8..17 字节，工具确认未改动 timing slot 之外字节。
+- 最终源码重编（构建 B，含非 Chip fallback 修复）：
+  - 1ch `fip.bin` MD5 `a9102c74252bf9962155ed5107847bd0`；
+  - 2ch `fip.bin` MD5 `3efef40dcd1d849c5188c124c077bb29`；
+  - timing table 内容与构建 A 字节一致；FIP MD5 变化来自 SCP/TF-A 构建时间戳与仅非 Chip 分支代码变化。最终构建 B 的 smoke 结果见 11.4。
+- 构建环境备注（非产品代码）：本机以原生 host 构建，需 `python3-pyelftools`、重建匹配 glibc 2.31/OpenSSL 1.1 的 BaseTools/ACPICA/efuse/boot_config，`trusted-firmware-a/tools/cert_create/src/key.c` 临时 OpenSSL 1.1 keygen 兼容补丁；`make -C build arm-tf arm-tf-fwu BL33_DEPS= PACK_DEPS=` 跳过需 sudo mount 的 ramdisk target，EDK2 目标先单独 `make edk2` 并用 mtools 手工生成 8MB `ramdisk.img`、复制 `ARISE2.fd` 为 `bl33.bin`。
+
+### 11.3 板载测试方法
+
+- 板卡：Arise2-20A3 chip 平台，物理 1ch 4GB LPDDR5（2ch 固件访问两通道可识别 8GB），6000MT/s，4K 显示器。
+- 地址：`root@192.168.1.123`，SSH key `/home/se/.ssh/arise2-display-key`；串口 `/dev/ttyACM0`(AP)、`/dev/ttyACM1`(SCP)。
+- 每个正向 case 使用 `scripts/flash_case.sh <case> <dir>` 刷写并抓 AP/SCP 串口日志；验证 SCP `[DDR_RT] table accepted`、`[DMC] runtime`、AP BL2 `(DDR N MB)`、Linux `MemTotal`、`/proc/iomem`、`boot0/1` MD5、devfreq；用 `board_4k_check.sh` 判定 4K Wayland/DRM/主 plane/GPU hang 计数；用 `run_board_memtest.sh` 运行 `highmem_probe`、`soc_memstress`、`stress-ng`（所有 memtest case 均 `HIGHMEM_RC=0`、`MEMSTRESS_RC=0`、`STRESSNG_RC=0`）；关键 case 做 `sync; reboot` 重启持久性验证。
+- 负向 case 用 `ddr_image_tool.py replace --allow-incompatible` 注入非法表（工具报告记录 validator 错误），刷写后观察 SCP 拒绝日志与 AP BL2 超时；随后用 J-Link magic（`scripts`/skill 中命令）恢复 fastboot 再刷下一 case。全部负向测试后已恢复板卡。
+
+### 11.4 正向板测结果（构建 A 全量矩阵）
+
+所有行 `boot0=1=最终 FIP MD5`（已回读确认），SCP 日志均含 `[DDR_RT] table accepted` 与 `[DMC] runtime`，AP 日志均含对应 `BL2: SCP_BL2 transferred to SCP (DDR N MB)`。日志路径均在 `/home/se/proj/arise2/soc_fw/runtime_rt_20261230/<case>/`。
+
+| case | 模式/容量 | 替换 timing table MD5 | 最终 FIP MD5 | SCP runtime（total / geometry） | BL2 DDR | Linux MemTotal | 4K 桌面 | 内存测试/重启 | 结果 |
+|---|---|---|---|---|---|---|---|---|---|
+| `4gb_o1_base` | 1ch OMC1 4096MB | 9bb7b6196c254d719465d9b876cdf9c5（内建） | e4fbd80f05db0e7e4582fefa76c7a9c6 | 1ch OMC1 4096/4096 | 4096 | 3394088 kB | PASS（Wayland，gnome-shell 3840x2160，hang=0） | probe 1024MB: low 53760/high 208384/other 0；memstress 1024 PASS；stress-ng PASS；reboot PASS | PASS |
+| `4gb_o0` | 1ch OMC0 4096MB | 5c5e52f6517d12a91d03a5140c443166 | bedaa77f4bd326c49afc905a1dcbd488 | 1ch OMC0 4096/4096 | 4096 | 3394088 kB | PASS（Wayland 3840x2160，hang=0） | boot0/1 一致 | PASS |
+| `2gb_o1` | 1ch OMC1 2048MB | b0c73cfd760b836ef545a9d61897a717 | 7510cdd4e718e32a71e138e28bd02e17 | 1ch OMC1 2048/4096 | 2048 | 1401120 kB | PASS（Wayland 3840x2160，hang=0） | probe 512MB: low 131072/other 0；memstress 256 PASS；stress-ng PASS；reboot PASS | PASS |
+| `2gb_o0` | 1ch OMC0 2048MB | 1e12c303c019f1a42c09d9c0693a9548 | 032f5641bda7b044bcb036f4a65be335 | 1ch OMC0 2048/4096 | 2048 | 1401120 kB | PASS（Wayland 3840x2160，hang=0） | boot0/1 一致 | PASS |
+| `1gb_o1` | 1ch OMC1 1024MB | 9c0b547cb1376f0a909615b71129cc2a | 90af2d054466107e4c2a35c3fba0744e | 1ch OMC1 1024/4096 | 1024 | 373284 kB | FAIL（预期：Wayland OOM 重启循环；后续 X11 fallback 曾出 3840x2160 但 shell owner 超时；hang 计数全 0） | probe 128MB: low 32768/other 0；memstress 128 PASS；stress-ng PASS | FAIL（资源限制，非配置错误） |
+| `1gb_o0` | 1ch OMC0 1024MB | c0429a2849832fd105546c086c43ae1c | 2bc9b962c62ae739bccb57f9335201b4 | 1ch OMC0 1024/4096 | 1024 | 373284 kB | FAIL（预期：DRM disabled/OOM 同上；hang 计数 0） | probe 128MB: low 32768/other 0；memstress 128 PASS；stress-ng PASS | FAIL（资源限制，非配置错误） |
+| `2ch_8gb_default` | 2ch OMC2 8192MB | b7ca0c95a560a959a6d3a488da34738f（内建） | b8b746191231a57dd38c2360907c53d8 | 2ch OMC2 8192/8192 | 8192 | 7508504 kB | PASS（Wayland 3840x2160，hang=0） | probe 4096MB: low 0/high 1048576/other 0（phys 0x895c00000..0x9e23ff000）；memstress 2048 PASS；stress-ng 2×512M PASS；reboot PASS | PASS |
+| `2ch_4gb` | 2ch OMC2 4096MB | f452bfa7b930865d5b4c7d035b8f918f | 74e5411b8a47cb981e0821a6a8c7b8cb | 2ch OMC2 4096/8192 | 4096 | 3394088 kB | PASS（Wayland 3840x2160，hang=0） | probe 2048MB: low 316928/high 207360/other 0（0x83000000..0x8fafff000）；memstress 1024 PASS；stress-ng PASS | PASS |
+| `2ch_2gb` | 2ch OMC2 2048MB | ed9f53669d2652f442475c5c80f69e28 | e9e50224fa181a7530da1835ac8c0a50 | 2ch OMC2 2048/8192 | 2048 | 1401120 kB | PASS（Wayland 3840x2160，hang=0） | probe 512MB: low 131072/other 0（0x87c00000..0xffd0b000）；memstress 256 PASS；stress-ng PASS；reboot PASS | PASS |
+
+**最终源码构建 B 的 smoke 验证**（日志在 `final_build_check/`）：
+
+| case | FIP MD5 | 结果 |
+|---|---|---|
+| `1ch_default` | a9102c74252bf9962155ed5107847bd0 | SCP `1ch OMC1 total=4096 geometry=4096`；BL2 4096；MemTotal 3394088；4K PASS；Range A+B+C 正确；boot0/1 一致 |
+| `1ch_2gb_o0` | de95f0129914a2b9f4187e2506f6304e | 对构建 B 基线替换 2GB OMC0 表：SCP `1ch OMC0 total=2048 geometry=4096`；BL2 2048；MemTotal 1401120；4K PASS；boot0/1 一致 |
+| `1ch_neg512` | c88d55aa0ac28ae96a6f6c8115eb1100 | 注入 512MB 非法表：validator `capacity too small: 512 MB`；SCP `[DDR_RT] invalid timing table (region/geometry mismatch), reject`；AP BL2 20s 超时 |
+| `2ch_default` | 3efef40dcd1d849c5188c124c077bb29 | SCP `2ch OMC2 total=8192 geometry=8192`；BL2 8192；MemTotal 7508504；4K PASS；Range A+B+C 正确；boot0/1 一致 |
+| `2ch_2gb` | 0834b7edebc544f4ab501fe83c04f10e | 对构建 B 基线替换 2GB 2ch 表：SCP `2ch OMC2 total=2048 geometry=8192`；BL2 2048；MemTotal 1401120；4K PASS；boot0/1 一致 |
+
+### 11.5 负向/错误表板测结果（构建 A，12/12 全部拒绝）
+
+SCP 对非法表的通用行为：先输出 `SCP-firmware 08.20.01.01-qt1-9-g4bb35094-dirty ...` 与 `[DDR_RT] invalid timing table (<reason>), reject`，随后 SCP 触发 `USAGE FAULT occured at 0x4217664/0x4217894` / `Undefined instruction`，AP BL2 输出 `ERROR: Timeout of 20000 ms expired waiting for SCP RAM Ready flag`，Linux 无法启动，板卡需 J-Link 恢复。负向日志在 `negatives_1ch/`、`negatives_2ch/`。
+
+| 组/用例 | 注入内容/validator 错误 | FIP MD5 | SCP reject reason | AP 结果 |
+|---|---|---|---|---|
+| 1ch `neg_1ch_region_bad` | high region end -1 字节；`region capacity is not MB-aligned: 4294967295 bytes` | afde6dbbefd40160fadf538420b97a1a | region/geometry mismatch | BL2 20s timeout |
+| 1ch `neg_1ch_512mb` | 1 region 512MB；`capacity too small: 512 MB (minimum supported is 1024 MB)` | c057c1dc7c283ef12c54ab20a4a8a04b | region/geometry mismatch | BL2 20s timeout |
+| 1ch `neg_1ch_8gb` | 8GB regions on 4GB firmware；`capacity 8192 MB exceeds chip geometry 4096 MB` | f634900abac1c471fea8da86cb236970 | capacity out of supported range | BL2 20s timeout |
+| 1ch `neg_1ch_omc2` | `omc_channel=2`；`invalid 1-channel omc_channel: 2 (expected 0 or 1)` | 7d6d36f430724993c1423e862b17efe3 | channel mode mismatch | BL2 20s timeout |
+| 1ch `neg_1ch_chip_geom` | `chip[0].size` 16→8；`capacity 4096 MB exceeds chip geometry 2048 MB` | b7722c634c03b9a1867d31be7d4977bd | capacity out of supported range | BL2 20s timeout |
+| 1ch `neg_1ch_2ch_table` | 注入 2ch 4GB 表；`two_channel mismatch: old=False new=True` | 4253cb1a86397f58986d53790851809c | invalid rank count（1ch/2ch orbit 布局不同导致 rank 字段先不合法；仍拒绝） | BL2 20s timeout |
+| 2ch `neg_2ch_512mb` | 2ch 512MB regions；`capacity too small: 512 MB (minimum supported is 1024 MB)` | 3e0ba93aaf87ae762a840537a20473be | region/geometry mismatch | BL2 20s timeout |
+| 2ch `neg_2ch_16gb` | 2ch 16GB regions；`capacity 16384 MB exceeds chip geometry 8192 MB` | 2a09c1dd6e557f95d489ebe350589558 | capacity out of supported range | BL2 20s timeout |
+| 2ch `neg_2ch_omc0` | `omc_channel=0`；`invalid 2-channel omc_channel: 0 (expected 2)` | bcd1c8d0add83ad2cd3f7efe31e65ec7 | channel mode mismatch | BL2 20s timeout |
+| 2ch `neg_2ch_region_bad` | high region end -1；`region capacity is not MB-aligned: 8589934590 bytes` | da3235ccb38b45ba96cd488ee8ed5a5d | region/geometry mismatch | BL2 20s timeout |
+| 2ch `neg_2ch_chip_geom` | chip size 16→8；`capacity 8192 MB exceeds chip geometry 4096 MB` | 984769c91f6ed45e27182d9229afd4ac | capacity out of supported range | BL2 20s timeout |
+| 2ch `neg_2ch_1ch_table` | 注入 1ch 表；`two_channel mismatch: old=True new=False` | ffb07574b5a91bd5bb1f21766e8ab81f | channel mode mismatch | BL2 20s timeout |
+
+### 11.6 SwInfo 与内存布局观测
+
+- SwInfo（`0x583E0000`，`Magic=0x41524459`，`Version=0x1010005`）实测：
+  - 1ch 1GB：`ChannelNum=0x1`、`ChannelSize=0x400`、`TotalMemSize=0x400`（1024MB）；
+  - 1ch 2GB：`ChannelNum=0x1`、`ChannelSize=0x800`、`TotalMemSize=0x800`（2048MB）；
+  - 1ch 4GB：`ChannelNum=0x1`、`ChannelSize=0x1000`、`TotalMemSize=0x1000`（4096MB）；
+  - 2ch 8GB：`ChannelNum=0x2`、`ChannelSize=0x1000`、`TotalMemSize=0x2000`（8192MB）；
+  - 所有正向 case `DdrTypeIdx=0x4`、`DdrFreqIdx=0xf`、`UmaMode=0x1`、devfreq `6000000000`。
+- `/proc/iomem` System RAM/保留区实测：
+  - 1GB：Range A `0x83000000..0x9da5efff`（含 reserved 空洞）；GPU 窗口 `0xa0000000..0xbfffffff : GLF3D05:00` 且子项 `reserved`；无 Range B/C；
+  - 2GB：Range A + Range B `0xc0000000..0xffffffff`；无 Range C；
+  - 4GB：Range A + Range B + Range C `0x880000000..0x8ffffffff`；
+  - 8GB：Range A + Range B + Range C `0x880000000..0x9ffffffff`；
+  - 1ch 4GB 下 `highmem_probe 1024MB` 命中 low/high 两区（low 53760 页、high 208384 页、other=0）；2ch 4GB 下 `probe 2048MB` 命中 low 316928 页 + high 207360 页、other=0；2ch 8GB 下 `probe 4096MB` 全部位于 high 区（0x895c00000..0x9e23ff000）、other=0，证明 Range B/C 及高区可访问且无越界。
+- 1GB 限制分析：默认固定 512MB GPU 保留窗口 + TZC/安全固件等保留后 Linux 仅见 `MemTotal=373284 kB`（约 364MB）。GNOME Wayland 4K 桌面启动因内存不足/OOM 超时失败，但 DRM 检测到 connected、X11 fallback 曾建立 3840x2160 CRTC、无 GPU hang/reset（hang/only_reset/noc_hang/reset_timeout 全 0），内存压力测试通过；这是 1GB 固定布局的容量限制，不是运行时配置/固件错误。2GB 及以上 4K Wayland 桌面 PASS。
+
+### 11.7 分析与回归结论
+
+1. **同一固件运行时切 OMC/容量已验证**：1ch 基线 `e4fbd80f...` 仅替换 timing table 即可在 OMC1/OMC0 × 4096/2048/1024MB 六种组合启动并输出正确 SCP/BL2/SwInfo/内存布局，工具报告仅 timing slot 内 8..17 字节变化；2ch 基线 `b8b74619...` 在 8192/4096/2048MB 三种容量均 PASS，证明固定低地址布局 + 动态 Range B/C 在所有支持容量下工作。
+2. **内存覆盖完整**：1GB/2GB/4GB/8GB 都完成物理地址分类探测与内存 pattern 压测（`other=0`、`bad1=bad2=0`、stress-ng 成功）；1ch 4GB、2ch 4GB 同时验证低区 Range A/B 与高区 Range C；2ch 8GB 验证 6GB 高区；所有关键 case 重启后 `MemTotal`、boot0/1 MD5、4K/wayland 状态保持一致。
+3. **工具/生成器一致性**：`python3 -m unittest tests.test_firmware_image -v` 18 项全通过；`tests/` 全量 164 项中 163 通过，唯一失败 `test_gui_matrix.test_original_repo_4k_images_auto_identify` 是环境依赖（`/home/se/git/arise2/out/Arise2-chip/bin` 仍为旧 1ch 4GB 产物，测试断言其 two_channel=True）；生成器 target-size 校验实测：1ch 4096/2ch 8192/2ch 2048 接受，1ch 512、1ch 8192、2ch 16384 拒绝。
+4. **最终源码构建 B 与全量构建 A 关系**：构建 B 修复了非 Chip 平台 fallback（原实现误将所有平台 `valid=false`，会导致非 chip 平台拒绝编译期 fallback；Chip 平台代码路径不变），且 SCP/TF-A 构建时间戳变化导致 FIP MD5 变化；已用构建 B 完成 1ch/2ch 默认与 runtime 容量、单负向表 smoke，全部通过。
+
+### 11.8 风险、限制与后续建议
+
+1. **timing table 仍非自描述 ABI**：`orbit_config` 偏移随 `DDR_TWO_CHANNEL`/`DRAM_TYPE`/`ORBIT_ECC` 变化，没有独立 magic/version/header_size/CRC；1ch 固件插入 2ch 表虽被拒绝，但错误原因是 `invalid rank count`（字段错位巧合拒绝），而非明确 `channel mismatch`。后续若扩展 LP4/LP5 同固件、ECC 或统一 1ch/2ch，应增加固定最大布局或版本化 TLV + magic/CRC/显式 channel 字段。
+2. **非法表处理不够优雅**：SCP 已明确打印 reject 并阻止启动，但当前因 framework init 失败触发 `USAGE FAULT`（Undefined instruction），AP 端等待 SCP Ready 20s 超时，且无法自动回退/恢复。建议将非法表路径改为 graceful halt/错误码并经 BL2 显式报错，或保留最后一次有效表/进入 recovery；当前恢复需 J-Link 写 fastboot magic。
+3. **1GB 默认布局不适合 4K GNOME 桌面**：512MB GPU 固定窗口使 1GB 仅余 373MB MemTotal，Wayland 桌面 OOM；若产品需要 1GB 桌面，需要降低默认 GPU reserved（如 152MB）并同步验证 SwInfo/GOP/内核 GPU 驱动/DT reserved，或明确 1GB 仅支持 headless/console/X11 轻量场景；4K 桌面最低 2GB。
+4. **U-Boot 未编译/板测**：仓库缺少现用 `Arise2-base-template.dtsi`，本轮所有实板验证走 EDK2/ACPI 路径；U-Boot 侧动态 banks/MMU/reserved-memory 源码需在模板补齐后重新编译并跑 1GB/2GB/4GB/8GB 启动、内存与 4K 验收。
+5. **安全启动/FIP 替换签名**：本轮在 `Bypass Auth` 调试板直接替换 FIP timing table（`fwu_fip.bin` 用已知良好版本），未验证 `EDKSECURE_BOOT=1` 下的签名/证书链与 FWU 验签流程；量产需使用正式签名 FIP/FWU 流程。
+6. **GPU reserved 可调大小未全面板测**：本轮仅验证默认 512MB 窗口；EDK2 支持 152..512MB top-anchored base 并同步 ACPI/DT/FirmwareDxe/NocCfg，但 UI 修改 GpuReservedSize 后 GOP/SwInfo/内核 fb 地址一致性未做板测；`mod_sw_info.c` 的 `fb_base_addr/fb_size` 仍是固定 `GPU_RESVED_BASE/GPU_RESVED_SIZE` 宏，需要后续确认。
+7. **未覆盖场景**：S3 休眠/唤醒、热复位/DFS 全频率切换下的运行时布局回归、LP4/LP5 同固件、ECC 表、生产签名启动、以及真实 1GB/2GB 物理 DRAM 硬件（当前用 4GB 物理板 + 运行时 region cut 验证）。
+8. **构建环境**：OpenSSL 1.1 兼容补丁仅用于本机 `cert_create` 构建；Host 工具链/缓存清理等工作不在产品提交内，构建前需确保本地工具可用。
+
+### 11.9 测试证据与最终板卡状态
+
+- 全部板测产物/日志：`/home/se/proj/arise2/soc_fw/runtime_rt_20261230/`
+  - 1ch timing tables：`tables/`（`1gb_o0/o1`、`2gb_o0/o1`、`4gb_o0/o1` 及 `fip_*.bin/json`）；
+  - 2ch timing tables：`tables_2ch/`（`2ch_2gb/4gb/8gb.bin` 与 `fip_2ch_*.bin/json`）；
+  - 正向 case：`4gb_o1_base/`、`4gb_o0/`、`2gb_o1/`、`2gb_o0/`、`1gb_o1/`、`1gb_o0/`、`2ch_8gb_default/`、`2ch_4gb/`、`2ch_2gb/`（含 `ap_boot.log`/`scp_boot.log`/`4k_check*.log`/`board_info.txt`/`board_memtest.log`/`ap_reboot.log`/`scp_reboot.log`/`replace_report.json`/`build.log`）；
+  - 负向 case：`negatives_1ch/`、`negatives_2ch/`（每项含 `fip.bin`、`timing_table.bin`、`report.json`、串口日志）；
+  - 最终源码构建 B 验证：`final_build_check/`；
+  - 最终恢复板卡日志：`final_restore/`。
+- 最终已恢复板卡到稳定 4GB OMC1 固件：
+  - `/home/se/proj/arise2/soc_fw/verify_hashfix_20261229/4gb_derived/fip.bin`，MD5 `a4f2d1c086d8fe00b2d3d042d730de12`；
+  - `boot0`/`boot1` 回读均为 `a4f2d1c086d8fe00b2d3d042d730de12`；
+  - Linux `MemTotal=3394088 kB`、devfreq `6000000000`、Wayland active、gnome-shell 3840x2160、`HANG_DETECT=0`、`NOC_HANG=0`、4K check `RESULT=PASS`；
+  - 已清理板端 `/root/verify_tools` 测试工具。

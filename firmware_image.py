@@ -423,6 +423,120 @@ def load_timing_source(data, path=None, table=None, dram_type=None):
     return {'timing_data': data, 'source': source}
 
 
+def _validate_runtime_topology(analysis):
+    """Validate orbit_config topology/capacity consistency for a timing table.
+
+    Returns a list of error strings.  Physical geometry comes from chip[] and
+    num_rank; the runtime capacity is the OMC region cut, which may be smaller
+    than the physical geometry (e.g. 1/2 GiB region cut on 4 GiB parts).
+    Channel mode is fixed per firmware binary, while 1ch OMC0/OMC1 selection
+    and total capacity are runtime-configurable.
+    """
+    errors = []
+    orbit = analysis.get('orbit') or {}
+    two_channel = bool(analysis.get('two_channel'))
+
+    if two_channel:
+        if orbit.get('omc_channel') != 2:
+            errors.append(
+                'invalid 2-channel omc_channel: %r (expected 2)' %
+                orbit.get('omc_channel'))
+        num_omc = 4
+    else:
+        if orbit.get('omc_channel') not in (0, 1):
+            errors.append(
+                'invalid 1-channel omc_channel: %r (expected 0 or 1)' %
+                orbit.get('omc_channel'))
+        num_omc = 2
+
+    num_rank = orbit.get('num_rank', 0)
+    if num_rank not in (1, 2):
+        errors.append('invalid num_rank: %r (expected 1 or 2)' % num_rank)
+        return errors
+
+    chips = orbit.get('chip') or []
+    chip_sum = 0
+    for idx in range(num_rank):
+        try:
+            size = int(chips[idx].get('size', 0))
+        except (IndexError, AttributeError, TypeError, ValueError):
+            size = 0
+        if size <= 0:
+            errors.append('invalid chip[%d].size: %r' % (idx, size))
+            return errors
+        chip_sum += size
+
+    # 128 MB per Gb slice across 2 OMC slices (1ch) or 4 (2ch).
+    geometry_mb = 128 * num_omc * chip_sum
+    geometry_bytes = geometry_mb << 20
+
+    regions = orbit.get('num_of_region')
+    starts = list(orbit.get('region_start') or [])
+    ends = list(orbit.get('region_end') or [])
+    if len(starts) < 2:
+        starts += [0] * (2 - len(starts))
+    if len(ends) < 2:
+        ends += [0] * (2 - len(ends))
+    if regions not in (1, 2):
+        errors.append('invalid num_of_region: %r (expected 1 or 2)' % regions)
+        return errors
+
+    div = 2 if two_channel else 1
+    total_bytes = 0
+    for idx in range(regions):
+        if ends[idx] < starts[idx]:
+            errors.append('region%d end < start: [0x%x,0x%x]' %
+                          (idx, starts[idx], ends[idx]))
+            return errors
+        total_bytes += (ends[idx] - starts[idx] + 1) * div
+    if total_bytes <= 0 or (total_bytes & ((1 << 20) - 1)):
+        errors.append('region capacity is not MB-aligned: %d bytes' % total_bytes)
+        return errors
+
+    total_mb = total_bytes >> 20
+    if total_mb < 1024:
+        errors.append(
+            'capacity too small: %d MB (minimum supported is 1024 MB)' %
+            total_mb)
+    if total_bytes > geometry_bytes:
+        errors.append(
+            'capacity %d MB exceeds chip geometry %d MB' %
+            (total_mb, geometry_mb))
+
+    dram0_base = 0x80000000
+    dram0_size = 0x80000000
+    dram1_base = 0x0880000000
+    has_high = total_bytes > dram0_size
+    low_bytes = dram0_size if has_high else total_bytes
+    expected_regions = 2 if has_high else 1
+    if regions != expected_regions:
+        errors.append(
+            'region count mismatch: table=%r expected=%d for %d MB' %
+            (regions, expected_regions, total_mb))
+        return errors
+    exp_start0 = dram0_base // div
+    exp_end0 = (dram0_base + low_bytes - 1) // div
+    if starts[0] != exp_start0 or ends[0] != exp_end0:
+        errors.append(
+            'region0/geometry mismatch for %d MB: table=[0x%x,0x%x] '
+            'expected=[0x%x,0x%x]' %
+            (total_mb, starts[0], ends[0], exp_start0, exp_end0))
+    if has_high:
+        high_bytes = total_bytes - dram0_size
+        exp_start1 = dram1_base // div
+        exp_end1 = (dram1_base + high_bytes - 1) // div
+        if starts[1] != exp_start1 or ends[1] != exp_end1:
+            errors.append(
+                'region1/geometry mismatch for %d MB: table=[0x%x,0x%x] '
+                'expected=[0x%x,0x%x]' %
+                (total_mb, starts[1], ends[1], exp_start1, exp_end1))
+    elif starts[1] != 0 or ends[1] != 0:
+        errors.append(
+            'unused region1 must be zero for %d MB: table=[0x%x,0x%x]' %
+            (total_mb, starts[1], ends[1]))
+    return errors
+
+
 def validate_timing_compatibility(old_table_bytes, new_table_bytes,
                                   allow_incompatible=False):
     """Compare old/new 4 KiB timing tables for replacement safety.
@@ -482,12 +596,23 @@ def validate_timing_compatibility(old_table_bytes, new_table_bytes,
                 'two_channel mismatch: old=%s new=%s' %
                 (old.get('two_channel'), new.get('two_channel')))
         result['checked_fields'].append('two_channel')
+        # Validate the new table's own topology/capacity consistency.
+        result['errors'].extend(_validate_runtime_topology(new))
+        result['checked_fields'].extend(
+            ['omc_channel', 'num_of_region', 'region_start', 'region_end'])
+        # Runtime-capacity / 1ch OMC changes are allowed: the firmware reads
+        # these fields from the timing table at boot.  Report them as
+        # warnings/changes so the caller can log and validate on board.
         for field in ('omc_channel', 'num_of_region', 'region_start', 'region_end'):
             if old_orbit.get(field) != new_orbit.get(field):
-                result['errors'].append(
-                    '%s mismatch: old=%r new=%r' %
+                result['changes'].append({
+                    'field': field,
+                    'old': old_orbit.get(field),
+                    'new': new_orbit.get(field),
+                })
+                result['warnings'].append(
+                    'runtime topology change %s: %r -> %r; board validation required' %
                     (field, old_orbit.get(field), new_orbit.get(field)))
-            result['checked_fields'].append(field)
         # Allowed customer changes -> warnings (not blocking)
         for field in ('density', 'num_rank', 'mixed', 'byte_mode', 'dq_width'):
             if old_orbit.get(field) != new_orbit.get(field):

@@ -134,6 +134,40 @@ def _mutate_orbit_field(data, dram_type, two_channel, field, value):
     return bytes(out)
 
 
+def _mutate_orbit_array_item(data, dram_type, two_channel, field, index, value):
+    cls = orbit_config.make_orbit_config_class(dram_type, two_channel)
+    field_desc = getattr(cls, field)
+    out = bytearray(data)
+    if field_desc.size == 1:
+        elem_size = 1
+        fmt = '<B'
+    elif field_desc.size == 2:
+        elem_size = 2
+        fmt = '<H'
+    elif field_desc.size == 4:
+        elem_size = 4
+        fmt = '<I'
+    else:
+        elem_size = 8
+        fmt = '<Q'
+    off = ORBIT_OFFSET + field_desc.offset + index * elem_size
+    struct.pack_into(fmt, out, off, int(value))
+    return bytes(out)
+
+
+def _make_small_capacity_table(data, dram_type, two_channel, total_mb):
+    """Keep physical geometry; cut OMC region capacity to total_mb (<=2GiB)."""
+    div = 2 if two_channel else 1
+    out = _mutate_orbit_field(data, dram_type, two_channel, 'num_of_region', 1)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_start', 0,
+                                   0x80000000 // div)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_end', 0,
+                                   (0x80000000 + (total_mb << 20) - 1) // div)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_start', 1, 0)
+    out = _mutate_orbit_array_item(out, dram_type, two_channel, 'region_end', 1, 0)
+    return out
+
+
 class FirmwareImageTestBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -368,29 +402,81 @@ class ReplacementTests(FirmwareImageTestBase):
             'timing_table_lpddr5'))
         with self.assertRaisesRegex(firmware_image.ImageToolError, 'does not match target slot size'):
             firmware_image.replace_timing_in_bytes(fip, self.lp5_single[:-1], table='lpddr5')
-        # OMC channel mismatch
+        # 1ch OMC0<->OMC1 switch is a supported runtime change.
         omc1 = _mutate_orbit_field(self.lp5_single, 'lpddr5', False, 'omc_channel', 1)
         self.assertTrue(gui.analyze_timing_data(omc1)['success'])
-        with self.assertRaises(firmware_image.ReplacementRejected) as cm:
-            firmware_image.replace_timing_in_bytes(
-                build_fip_with_timing(omc1), self.lp5_single)
-        self.assertTrue(any('omc_channel mismatch' in e
-                            for e in cm.exception.report['compatibility']['errors']))
-        # region mismatch
+        out, report = firmware_image.replace_timing_in_bytes(
+            build_fip_with_timing(omc1), self.lp5_single)
+        self.assertTrue(report['success'])
+        self.assertTrue(report['compatibility']['compatible'])
+        self.assertTrue(any(c['field'] == 'omc_channel'
+                            for c in report['compatibility']['changes']))
+        self.assertTrue(any('runtime topology change omc_channel' in w
+                            for w in report['warnings']))
+        self.assertEqual(firmware_image.load_timing_source(out)['timing_data'],
+                         self.lp5_single)
+        # Runtime capacity cut (geometry stays 4GiB, OMC region cut to 1GiB).
+        one_gb = _make_small_capacity_table(self.lp5_single, 'lpddr5', False, 1024)
+        out2, report2 = firmware_image.replace_timing_in_bytes(
+            build_fip_with_timing(self.lp5_single), one_gb)
+        self.assertTrue(report2['success'])
+        self.assertTrue(report2['compatibility']['compatible'])
+        changed_fields = [c['field'] for c in report2['compatibility']['changes']]
+        self.assertIn('num_of_region', changed_fields)
+        self.assertIn('region_end', changed_fields)
+        self.assertEqual(firmware_image.load_timing_source(out2)['timing_data'], one_gb)
+        # Invalid region edit (not MB aligned) is rejected by topology validation.
         region = bytearray(self.lp5_single)
         off = ORBIT_OFFSET + _orbit_field_offset('lpddr5', False, 'region_end')
         region[off] ^= 1
         with self.assertRaises(firmware_image.ReplacementRejected) as cm2:
             firmware_image.replace_timing_in_bytes(
                 build_fip_with_timing(self.lp5_single), bytes(region))
-        self.assertTrue(any('region_end mismatch' in e
+        self.assertTrue(any('region' in e
                             for e in cm2.exception.report['compatibility']['errors']))
-        # 2ch/1ch mismatch
+        # Capacity below the 1GiB firmware floor is rejected.
+        too_small = _make_small_capacity_table(self.lp5_single, 'lpddr5', False, 512)
+        with self.assertRaises(firmware_image.ReplacementRejected) as cm_small:
+            firmware_image.replace_timing_in_bytes(
+                build_fip_with_timing(self.lp5_single), too_small)
+        self.assertTrue(any('capacity too small' in e
+                            for e in cm_small.exception.report['compatibility']['errors']))
+        # 2ch/1ch mismatch remains rejected (channel count is compile-time).
         with self.assertRaises(firmware_image.ReplacementRejected) as cm3:
             firmware_image.replace_timing_in_bytes(
                 build_fip_with_timing(self.lp5_single), self.lp5_dual)
         self.assertTrue(any('two_channel mismatch' in e
                             for e in cm3.exception.report['compatibility']['errors']))
+
+    def test_runtime_topology_2ch_capacity_and_validation(self):
+        dual_fip = build_fip_with_timing(self.lp5_dual)
+        # 2ch 8GiB table cut to 2GiB (single low region, encoded /2).
+        two_gb = _make_small_capacity_table(self.lp5_dual, 'lpddr5', True, 2048)
+        out, report = firmware_image.replace_timing_in_bytes(dual_fip, two_gb)
+        self.assertTrue(report['success'])
+        self.assertTrue(report['compatibility']['compatible'])
+        changed = [c['field'] for c in report['compatibility']['changes']]
+        self.assertIn('num_of_region', changed)
+        self.assertIn('region_start', changed)
+        self.assertIn('region_end', changed)
+        self.assertEqual(firmware_image.load_timing_source(out)['timing_data'], two_gb)
+        # 2ch OMC channel must be 2; 0 is rejected without allow-incompatible.
+        bad_omc = _mutate_orbit_field(self.lp5_dual, 'lpddr5', True, 'omc_channel', 0)
+        with self.assertRaises(firmware_image.ReplacementRejected) as cm_omc:
+            firmware_image.replace_timing_in_bytes(dual_fip, bad_omc)
+        self.assertTrue(any('invalid 2-channel omc_channel' in e
+                            for e in cm_omc.exception.report['compatibility']['errors']))
+        # Below-1GiB 2ch table rejected.
+        too_small = _make_small_capacity_table(self.lp5_dual, 'lpddr5', True, 512)
+        with self.assertRaises(firmware_image.ReplacementRejected) as cm_small:
+            firmware_image.replace_timing_in_bytes(dual_fip, too_small)
+        self.assertTrue(any('capacity too small' in e
+                            for e in cm_small.exception.report['compatibility']['errors']))
+        # 1ch table must not be accepted into a 2ch firmware by default.
+        with self.assertRaises(firmware_image.ReplacementRejected) as cm_ch:
+            firmware_image.replace_timing_in_bytes(dual_fip, self.lp5_single)
+        self.assertTrue(any('two_channel mismatch' in e
+                            for e in cm_ch.exception.report['compatibility']['errors']))
 
     def test_replace_rejects_malformed_new_table_even_with_allow_incompatible(self):
         fip = build_fip_with_timing(self.lp5_single)
