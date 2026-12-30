@@ -170,6 +170,8 @@ cd /home/se/git/arise2/toolchains/ddr_timingtable_gen_tool
 # 输出 ddr_config.bin（orbit_config prefix），构建脚本再与 timing_table.bin 合成 4 KiB 表
 ```
 
+> 注意：`toolchains/ddr_timingtable_gen_tool/gen_ddr_config` 通过相对路径 `../../build/arise2/include`、`../../SCP-firmware/...`（或 `../../arise2_gpu/...`）查找头文件，需在原仓库目录结构下运行，不能把该目录单独拷贝到其他位置直接执行。
+
 独立仓库的 `./gen_ddr_config` 是面向单独调试的 2 位置参数包装（`macro_ddr_type macro_two_channel`，其余用 `--density/--freq-level/--default-ch/--byte-mode/--mixed/--dq-width/--num-rank/--target-ddr-size`），`gen_timing_params` 会自动调用它。两套入口最终写入同一 `orbit_config` 布局，改动时需保持 C/Python 与两边参数一致（见 `tests/test_build_scp_parity.py`、`tests/test_c_python_parity.py`）。
 
 ### 3.4 替换到 FIP/FWU_FIP/FWPK

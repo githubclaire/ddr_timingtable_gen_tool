@@ -169,6 +169,7 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
    - 2ch 拒绝：`2ch_region_bad`、`2ch_512mb`、`2ch_16gb`、`2ch_omc0`、1ch 表（channel mismatch 1ch>2ch）。
    所有结果与 SCP-firmware 侧校验语义一致，证明 parser/容量/OMC/region/反向 channel 逻辑在 GPU 适配代码中可用。
 3. **`gpu_onestagefw`**：所有 C 对象编译通过，但链接 `mem0` 溢出（本仓库 HEAD 在当前 `build/arise2/include/arise2_config.h` 下已有约 1576 字节 `.rodata` 溢出；加入 runtime parser 后约溢出 3180 字节）。该目标当前未纳入 `make gpu` 的常规构建（`build/gpu.mk` 的 `gpu` 目标构建 `gpu_romfw`+`gpu_ramfw`；`gpu_onestage` 为单独目标），如需启用 onestage 需另行调整其链接/内存布局（或裁剪日志/功能），不属于本次 runtime 逻辑失败。
+4. **证据**：编译日志、host parser harness、SUMMARY 保存在 `/home/se/proj/arise2/soc_fw/runtime_rt_20261230/gpu_mode_code_check/`（代码级验证，无 GPU 卡实机测试）。
 
 ### 6.3 上 GPU 卡前仍需确认/修改的事项
 
