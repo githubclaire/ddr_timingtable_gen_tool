@@ -412,3 +412,14 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
   - 完整实板流程（J-Link → fastboot flash fwu_fip → NS_BL2U → flash fip → reboot，日志 `/home/se/proj/arise2/soc_fw/fwu_legal_timing_20261229/run/`）：FWU 阶段 SCP_BL2U `BUILD OPTIONS: lp5 2ch!` / `[DMC] DDR FREQ: 4800 MHz` / `[FWK] Module initialization complete!`，随后正常启动 `lp5 1ch!` / `DDR FREQ: 6000 MHz`，SSH 返回，最终 `fip` MD5 `a4f2d1c086d8fe00b2d3d042d730de12`，4K 桌面 PASS。说明生成器生成完整表后的实际 timing 修改可被 FWU 流程接受；字段级检查仍非充分条件，工具后续应加入 entries/rate-map/JEDEC 语义校验。
 - **1ch OMC1 4K 缺陷与 4K 矩阵**：工具生成的 `fip_l4.bin` 及 OMC1 历史 bin 4K 桌面失败根因定位为 `DDR_DEFAULT_CH` 未控制 `VMM_HASH/VMEM_HASH +0xC` 通道选择；已在 SCP-firmware 本地提交 `4bb35094` 修复并重编 1GB/2GB/4GB derived 固件，4K 桌面检查脚本见全局 skill `arise2-soc-ddr-layout`（`board_4k_check.sh`/`run_4k_matrix.sh`，日志 `/home/se/proj/arise2/soc_fw/4k_matrix_20261229/`）。1GB 低容量因仅 373MB `MemTotal`，4K 下 DRM/fbcon 正常且无 GPU hang，但 GNOME 会话无法稳定启动，记录为 4K 桌面 FAIL（内存限制）；2GB/4GB/3200MHz 均 PASS。
 - 未完成：签名/安全启动镜像的实板验签路径未验证（当前调试固件 `EDKSECURE_BOOT=0`，工具仅验证警告和不修改证书条目）；真实 1ch/2ch 板级 1GB/2GB 等全栈回归已在前述独立验证中完成。
+
+
+## 10. 后续：运行时容量/Channel 配置对镜像工具的影响（规划）
+
+> 当前工具按“预编译固件 + 替换同布局 timing table”设计；运行容量/channel 灵活配置的方案见 `customer-customization-plan.md` 第 10 节，尚未实现。后续工具改造需要同步：
+
+- timing table 升级为自描述格式：新增 magic/version/header_size/payload_size/CRC、`dram_type`、`channels/active_omc_mask`、`total_size_mb`、region/channel 槽位与 chip geometry 等元数据；可能采用固定最大 2ch/4PHY 布局或版本化/TLV 布局，解析器必须按新 header 严格校验，不能假设 360/408 B 前缀固定。
+- `parse/extract/replace` 与 GUI 展示：来源中展示表版本、已声明容量/channel/active OMC、region 列表与目标固件能力；`replace` 需区分“合法 topology 变化（若目标固件支持运行时配置）”与“错误/越界拓扑”，而不再一律拒绝 `two_channel/omc_channel/regions` 变化。
+- 校验器升级：除字段级兼容外，增加 header/CRC、拓扑一致性（total_size/region/density/rank/mixed/dq_width/channel）、timing entries 与 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`、rate-map/JEDEC 语义检查；保留 `--allow-incompatible` 仅作显式危险覆盖。
+- 字节级不变量/原子写/全文件 diff、FWU_FIP 证书/签名警告与分离更新策略保持；签名镜像仍需外部签名流程。
+- 测试增加新表头/错误 header/CRC/容量或 channel 越界/旧格式迁移/固定最大布局或 TLV 的 fixtures，并保留现有 17 个 `test_firmware_image` 与 163 项总测试回归。

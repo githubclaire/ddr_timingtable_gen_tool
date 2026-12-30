@@ -3,7 +3,7 @@
 > 适用仓库：`ddr_timingtable_gen_tool` + `SCP-firmware`
 > 目标：用预编译的 SCP 固件 + `ddr_timing_gen_tool` 生成的 4 KiB timing table（含 `orbit_config`）适配客户不同的 DRAM 颗粒、容量和频率配置。
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
-> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB（含 hash/remap 通道选择修复后的 OMC1 4K 桌面）均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。
+> 实现状态（2026-12-29）：`TARGET_DDRSIZE` 已由 `density/rank/channel/mixed/dq_width` 推导并接入构建与 `gen_ddr_config`；`orbit_config` 的 `region_start/region_end/num_of_region` 已按实际容量计算（含 `<2GB` 单 region0）；mixed `chip[1].size`、`dq_width` 传递和 C/Python 一致性已修复；**2ch 8GB、1ch OMC0 4GB、1ch OMC1 4GB（含 hash/remap 通道选择修复后的 OMC1 4K 桌面）均已上板验证通过**；**仅替换 timing table 已验证**；**`<2GB` 低容量全栈布局已实现，并在当前 4GB 板上以 `TARGET_DDRSIZE=1024/2048` 完成启动、内存布局、SwInfo 与压力板测**（见 4.7 与第 9 节）。 **运行时容量/channel 配置（同一固件不重编、仅替换 timing table 配置容量或 channel）目前仍是规划项，改造范围见第 10 节，尚未实现。**
 > 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---
@@ -933,3 +933,142 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
   - 串口/持久化 journal（`journalctl -b -1`）显示：`org.gnome.Shell@wayland.service` 启动时 gnome-shell 长时间卡在服务激活/启动阶段，10:01:34 启动，10:03:04 systemd 报 `start operation timed out. Terminating.`，10:03:09 以 SIGKILL 杀死 `gnome-shell`，`Failed to start org.gnome.Shell@wayland.service`；随后 GDM 回退 X11（`gdm-x-session[983]`，1920x1080），但 `org.gnome.Shell@x11.service` 同样在 10:04:50 timeout 被 SIGKILL，系统随后处于高负载/SSH banner 超时、串口命令无输出状态。
   - 4K 下 1GB 同样是内存压力导致 Wayland/X11 shell 无法完成启动；1080p 减少 framebuffer 内存后仍无法满足 GNOME 默认服务（tracker/evolution/vfs/goa 等）启动内存与超时要求。结论：1GB 低容量默认 GNOME 桌面对 1080p/4K 均不可用，桌面配置最低要求 2GB。
 - 测试结束后已将屏幕恢复为 **4K** 并恢复最终 4GB OMC1 固件 `a4f2d1c086d8fe00b2d3d042d730de12`：从 `/boot/grub/grub.cfg.bak_20261230` 还原 `grub.cfg`（移除 `video=HDMI-A-1:1920x1080@60`）、删除 `/home/glf/.config/monitors.xml` 后重启，并清理临时备份；回读 `boot0/1` MD5 一致，4K 桌面检查 PASS（Wayland active、primary plane 3840x2160 `gnome-shell`、hang=0）。
+
+
+---
+
+## 10. 容量与 Channel 运行时配置改造方案（规划，尚未实现）
+
+> 目标：同一板型/同一 DRAM 类型固件通过替换 timing table 运行时配置容量与 channel，不再为每个 `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL`/`DDR_DEFAULT_CH` 组合预编译固件。
+> 当前状态（2026-12-30）：仍是编译期宏决定布局；本节记录完整改造范围、阶段和仅做容量灵活配置时的边界，尚未在代码中实现。
+
+### 10.1 现状与主要阻塞点
+
+1. **timing table / `orbit_config` 不是自描述格式**
+   - `orbit_config` 前缀从 `0x800` 开始，大小随 `DDR_TWO_CHANNEL` 变化：1ch 前缀 360 B（`NUM_OF_OMC/NUM_OF_PHY=2`），2ch 前缀 408 B（=4）；完整 C 结构 1ch 3112 B / 2ch 5912 B（含 `prbs_result/train_result` 尾段，镜像只存前缀）。
+   - LP4/LP5 的 timing entry 格式、`orbit_config` 字段也不同（LP5 多 MR/LP5 专属字段；`ORBIT_ECC` 也会改变偏移）。
+   - 当前没有统一的 magic/version/header_size/payload_size/CRC，也没有显式的 `channels`/`active_omc_mask`/`total_size_mb` 字段；`two_channel` 只是编译期结构布局开关，不是 blob 内字段。
+2. **SCP 大量编译期分支**
+   - `scp_ramfw/config_cmn600.c` 静态 `snf_table`、`module/cmn600/src/mod_cmn600.c` 的 `#if DDR_TWO_CHANNEL`/`DDR_RM_TYPE` hash mask。
+   - `arise2_omc`/`arise2_phy_v9r8` 的 `NUM_OF_OMC/NUM_OF_PHY`、数组/循环、`sphy_v9r8_functions.c` 中 `#if DDR_TWO_CHANNEL`。
+   - `mod_arise2_omc.c::vmem_hash_remap_setup()` 与 `mod_arise2_misc_setting_ram.c` 中 VMM/VMEM hash `+0x8/+0xC`、`FB_CHI_ID_CTRL`、`DDR_RM_TYPE` 仍受 `DDR_TWO_CHANNEL/DDR_DEFAULT_CH` 编译期控制。
+   - `omc_get_channel()/omc_get_total_size()` 直接返回 `DDR_TWO_CHANNEL/TARGET_DDRSIZE` 宏值；`mod_sw_info.c` 的 `fb_base_addr/fb_size`、protected region 表仍用编译期 `GPU_RESVED_BASE/GPU_RESVED_SIZE`。
+3. **容量影响 AP 整机内存布局**
+   - `build/arise2/include/arise2_config.h` 由 `TARGET_DDRSIZE` 计算 `DRAM_TOP_END/GPU_RESVED_BASE/VIDEO_PROTECTED_BASE/TZC_DRAM0_BASE/AP_SYSTEM_MEM_*` 等，被 TF-A、OP-TEE、EDK2、U-Boot 共同使用。
+   - TF-A: `plat/glenfly/arise2/include/platform_def.h`（`TARGET_DDRSIZE <= 2048`、`NS_IMAGE_OFFSET`/`NS_DRAM0_SIZE`/BL32 地址）、`arise_bl2_setup.c`（DRAM dynamic mmap）、`haps_env_setup.c`（FDT memory）。
+   - OP-TEE: `plat-arise2/platform_config.h`、`main.c`（`register_ddr`）、`sw_info/sw_info.c`、`kernel/boot.c`。
+   - EDK2: `Arise2.dsc.inc`/`Arise2.fdf`、`generate_dsc_inc.pl`、`RTSMMem.c`、`AcpiPatchDxe/DtPatchDxe/FirmwareDxe/NocCfgDxe`、`BootMaintenanceManagerCustomizedUiSupport.c`、`Arise2-base-template.dtsi`。
+   - U-Boot: `arch/arm/mach-glenfly/arise2/arise2.c`、`board/glenfly/arise2/arise2.c`、MMU/reserved-memory。
+   - GPU/video reserved、framebuffer 基址及 GFGop/GPU driver 若引用 `GPU_RESVED_BASE` 等宏，也需要改为运行时值。
+
+### 10.2 需要修改的内容
+
+#### A. Timing table v2 / 生成器与工具
+
+涉及：`ddr_timingtable_gen_tool`（`orbit_config.py`、`ddr_config_init.py`、`gen_timing_params`、`gen_ddr_config`、`ddr_config.h.template`、`gui.py`、`ddr_image_tool.py`、`firmware_image.py`、tests/docs）以及 `toolchains/ddr_timingtable_gen_tool/gen_ddr_config`、`build/scp.mk`/`Arise2_soc.mk`。
+
+- 增加自描述表头：`magic/version/header_size/payload_size/CRC`、`dram_type`、`channels(1/2)`、`active_omc_mask`/`omc_channel`、`total_size_mb`、`region_start[]/region_end[]`、`density/num_rank/mixed/dq_width/byte_mode`、每个 rank 的 chip geometry、channel/OMC/PHY 槽位映射。
+- 二选一解决结构布局：
+  1. **固定最大布局（建议先做）**：始终使用 2ch/4 PHY 最大布局（统一 408 B 前缀 / 固定 offset），1ch 时把未用槽位清零并用 active mask/count 表示；同一份 SCP 固件可解析同一 ABI。
+  2. **版本化/TLV 格式**：保留多种 layout（1ch/2ch、LP4/LP5、ECC），由 header/version 选择解析；扩展性好但实现量更大。
+- 生成器侧把容量/channel/topology 作为正式输入并在生成前强校验：
+  - `total_size_mb` 与 `density × rank × channel × dq_width/mixed` 一致；
+  - `region_start/end` 与总容量、channel、2GB 边界/高区规则一致；
+  - `channel mode/active OMC` 与地址槽位、`omc_channel`、PHY/OMC base 一致；
+  - `dram_t_ck/dfs_lvl_t_ck/timingtable_size` 与 timing entries、rate-map/JEDEC 约束一致。
+- `firmware_image.py`/`ddr_image_tool.py` 兼容性检查升级：从“拒绝 `two_channel/omc_channel/regions` 变化”改为校验新 header/CRC/拓扑一致性；允许目标固件声明的运行时拓扑变化，同时拒绝越界/不支持组合。旧表兼容策略需明确。
+- 文档/skill/测试（golden/parity/GUI/CLI）同步更新，保留旧格式解析兼容或提供迁移说明。
+
+#### B. SCP 运行时拓扑解析与 OMC/PHY/CMN
+
+涉及 `SCP-firmware`：
+
+- 新增早期 topology 解析模块/公共结构（在 CMN/OMC/misc 初始化之前），从 `EMMC_CM4_DDR_CONG_BASE` 读取表头/orbit config，校验 magic/version/CRC/topology，派生：
+  `total_mb/channels/active_omc_mask/num_omc/num_phy/num_region/region_start/end/chip geometry`。
+  需确认 AP BL2 在启动 SCP RAM 前已把 timing table relocate 到共享 SRAM（必要时调整 FIP/BL2 顺序或由更早阶段读取）。
+- `scp_ramfw/config_cmn600.c`、`module/cmn600/src/mod_cmn600.c`：
+  - 静态 `snf_table` 改为运行时生成：2ch→DMC0/DMC1；1ch OMC0→DMC0/DMC0；1ch OMC1→DMC1/DMC1；
+  - `RNSAM_HASH_ADDR_MASK`、`DDR_RM_TYPE` 由运行时 channel 推导，去掉 `#if DDR_TWO_CHANNEL` 配置。
+- `module/arise2_omc`：
+  - `arise2_omc.h`/`ddr_config.h`：`NUM_OF_OMC/NUM_OF_PHY` 改为最大常量 + 运行时 active count；统一槽位约定；
+  - `mod_arise2_omc.c`：`vmem_hash_remap_setup()` 按运行时 channel/OMC 写 `VMEM_HASH +0x8/+0xC`、`DDR_RM_TYPE`；`omc_get_channel()/omc_get_total_size()` 由 orbit/topology 计算；rank/chip/channel 信息从 config 读取；
+  - `orbit_init.c`/`orbit_raw_functions.c`：去掉 `#if DDR_TWO_CHANNEL` 及固定 `NUM_OF_OMC/NUM_OF_PHY` 循环，按 active mask/count 操作 OMC0/OMC1；
+  - `mod_arise2_misc_setting_ram.c`：`FB_CHI_ID_CTRL`、`VMM_HASH +0x8/+0xC`、`DDR_RM_TYPE` 改为运行时；并保证在 topology 解析之后执行；
+  - `arise2_phy_v9r8/src/sphy_v9r8_functions.c`（及 PHY module）：`[NUM_OF_PHY]` 静态数组改最大 4，所有 PHY 循环/CBT/skew/CA training 按运行时 active PHY count/槽位；
+  - `arise2_sw_info/src/mod_sw_info.c`：返回实际 channel_size/channel_num/total_mem_size；`fb_base_addr/fb_size`、protected region 按实际 DRAM top 计算；扩展/确认数据位宽（>4GB/高区地址）；向 AP 输出统一的运行时内存布局描述符（见 10.4）。
+- `system_mmap.h`/`arise2_config.h` 中 SCP 自身固定的 SRAM/log/PSTORE/TZC/shared 区域改为与容量无关的安全低地址公共布局或运行时计算。
+
+#### C. AP 启动链运行时内存图与 handoff
+
+核心：**SCP DDR 初始化完成后写入固定 SRAM/SDS 的版本化运行时布局描述符（magic/version/CRC、channel/OMC mask、total_mb、region[]、实际 top、GPU/video/TZC/secure carveout 等）；TF-A/OP-TEE/EDK2/U-Boot 读取同一份描述符，不再各自用 `TARGET_DDRSIZE` 宏推算。**
+
+- TF-A：
+  - `plat_arise_bl2_handle_scp_bl2()` 已在 `arise_scp_boot_ready()` 后做 `mmap_add_dynamic_region(NS_DRAM0_BASE, ...)`，在此接入描述符解析并动态映射 DRAM0/DRAM1；
+  - `platform_def.h` 移除 `TARGET_DDRSIZE <= 2048` 分支，`NS_IMAGE_OFFSET`/BL32 secure 区改为所有容量可用的固定低地址或运行时选择；
+  - `arise_bl2_setup.c` 的 `#if TARGET_DDRSIZE > ...`、`haps_env_setup.c` FDT `/memory` 改运行时；
+  - `platform.mk` 不再用 `TARGET_DDRSIZE` 决定布局。
+- OP-TEE：
+  - `platform_config.h`/`main.c`：`register_ddr()` 按描述符注册实际 DRAM0/DRAM1，去掉 `TARGET_DDRSIZE > 2048` 分支；
+  - `sw_info/sw_info.c`、`kernel/boot.c`：容量/channel/region 运行时；空区域跳过；secure RAM/TZC 区间按运行时 top。
+- EDK2：
+  - `build/edk2.mk`/`generate_dsc_inc.pl`/`Arise2.dsc.inc`/`Arise2.fdf`：移除 per-capacity `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL` PCD/编译宏；FD/FV base 固定到 1GB 也存在且空闲的公共低地址（如 `0x88000000` 窗口）；
+  - `RTSMMem.c`：SystemMemory、GPU reserved（可能位于 SystemMemory 外）、resource HOB 按描述符动态生成；
+  - `AcpiPatchDxe/DtPatchDxe/FirmwareDxe/NocCfgDxe`、`BootMaintenanceManagerCustomizedUiSupport.c`、`Arise2-base-template.dtsi`：memory/reserved-memory/GPU/video/TZC/NOC 地址运行时 patch；`PcdSystemMemory*` 运行时设置；GFGop framebuffer 从运行时 `GPU_RESVED_BASE` 获取。
+- U-Boot：
+  - `arch/arm/mach-glenfly/arise2/arise2.c`、`board/glenfly/arise2/arise2.c`、`arch/arm/mach-glenfly/board.c`：删除 `#if TARGET_DDRSIZE > 2048` 与编译期 `TARGET_DDR_SIZE`；MMU/memory/reserved-memory 从描述符/DT 动态生成，GPU/video reserved 动态 patch。
+- GPU/显示/OS：
+  - 运行时 GPU/video reserved 基址随容量移动；DT/ACPI/EFI memory map 必须正确暴露实际容量和 reserved 区间；
+  - GFGop、`arise2_gpu`/`gfx_drv`、GPU firmware/驱动如硬编码 `GPU_RESVED_BASE`/size 或 `VENG_FB_BASE`，需改为从 DT/ACPI/SwInfo 读取；
+  - 固定启动/安全/共享区放在所有支持容量都存在的公共低地址窗口，容量相关 GPU/video/TZC 从运行时 DRAM top 动态切出。
+
+#### D. 构建系统
+
+- `build/Arise2_soc.mk`/`Arise2_soc.mk`、`build/arise2/include/arise2_config.h`、`scp.mk`/`edk2.mk`/`optee.mk`/`uboot.mk`：
+  - 不再为“每个容量 × 每个 channel”编一套固件；编译期只保留 `DRAM_TYPE`（LP4/LP5 可先二选一固件）、板型、SoC 固定地址/最大能力上限、最低公共安全布局；
+  - `TARGET_DDRSIZE`/`DDR_TWO_CHANNEL`/`DDR_DEFAULT_CH` 不再传播为整机布局宏；默认 timing 生成仍可用拓扑参数作默认/校验；
+  - 保留最低 1024MB 校验（512MB 拒绝）和固件声明的支持能力矩阵。
+
+### 10.3 分阶段实施建议
+
+- **阶段 0：冻结 timing table v2 与运行时描述符契约**
+  - header/version/CRC/字段与 bit 宽、固定最大布局或 TLV 方案、1ch/2ch/LP4/LP5/ECC 兼容策略；
+  - 生成器/GUI/工具校验/文档同步；定义 SCP→AP 描述符格式与位置。
+- **阶段 1：运行时容量（channel 可先编译期固定）**
+  - SCP 解析表并计算实际容量/region，写运行时描述符/SwInfo；
+  - TF-A/OP-TEE/EDK2/U-Boot 按描述符建立动态内存图；固定启动/安全布局使用公共低地址；
+  - 支持同一 channel 固件内不同容量（含 1GB/2GB 的低区-only 与 4GB+ 的低+高区拓扑），板测启动、内存压测、4K/1080p、重启/S3/DFS。
+- **阶段 2：同一固件支持运行时 channel（1ch OMC0/1ch OMC1/2ch）**
+  - 统一 1ch/2ch orbit/table layout；
+  - SCP CMN600/OMC/PHY/hash/VMM/PHY training/SwInfo 全部运行时化；
+  - 重点验证 OMC0/OMC1 路由、hash remap 复位恢复、PHY 数量、GPU 4K、冷/热启动/S3、4K 无 hang。
+- **阶段 3（可选）：同一固件支持 LP4/LP5（及 ECC）**
+  - 表头携带 dram_type/entry_format/version，固件同时包含两套 timing entry/orbit 解析与 PHY/memcfg 参数；改动最大，按需再做。
+
+### 10.4 如果只需要灵活修改容量，是否完成阶段 1 即可
+
+**是，但前提是阶段 0 也要完成（阶段 0 是阶段 1 的表格式/契约基础，不能跳过）。**
+
+仅容量灵活配置（channel 仍按固件固定）的目标边界：
+
+- 仍然允许多个固件版本，但每个版本固定一种 channel/OMC 模式与 DRAM 类型（如 `1ch OMC1 LP5` 固件、`2ch LP5` 固件），同一固件内通过替换 timing table 配置不同容量（例如 1GB/2GB/4GB，或 2ch 的对应容量档，支持范围由固件能力矩阵声明）。
+- 阶段 1 可保留当前 1ch/2ch 各自的 orbit 结构布局，不必先做阶段 2 的统一最大布局；但 timing table 仍需 v2 头/版本/CRC、容量/region/chip geometry 元数据，并强制校验 `channels/omc_channel` 与当前固件编译期 channel 模式一致（不匹配拒绝）。
+- 必须完成：
+  1. 工具/生成器容量与 region 元数据及校验（10.2A，按固定 channel layout 简化版）；
+  2. SCP 运行时容量/region/SwInfo/内存布局描述符输出（10.2B 中容量相关部分；channel 可继续固定，CMN 静态路由/OMC 数量不用改成运行时）；
+  3. AP 整链动态内存图：TF-A + OP-TEE + EDK2 + U-Boot 读取描述符，GPU/video/TZC/DT/ACPI/EFI 按实际容量 top 动态生成（10.2C）；固定 FD/FV/BL32/共享区放公共低地址窗口（10.2D）；
+  4. 至少覆盖跨 `<=2GB` 与 `>2GB` 的容量边界（单低区 vs 低区+高区）测试，以及 1GB（floor）、2GB、4GB/8GB 及错误表拒绝测试。
+- **阶段 1 不够的情况**：
+  - 想在同一固件运行 `1ch OMC0/OMC1/2ch` 互相切换 → 需要阶段 2（表布局统一 + SCP CMN/OMC/PHY/hash 运行时化）；
+  - 想同一固件同时支持 LP4/LP5/ECC → 需要阶段 3；
+  - 想支持超出固件能力上限/硬件寻址/板级拓扑的容量 → 不能仅靠表配置，需重新编译或改板；
+  - 固定启动/安全区若仍依赖旧 `>=4GB` 高地址或 1GB 不存在的地址，阶段 1 也不可用，必须先改成公共低地址+动态 top。
+- 已知限制不变：最低支持 1024MB；512MB 构建/配置拒绝；1GB 在 4K/1080p 下默认 GNOME 桌面不可用（373MB `MemTotal` 内存限制，与运行时配置机制无关），4K 桌面仍需 >=2GB。
+
+### 10.5 风险与验证重点
+
+- **表 ABI/布局漂移**：`DDR_TWO_CHANNEL`、`DRAM_TYPE`、`ORBIT_ECC` 都会改变字段偏移；必须用 header/version/固定最大布局或 TLV，并加 magic/CRC 防止误解析。
+- **AP/SCP 描述符一致性**：所有组件必须读同一份描述符；验证 `SwInfo`/DT/ACPI/EFI/`/proc/iomem`/TZC/GPU reserved 无重叠、无越界；检查 `SwInfo` 字段位宽是否足够 >4GB 地址/容量。
+- **启动时序**：确认 timing table 在 SCP 启动前已 relocate 到共享 SRAM；TF-A BL2 等 `arise_scp_boot_ready()` 后再映射动态 DRAM；避免 BL2/OP-TEE/FV 加载到 1GB 不可用地址。
+- **S3/warm reboot/DFS**：`vmem_hash_remap_setup()` 等复位后 re-assert 逻辑必须使用同一运行时 topology；验证冷/热启动、S3 resume、DFS 与 GPU 4K/1080p（无 hang）。
+- **工具语义校验**：字段兼容仍不等于完整语义合法；需校验 timing entries 与 `dram_t_ck/dfs_lvl_t_ck/timingtable_size`、rate-map/JEDEC、region/chip 一致性，并保留当前离线 FWU 实板测试流程。
+- **验证矩阵**：同一固件 × 容量（1G/2G/4G/8G）× channel（阶段1固定/阶段2 1ch OMC0/OMC1/2ch）× 正向/错误表（CRC/版本/容量不一致/通道不匹配/region 越界）→ 启动、SwInfo、内存压力、4K/1080p、S3、重启；保存日志与固件 MD5。

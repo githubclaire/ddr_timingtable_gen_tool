@@ -203,6 +203,28 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   enaglf13i0` or set `Wired connection 1` manual (currently static 192.168.1.123).
   Keep GDM stopped for 1GB low-memory tests; reboot restores it. 1GB cannot enter the GNOME desktop at 4K (373MB MemTotal) or 1080p (Wayland gnome-shell start times out and is SIGKILLed by systemd; X11 fallback also fails); 2GB/4GB/3200MHz fixed OMC1 images pass 4K/1080p desktop. Current final board firmware is `verify_hashfix_20261229/4gb_derived/fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12` (1ch OMC1 4GB 6000, boot0/1 same, 4K PASS; temporary 1080p grub/monitors config reverted and 4K desktop re-verified).
 
+## Runtime capacity/channel flexibility (planned, not implemented yet)
+
+Current generator/firmware still require compile-time `TARGET_DDRSIZE`,
+`DDR_TWO_CHANNEL`, and `DDR_DEFAULT_CH`; replacing timing tables only works
+within the same compiled topology/capacity layout. Planning details are in
+`docs/customer-customization-plan.md` section 10. Key points for this repo:
+
+- Add a self-describing table v2 header: version/CRC, dram_type, channels /
+  active OMC mask, total size, regions, density/rank/mixed/dq_width/chip
+  geometry; resolve the 1ch (360 B prefix) vs 2ch (408 B prefix) layout
+  difference via a fixed max-2ch layout (recommended first) or versioned/TLV
+  layout.
+- Generator/CLI/GUI/tests must validate capacity/channel/region consistency and
+  stop assuming compile-time topology; `firmware_image.py` compatibility checks
+  must be updated accordingly (allow declared runtime topology changes, reject
+  invalid/out-of-range changes; add full semantic checks).
+- SCP/AP runtime changes span SCP-firmware, TF-A, OP-TEE, EDK2, U-Boot with a
+  runtime DRAM layout descriptor from SCP to AP; for capacity-only flexibility
+  finish phase 0 (table/descriptor contract) + phase 1 (dynamic AP memory map),
+  keeping channel fixed per firmware. Runtime 1ch/2ch/OMC0/OMC1 switching needs
+  phase 2; runtime LP4/LP5/ECC needs phase 3.
+
 ## Sync workflow
 
 1. Update local headers from SCP:
