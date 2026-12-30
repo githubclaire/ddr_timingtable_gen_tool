@@ -5,7 +5,7 @@
 > 同步基准：2026-12-29 当前 `SCP-firmware` 代码。
 > 实现状态（2026-12-30 更新）：在 2026-12-29 的容量派生/低容量布局基础上，**阶段 0/1 与阶段 2 的 1ch OMC 子集已实现并完成全量板测**（见第 11 节）：同一 1ch 固件仅替换 timing table 可运行时切换 OMC0/OMC1 与 1024/2048/4096 MB 容量；同一 2ch 固件仅替换 timing table 可运行时切换 2048/4096/8192 MB 容量；channel 数量（1ch/2ch）仍为编译期固件属性，错表被拒绝；负向表（512MB、超上限、非法 OMC/channel、region 损坏等）全部验证拒绝。**2026-12-30 续作已完成 32GB 上限守卫、非法表安全停机、错 channel 诊断、U-Boot 编译/DTS 板载启动（ACPI+DTS 双路径）以及真实 GNOME Shell 4K 截图验证/自动化矩阵脚本，见第 12 节；安全启动未验证。** 设计/实现明细、板测矩阵、分析、风险与最终板卡恢复见第 11/12 节。
 > 历史说明（2026-12-29）：`TARGET_DDRSIZE` 推导、低容量布局、2ch 8GB/1ch OMC0/OMC1 4GB 与仅替换 timing table 均已验证，相关记录见第 4/9 节。
-> 相关文档：[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
+> 相关文档：[timing-table-variables-and-examples.md](timing-table-variables-and-examples.md)（timing table 可控制变量与修改示例）、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 到运行时容量/1ch OMC 的改动、原因与 GPU mode 适配）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---
 

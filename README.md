@@ -2,6 +2,12 @@
 
 Unified tool for generating DDR timing tables and orbit configuration binaries for Glenfly's Orbit memory controllers and SPHY-V9R8 PHY.
 
+Key documentation:
+
+- [Timing table controllable variables and examples](docs/timing-table-variables-and-examples.md) — timing_param / orbit_config fields, CLI/JSON/GUI/replacement examples.
+- [Runtime DDR configuration changes and rationale](docs/runtime-ddr-config-changes.md) — runtime capacity / 1ch OMC0/OMC1 changes across SCP/AP/generator, verification results, and GPU-mode port status.
+- [Customer customization plan](docs/customer-customization-plan.md) — customer adaptation constraints, implementation details, board-test matrix and risks.
+
 ## Features
 
 - **Unified CLI**: Single command generates both timing parameters and orbit configuration
@@ -20,9 +26,9 @@ python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 
 python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 \
     --orbit-config-use-python --orbit-rank-interleaving 0 --orbit-num-rank 1 1000
 
-# Use JSON overrides
+# Use JSON overrides (JSON overrides require the Python orbit path)
 python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 \
-    --orbit-config-json custom_config.json 1000
+    --orbit-config-use-python --orbit-config-json custom_config.json 1000
 ```
 
 ## Architecture
@@ -91,8 +97,11 @@ All original `gen_timing_params` arguments supported:
   `--orbit-dram-vref-trn-mode`, `--orbit-dram-duty-trn-mode`: calibration modes (default 1)
 - `--orbit-init-zq-calibration`, `--orbit-zq-calibration`: ZQ calibration (default 1)
 - `--orbit-config-density`: Density (Gb) for orbit_config (defaults to first --densities or 16)
-- `--orbit-config-json`: JSON file with field overrides
+- `--orbit-default-ch`: Single-channel OMC selection (0=OMC0, 1=OMC1; runtime-selectable in 1ch firmware when generated table is used)
+- `--target-ddr-size`: Total DDR capacity in MB (default derived from topology; valid range 1024..32768 MB and <= geometry, MB-aligned). Determines `num_of_region/region_start/region_end` (single region <=2GB, DRAM0 2GB + DRAM1 remainder >2GB; 2ch stores addresses /2)
+- `--orbit-config-json`: JSON file with field overrides (used by the Python orbit path, add `--orbit-config-use-python`)
 - `--orbit-config-use-python`: Use Python instead of C implementation
+- Runtime capacity/1ch OMC changes are validated by `firmware_image.py` when replacing a table into a FIP/FWU_FIP/FWPK (allowed as warned changes for same DRAM type/channel); see `docs/runtime-ddr-config-changes.md` and `docs/timing-table-variables-and-examples.md`
 
 ## Web GUI
 
@@ -160,10 +169,15 @@ Safety/validation behavior of `replace`:
 - Rejects `--input == --output` and existing `--output` without `--force`;
   `--dry-run` validates and reports without writing; no-op is not written by
   default.
-- Compatibility check rejects `dram_type`, `two_channel`, `omc_channel`,
-  `num_of_region`/`region_start`/`region_end` mismatches unless
-  `--allow-incompatible` is explicitly given; density/rank/dq/byte/frequency
-  changes are reported as warnings for board validation.
+- Compatibility check rejects hard mismatches `dram_type` and `two_channel`,
+  and rejects a new table whose own runtime topology is invalid (1ch OMC must
+  be 0/1, 2ch OMC must be 2; rank 1/2; chip geometry >0; region layout/capacity
+  consistent; capacity MB-aligned in 1024..32768 MB and <= geometry). For the
+  same DRAM type/channel, runtime `omc_channel`, `num_of_region`,
+  `region_start`/`region_end` and density/rank/dq/byte/period/frequency changes
+  are allowed but reported as `changes` and `warnings` (`board validation
+  required`). `--allow-incompatible` is only an explicit dangerous override
+  for experiments/negative tests.
 - Re-parses the output and verifies all bytes outside the target timing slice
   are unchanged.
 - FIP/FWU_FIP certificate entries are reported with a signing warning; for

@@ -1,9 +1,10 @@
 # 固件镜像（FIP / FWU_FIP）Timing Table 解析与替换工具方案
 
 > 状态：已实现并完成工具生成 FIP/FWU_FIP 的实板验证（2026-12-29）：`firmware_image.py`、`ddr_image_tool.py`、GUI Load/Replace 集成与 `tests/test_firmware_image.py`；安全启动/签名镜像仍需外部签名流程（未做签名设备板测）。
+> 更新（2026-12-30）：运行时容量/1ch OMC 支持完成后，替换兼容性已改为“同 DRAM 类型/channel 下允许 runtime `omc_channel`/region/容量变化并给出 `runtime topology change ...; board validation required` 警告；拒绝类型/channel 不一致及新表自身非法拓扑/超 32GB”；旧文中“默认硬拒绝 omc_channel/region 变化”的条目已过时，见第 5.3 节更新与 [runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)。
 > 适用仓库：`ddr_timingtable_gen_tool`
 > 记录日期：2026-12-29
-> 相关文档：[customer-customization-plan.md](customer-customization-plan.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
+> 相关文档：[customer-customization-plan.md](customer-customization-plan.md)、[timing-table-variables-and-examples.md](timing-table-variables-and-examples.md)、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
 
 ## 1. 背景与目标
 
@@ -253,18 +254,22 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 
 替换前必须比较旧 target table（从原镜像提取）与新 timing table 的 `orbit_config`/timing 信息：
 
+**2026-12-30 更新后的兼容性规则（以当前 `firmware_image.py` 为准）**：
+
 **默认硬拒绝（除非显式 `--allow-incompatible` 且记录风险）**：
 
 - `dram_type` 不一致（LP4/GUI 生成 LP5 等，entry 布局不同）
 - `two_channel` 不一致（1ch 360B prefix vs 2ch 408B prefix）
-- `omc_channel` 不一致（1ch OMC0/OMC1 固件必须匹配；生成器默认 `default_ch=0`，1ch OMC1 固件需生成 `omc_channel=1` 的表）
-- `num_of_region` / `region_start` / `region_end` 不一致（等价于改变容量/内存映射；`TARGET_DDRSIZE` 变化必须重编整套固件）
+- 新表自身 runtime 拓扑/容量不合法：1ch `omc_channel` 不是 0/1、2ch 不是 2；`num_rank` 不是 1/2；`chip[i].size<=0`；`num_of_region` 不是 1/2 或 region 区间与容量/geometry 不匹配；容量不是 MB 对齐、小于 1024MB、超过 32768MB 或超过 chip geometry
 - 旧/新 timing entry 格式无法解析（无有效 timing entries 或结构损坏）
 
-**允许但警告（客户定制范围，需上板验证）**：
+**允许但警告（`changes` + `warnings`，要求上板验证）**：
 
-- `density` / `num_rank` / `mixed` / `dq_width` / `byte_mode` 变化（若容量/region 与固件匹配，属于颗粒/拓扑适配；但注意总量不变时 density/rank/dq 组合需自洽）
-- 频率点/DFS/阈值/训练参数等变化（原有工具能力）
+- 同类型同 channel 下的运行时容量/OMC/region 变化：`omc_channel`（1ch OMC0/OMC1）、`num_of_region`、`region_start`、`region_end`（例如 1ch 4GB OMC1 → 2GB OMC0 或 1ch 4GB OMC0 → OMC1；SCP 启动时会解析校验）
+- `density` / `num_rank` / `mixed` / `byte_mode` / `dq_width` 变化（需与 region/容量/geometry 自洽）
+- 频率点/DFS/`dram_t_ck`/`dfs_lvl_t_ck`/`timingtable_size`/阈值/训练参数等变化（纳入 changes 供审计）
+
+说明：`--allow-incompatible` 只用于显式危险覆盖/负向实验，不能绕过解析失败；替换后仍需实板验证 SCP `[DDR_RT]` 日志、内存/桌面测试，安全启动镜像需重新签名。
 
 **无法检查时**：
 
@@ -399,7 +404,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 验证结果：
 
 - `python3 -m unittest tests.test_firmware_image -v`：17/17 PASS。
-- 完整 `make test`：新增后总数为 **163 tests**；本机 `out/Arise2-chip/bin` 若为 1ch 产物需恢复默认 2ch timing 产物后再运行（原 146 项行为保持）。
+- 完整 `make test`：当前总数为 **165 tests**（164 通过；`test_original_repo_4k_images_auto_identify` 依赖本机 `out/Arise2-chip/bin` 的默认 2ch timing 产物，若为 1ch 产物需先恢复默认 2ch 产物再运行；后续补充 GPU mode 时需按当前 `tests/test_firmware_image.py` 19 项为准）。
 - 真实镜像 smoke：`ddr_image_tool.py parse` 可解析现有 4GiB FIP（`scp-timing` 8316B FWPK）与 FWU_FIP（`scp-timing` 4096B raw LP5 2ch）；用 `ddr_image_tool.py replace` 以已验证的 4GiB FIP + level4/3200MHz LP5 表生成的新 FIP，MD5 为 `c0352e195ee0903ecae0a7203c1b5245`，与此前实板验证过的 `timing_only_l4_20261229/fip_l4.bin` **逐字节一致**，且其余字节零变化。
 - **工具生成的 FIP 板测（3200MHz level4，旧 OMC1 固件）**：用本工具对 `restore_omc1_verified_20261229/fip.bin`（MD5 `81a61f...`，未包含 OMC1 hash 修复）替换 LP5 电平表得到 `fip.bin` MD5 `c0352e195ee0903ecae0a7203c1b5245`（与旧 `fip_l4.bin` 逐字节一致），使用已知良好 `fwu_fip.bin` 刷写。SCP 日志 `BUILD OPTIONS: lp5 1ch!` / `DDR FREQ: 3200 MHz` / `Module initialization complete!`；Linux 启动 `SwInfo.ChannelSize=0x1000`、`DdrFreqIdx=0x7`、`MemTotal=3394088 kB`、devfreq `3200000000`；停 GDM 后 `highmem_probe 1024`（`other=0`）、`soc_memstress 1536` PASS、`stress-ng` PASS；但 GDM 运行时 `arise2` 驱动持续 `hang detect`。日志目录 `/home/se/proj/arise2/soc_fw/tool_fip_l4_verify_20261229/`。
   - **后续更正（2026-12-29 4K 诊断）**：该 `hang detect` 并非 3200MHz 低速档固有问题，而是旧 OMC1 固件 `VMM_HASH/VMEM_HASH +0xC=0` 把 hash/remap 流量指向未初始化 OMC0 导致；修复 `DDR_DEFAULT_CH==1` 时写 `+0xC=1`（提交 `4bb35094`）后，用本工具对新 OMC1 4GB FIP 替换同一 3200MHz 表得到 `306f436043b12ba8bfb8835636cbc2bc`，4K 桌面 PASS（DRM enabled、`gnome-shell` 3840x2160 primary plane、Wayland active、`hang detect` 等计数全 0）。旧 `fip_l4.bin` 在 4K 矩阵中仍 FAIL（原因同其他旧 OMC1 固件）。

@@ -5,6 +5,8 @@
 > 本文对应 GUI 的 **Memory Topology**、**Frequency Plan**、**Timing/Option** 等参数，说明它们之间的依赖关系、→ `SCP-firmware` 的参数传递路径，以及来自 spec 和代码的约束。
 >
 > 客户自定义颗粒的场景需求、容量/1ch 限制与改动计划见 [customer-customization-plan.md](customer-customization-plan.md)。
+>
+> **2026-12-30 运行时配置更新**：容量与 1ch OMC0/OMC1 已可通过 timing table 的 `orbit_config` 在运行时配置（同一固件内 1024..固件上限/geometry，且仍受 1024..32768MB 与固定低地址布局约束）；`TARGET_DDRSIZE` 变为固件支持上限/fallback，`DDR_DEFAULT_CH` 变为构建默认/fallback。本文描述的是参数关系与编译期/生成器基线，运行时规则与跨仓库改动见 [timing-table-variables-and-examples.md](timing-table-variables-and-examples.md) 和 [runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)。
 
 ---
 

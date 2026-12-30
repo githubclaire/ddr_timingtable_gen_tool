@@ -20,6 +20,8 @@ the SCP build output.
 | Original toolchain | `/home/se/git/arise2/toolchains/ddr_timingtable_gen_tool` |
 | Build config headers | `/home/se/git/arise2/build/arise2/include/arise2_config.h` |
 | Full-stack capacity / low-capacity chain | `/home/se/.config/opencode/skills/arise2-soc-ddr-layout/SKILL.md` |
+| Timing-table controllable variables & examples | `docs/timing-table-variables-and-examples.md` |
+| Runtime capacity/1ch OMC change history & rationale (incl. GPU mode) | `docs/runtime-ddr-config-changes.md` |
 | Delivery/decision/validation doc | `docs/customer-customization-plan.md` |
 | FIP/FWU_FIP parsing & replacement tool | `firmware_image.py`、`ddr_image_tool.py`、`docs/firmware-image-tool-plan.md` |
 
@@ -123,9 +125,13 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
 - Parameterization knobs in `ddr_config.h.template` must include
   `ORBIT_DENSITY`, `ORBIT_BYTE_MODE`, `ORBIT_MIXED`, `ORBIT_DQ_WIDTH`,
   `ORBIT_NUM_RANK`, `DDR_TWO_CHANNEL`, `DDR_DEFAULT_CH`, `DDR_FREQ_LEVEL`.
-- `omc_channel` in the image must match the firmware build's
-  `DDR_DEFAULT_CH`; `test_build_scp_parity` parses the build args from
-  `build/scp.mk`.
+- `omc_channel` in the image: for runtime-capable firmware, same DRAM type/channel
+  tables may select 1ch OMC0/OMC1 (`omc_channel=0/1`) at runtime, while 2ch must be
+  `2`; `DDR_DEFAULT_CH` is only the build default/fallback (and generator default
+  when omitted). `test_build_scp_parity` parses the build args from `build/scp.mk`.
+  Runtime capacity/OMC rules and valid ranges (1024..min(geometry, TARGET_DDRSIZE,
+  32768) MB, MB-aligned; region layout checked against capacity/geometry) are in
+  `docs/timing-table-variables-and-examples.md` and `docs/runtime-ddr-config-changes.md`.
 
 ## Firmware image (FIP / FWU_FIP / FWPK) parsing and replacement (2026-12-29)
 
@@ -148,16 +154,22 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
       --table lpddr5 --output fip_new.bin --json --report-json report.json
   ```
   `replace` refuses in-place/overwrite without `--force`, supports `--dry-run`,
-  same-size slot replacement only, full-file byte-diff verification, and
-  compatibility checks for `dram_type`/`two_channel`/`omc_channel`/regions
-  (`--allow-incompatible` override). Certificate/FWU warnings are reported;
-  signed images require external re-signing. GUI `Load Binary / FIP` and
-  `Replace Timing...` call the same backend.
-- Regression tests: `python3 -m unittest tests.test_firmware_image -v` (17 tests;
-  synthetic FWPK/FIP/FWU builders + malformed TOC, compatibility, CLI/GUI
-  endpoint). `make test` total is now 163 tests; `test_original_repo_4k_images_auto_identify`
-  still requires `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
-  to be default 2ch artifacts.
+  same-size slot replacement only, full-file byte-diff verification. Current
+  compatibility behavior (2026-12-30): hard-reject `dram_type`/`two_channel`
+  mismatch and invalid new-table runtime topology (1ch omc not 0/1, 2ch omc≠2,
+  bad rank/chip geometry, region/geometry/capacity mismatch, <1024MB/>32768MB/
+  non-MB-aligned); allow same-type/same-channel runtime `omc_channel`,
+  `num_of_region`, `region_start/end` and density/rank/dq/byte/frequency changes
+  as `changes` + `warnings` (`board validation required`). `--allow-incompatible`
+  is only for dangerous experiments/negative tests. Certificate/FWU warnings are
+  reported; signed images require external re-signing. GUI `Load Binary / FIP`
+  and `Replace Timing...` call the same backend.
+- Regression tests: `python3 -m unittest tests.test_firmware_image -v` (19 tests;
+  synthetic FWPK/FIP/FWU builders + malformed TOC, compatibility, runtime topology
+  and 32GB boundary, CLI/GUI endpoint). `make test` total is 165 tests (164 pass;
+  `test_original_repo_4k_images_auto_identify` is an environment-dependent failure
+  when `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
+  is not the default 2ch artifact).
 - Real smoke / board validation (2026-12-29):
   - Replacing the verified 4GiB FIP's LP5 table with the level4/3200MHz table
     reproduces previously board-tested `fip_l4.bin` byte-for-byte (MD5
@@ -203,27 +215,40 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   enaglf13i0` or set `Wired connection 1` manual (currently static 192.168.1.123).
   Keep GDM stopped for 1GB low-memory tests; reboot restores it. 1GB cannot enter the GNOME desktop at 4K (373MB MemTotal) or 1080p (Wayland gnome-shell start times out and is SIGKILLed by systemd; X11 fallback also fails); 2GB/4GB/3200MHz fixed OMC1 images pass 4K/1080p desktop. Current final board firmware is `verify_hashfix_20261229/4gb_derived/fip.bin` MD5 `a4f2d1c086d8fe00b2d3d042d730de12` (1ch OMC1 4GB 6000, boot0/1 same, 4K PASS; temporary 1080p grub/monitors config reverted and 4K desktop re-verified).
 
-## Runtime capacity/channel flexibility (planned, not implemented yet)
+## Runtime capacity / 1ch OMC support (implemented 2026-12-30)
 
-Current generator/firmware still require compile-time `TARGET_DDRSIZE`,
-`DDR_TWO_CHANNEL`, and `DDR_DEFAULT_CH`; replacing timing tables only works
-within the same compiled topology/capacity layout. Planning details are in
-`docs/customer-customization-plan.md` section 10. Key points for this repo:
+Implemented in the SoC stack and synchronized in generator/tooling. Full details
+and examples: `docs/timing-table-variables-and-examples.md` and
+`docs/runtime-ddr-config-changes.md`.
 
-- Add a self-describing table v2 header: version/CRC, dram_type, channels /
-  active OMC mask, total size, regions, density/rank/mixed/dq_width/chip
-  geometry; resolve the 1ch (360 B prefix) vs 2ch (408 B prefix) layout
-  difference via a fixed max-2ch layout (recommended first) or versioned/TLV
-  layout.
-- Generator/CLI/GUI/tests must validate capacity/channel/region consistency and
-  stop assuming compile-time topology; `firmware_image.py` compatibility checks
-  must be updated accordingly (allow declared runtime topology changes, reject
-  invalid/out-of-range changes; add full semantic checks).
-- SCP/AP runtime changes span SCP-firmware, TF-A, OP-TEE, EDK2, U-Boot with a
-  runtime DRAM layout descriptor from SCP to AP; for capacity-only flexibility
-  finish phase 0 (table/descriptor contract) + phase 1 (dynamic AP memory map),
-  keeping channel fixed per firmware. Runtime 1ch/2ch/OMC0/OMC1 switching needs
-  phase 2; runtime LP4/LP5/ECC needs phase 3.
+- Compile-time still fixed: DRAM type (LP4/LP5), channel count (1ch/2ch),
+  table struct layout; v1 table has no self-describing magic/header/CRC.
+- Runtime-configurable from the timing table within a matching firmware:
+  - capacity: `num_of_region/region_start/region_end`; valid MB-aligned range
+    `[1024, min(geometry, TARGET_DDRSIZE, 32768)]` (region0 = DRAM0 fixed 2GB
+    window, region1 = DRAM1 remainder for >2GB; <=2GB single region0; 2ch stored
+    addresses /2);
+  - 1ch OMC0/OMC1: `orbit_config.omc_channel` (0/1; 2ch must be 2);
+  - frequency/DFS/timing/training/power/ODT/etc orbit fields (same channel/type).
+- SCP `product/arise2/src/arise2_ddr_runtime.c` parses/validates table and feeds
+  CMN600 SNF table, `VMEM_HASH/VMM_HASH +0xC` OMC selection, OMC channel/total
+  size, SwInfo; invalid table on chip halts cleanly (`__DSB(); __WFI()`) instead
+  of returning `FWK_E_DATA`/USAGE FAULT, AP BL2 times out 20s and J-Link recovers.
+- SOC fixed low-address layout + runtime SwInfo ranges allows the same compiled
+  firmware to run 1024/2048/4096MB (1ch) or 2048/4096/8192MB (2ch); 1GB desktop
+  remains KNOWN_LIMIT due to fixed 512MB GPU window.
+- `firmware_image.py` / `ddr_image_tool.py`: validate runtime topology on
+  replacement (see above); final board matrix (42 cases, 14 positive PASS with
+  real 4K screenshots + 4 x 1GB KNOWN_LIMIT + 24 negative PASS) is under
+  `/home/se/proj/arise2/soc_fw/runtime_matrix_final_20261230_r2/`.
+- Current branch: `feature/ddr-runtime-config`.
+- **GPU mode (separate repo `arise2_gpu`, no GPU card currently)**: core runtime
+  parser/validator + OMC/capacity/hash-remap/SwInfo code has been ported into
+  `arise2_gpu` `product/arise2` and cross-compiles (`gpu_ramfw`, 2ch LP5 and 1ch
+  LP4 configs); host parser tests pass; **not flashed/booted/tested on GPU card**.
+  GPU `build/gpu.mk` generator arg alignment and `gpu_onestagefw` pre-existing
+  link overflow remain follow-ups before GPU board testing; see
+  `docs/runtime-ddr-config-changes.md` section 6.
 
 ## Sync workflow
 
@@ -260,7 +285,7 @@ explicit `TARGET_DDRSIZE` > `TARGET_DDR_SIZE` > derive from
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
 
-make test          # 163 tests (2026-12-29; includes test_firmware_image)
+make test          # 165 tests (2026-12-30; includes test_firmware_image; env-dependent 4k image test may need default 2ch out/ artifacts)
 make coverage      # overall ~92%, orbit_config 100%
 ./tests/test_struct_layout.sh
 
@@ -347,6 +372,7 @@ git add -A
 git commit -m "…"
 ```
 
-Do not push unless requested. Report the commit hash and test results.
-Current work branch is `feature/ddr-capacity-region`; keep generated files
-out of the commit.
+Report the commit hash and test results. Push to GitHub only when the user
+requests synchronization (sync `feature/ddr-runtime-config` to the repository's
+GitHub remote; do not force-push; keep generated files out of the commit).
+Current work branch is `feature/ddr-runtime-config`.

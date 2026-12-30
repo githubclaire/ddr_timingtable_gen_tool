@@ -1,0 +1,344 @@
+# Timing Table 可控制变量与修改方式（含示例）
+
+> 适用仓库：`/home/se/git/ddr_timingtable_gen_tool`（4 KiB timing table / orbit_config 生成与替换工具）
+> 更新日期：2026-12-30
+> 相关文档：[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 参数到运行时容量/1ch OMC 配置的改动与原因）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[customer-customization-plan.md](customer-customization-plan.md)（整机适配与板测记录）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与替换方案）。
+
+## 1. 文件契约与可修改边界
+
+每份 DDR timing table 是固定 **4096 字节（4 KiB）** 的镜像：
+
+```text
+偏移          内容                                                        大小
+0x000..0x7FF  timing_param[]（每个频率一条；LP4 296B/条，LP5 348B/条）    0x800
+0x800..      orbit_config prefix（到 prbs_result 之前）                    1ch: 360B (0x168)
+                                                                        2ch: 408B (0x198)
+剩余         0 填充                                                       到 0x1000
+```
+
+- `timing_param` 区按**频率点**保存计算后的时序（`freq`/`t_ck`/`timing_zqcal`、21 个 timing cycles、derate、DFI 参数、各密度数组、wck/rl 等）；生成器最多写入 4 个频率点（`MAXSIZEOF_TIMINGTAB=4`，即 `timingtable_size=1..4`，`dfs_lvl_t_ck[3]`）；物理区域本身最多可容纳 5 条 LP5 / 6 条 LP4 记录。
+- `orbit_config` 区保存主频/DFS 档位、拓扑/通道、容量 region 地址、训练/ODT/低功耗/刷新参数等；当前固件只序列化到 `region_end` 为止的前缀，运行期 `prbs_result`/`train_result` 不写入镜像。
+- **文件大小不能区分 LP4/LP5 或 1ch/2ch**，必须通过 `ddr_image_tool.py parse` / `gui.py analyze` 的内容识别（或显式 `--dram-type`/`--two-channel`）判断。
+- **仅靠替换 timing table 不能改变**已经编译进固件的属性：
+  - DRAM 类型（LPDDR4 / LPDDR5；结构体布局、MR 字段、density 列表、timing entry 布局不同）；
+  - channel 数量（1ch / 2ch；`orbit_config` prefix 360B vs 408B，`NUM_OF_OMC/PHY` 数组维度不同）；
+  - 固件支持上限 `TARGET_DDRSIZE`（表容量必须 `<= TARGET_DDRSIZE`，且 `>= 1024MB`、`<= 颗粒 geometry`、MB 对齐）。
+  这些属性变化必须重新构建整套固件；`firmware_image.py` 默认拒绝 `dram_type`/`two_channel` 不匹配的表。
+
+在同一 DRAM 类型、同一 channel 数量的固件内，生成器/tool 现已支持通过 timing table 控制：
+
+- 频率点与 DFS 档位（`--orbit-freq-level` + `periods`，对应 `dram_t_ck`/`dfs_lvl_t_ck`/`timingtable_size`）；
+- 运行时总容量（`--target-ddr-size`，对应 `num_of_region/region_start/region_end`）；
+- 1ch 固件的运行时 OMC 选择（`--orbit-default-ch 0/1`，对应 `omc_channel`）；
+- 拓扑/训练/ODT/低功耗/刷新/时序阈值等其余 orbit_config 字段（见下表）。
+
+## 2. 可控制变量总表
+
+### 2.1 timing 半区（`gen_timing_params` 主要输入）
+
+| 类别 | 变量 / CLI | 对应字段或产物 | 说明与约束 |
+|---|---|---|---|
+| DRAM 类型 | `--dram-type {lpddr4,lpddr5}` | entry 布局、密度数组；orbit 以 `dram_type` 识别 | 必须与目标固件一致；工具替换时 `dram_type` 不一致直接拒绝 |
+| 频率点 | `periods`（位置参数，单位 ps） | 每条 `timing_param.t_ck`（LP5 为 `tWCK * wck_ratio`） | 最多 4 个使用点（`MAXSIZEOF_TIMINGTAB=4`）；LP5 输入是 tWCK（如 333/418/628/2500），LP4 输入是 tCK；必须与 orbit 的 `dram_t_ck`/`dfs_lvl_t_ck` 精确匹配 |
+| Boot/DFS 档位 | `--orbit-freq-level {0..4}`（构建变量 `DDR_FREQ_LEVEL`） | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | LP5：0=6400 `{1256,1672,2512,5000}`、1=6000 `{1332,...}`、2=5500 `{1456,...}`、3=4800 `{1672,2512,5000}`、4=3200 `{2512,5000}`；LP4：0/1=`{471,938,1631,2500}`、2=`{938,1631,2500}`、3=`{1631,2500}`、4=`{2500}`。`--orbit-lp5-freq-set` 已废弃/忽略 |
+| 颗粒密度 | `--densities`、`--orbit-config-density` / JSON `density` | timing 密度数组；orbit `density`、`density_code`、`chip[].size/num_row` | 位置编码：LP4 列表 `[2,3,4,6,8,12,16]`（16→code 6），LP5 `[1,2,3,4,6,8,12,16,24,32]`（16→code 7）；同时影响 timing 几何输入与 orbit geometry |
+| DQ 宽度 | `--dq-width {4,8,16,32}` | timing 计算 + orbit `dq_width` / `mrr_byte_lane` | 与 `byte_mode` 语义需匹配（x8↔dq8，x16↔dq16）；当前未强制联动，需自行保证 |
+| 速率等级 | `--speed-bin` | timing 计算 | 例如 LP5 `6400`、LP4 `4266`，影响 memcfg/timing 周期 |
+| PHY 名称 | `--phy-name` | PHY 调整表（如 `sphy-v9r8`） | 与固件 PHY 匹配 |
+| 工程/输出 | `--project-name`、`-o/--output` | 输出头文件/产物 | `-l c` 默认 |
+| 流水线深度 | `--cpipe-depth`、`--dpipe-depth` | timing 计算/DFI | 需与 PHY/控制器配置一致 |
+| 走线长度 | `--wire-length`（默认 0，构建常用 10） | PHY timing 调整 | 单位 mm/板级参数 |
+| 时钟比 | `--omc-freq-ratio`、`--phy-freq-ratio` | orbit 字段 `omc_freq_ratio`/`phy_freq_ratio` 及 timing | 1ch 默认 1；双通道/平台按构建配置 |
+| 其他 timing 开关 | `--enable {lpddr4-byte-mode,additive-latency}`、`--meso-synchronizer`、`--pl-en`、`--min-dram-tck`、`--dram-tck` | timing 计算/校验 | `--dram-tck` 指定基础 DRAM tCK/tWCK；`--min-dram-tck` 用于最大工作频率约束 |
+| Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限钳位 1249） |
+| LP4 专有 | `--variable-trrd`、`--wdqs-ctrl-mode`、`--txsr-as-1st-ed`、`--rpste-upto`、`--wpste-upto`、`--geardown-upto` | LP4 timing entry 字段 | `rpste/wpste` 按 `up to` 判定；`--geardown-upto` 在当前 argparse 中定义为布尔开关（不是整数阈值），使用前确认代码路径 |
+| LP5 专有 | `--nt-odt-upto`、`--enhanced-nt-odt`、`--bg-mode-upto`、`--wck-always-on-from/upto`、`--wck-1to4-upto`、`--wck-hf-upto`、`--wck-pst1/2-upto`、`--rdqs-pst1/2-upto` | LP5 timing entry 字段（`nt_odt`/`bg_mode`/`wck_on`/`wck_ratio`/`wck_fm`/`wck_pst`/`rdqs_pst`） | `wck_always_on` 有效窗口为 `[upto_eff, from_eff]`（0 映射 1e6，注意与名字相反）；`wck_pst2_upto <= wck_pst1_upto`、`rdqs_pst2_upto <= rdqs_pst1_upto`；SCP 构建用 `--wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630` |
+| 仿真/校验/报告 | `--emulation`、`--check-jedec`、`--emit-report`、`--emit-container` | 仿真 PHY timing / JEDEC 检查 / `.report.txt` / `.container` | `--check-jedec` 做保守 JEDEC 下限校验；板测仍以 `--emit-report` 和实板为准 |
+| 计算字段 | `timing_param[21]`、`timing_param_derate[2]`、`dfi_timing_param[8]`、密度 arrays、`wck_ratio`/`rl` 等 | timing entry 二进制内容 | 由上述输入和 `lpddr4_config.py`/`lpddr5_config.py`/`sphy_v9r8_config.py` 计算；不建议手工改二进制，除非做底层调试并用工具重新解析验证 |
+
+### 2.2 orbit_config 半区（位于 `0x800`）
+
+#### 拓扑、容量、频率与运行时字段
+
+| 变量 / CLI | orbit 字段 / 产物 | 默认/取值 | 说明与约束 |
+|---|---|---|---|
+| `--two-channel` | `omc_channel=2`、4 组 base addr、region 地址 `/2`、prefix 408B | 关=1ch | **编译期固件属性**；替换表时必须与固件 1ch/2ch 一致；`firmware_image.py` 对 `two_channel` 不一致硬拒绝 |
+| `--orbit-default-ch {0,1}` | 1ch `omc_channel=0/1`、`base_addr`/`phy_base_addr` 选择 OMC0/OMC1 | 0 | 1ch 固件同一 FIP 可在运行时切换 OMC0/OMC1；2ch 时忽略并固定 2 |
+| `--orbit-config-density`（或 JSON `density`） | `density`、`density_code`、`chip[]` | 16（常用；未给时取 `--densities` 第一个或默认 16） | 影响 `chip[i].size` 与 geometry；`density/dq_width` 组合必须产生有效 `chip size` |
+| `--dq-width` | `dq_width`、`mrr_byte_lane`、`chip[].size` | 16 | 与 byte mode 共同决定每颗 die 容量/行地址 |
+| `--orbit-num-rank {1,2}` | `num_rank`、`chip[0..rank-1]` | 1 | 只允许 1/2；rank=2 才能使用 mixed/interleaving |
+| `--orbit-mixed {0,1}` | `mixed`、rank1 `density*2`、chip size | 0 | 仅 rank=2 生效；容量推导 rank_factor=3 |
+| `--orbit-byte-mode {0,1}` | byte mode 行地址调整（x8 时 `num_row+1`） | 0 | 硬件上应与 `--dq-width 8/16` 一致 |
+| `--orbit-rank-interleaving {0,1}` | `rank_interleaving` | 1 | 仅 rank=2 有意义 |
+| `--target-ddr-size MB` | `num_of_region`、`region_start[2]`、`region_end[2]` | 由拓扑推导；可显式覆盖 | 运行时总容量：`1024 <= MB <= min(颗粒 geometry, 32768)` 且 MB 对齐；`>2048MB` 生成两个 region（region0 `0x80000000..0xFFFFFFFF`，region1 `DRAM1_BASE..`），`<=2048MB` 只生成 region0；2ch 存储地址 `/2`；固件还会对照实际物理 geometry、编译容量上限 `TARGET_DDRSIZE` 校验 |
+| `--orbit-freq-level {0..4}` | `dram_t_ck`、`dfs_lvl_t_ck[3]`、`timingtable_size`、LP4 `lpddr4_rpre` | 0 | 选择的频率集合必须都能在 timing 半区按精确 `t_ck` 找到；JSON `dfs_lvl_t_ck` 可手工指定 DFS 列表（需与 timing entries 一致） |
+| `--orbit-lp5-freq-set` | 兼容参数 | 6000 | 已废弃/忽略，用 `--orbit-freq-level` |
+| `--orbit-reboot-with-mrw {0,1}` | `reboot_with_mrw` | 1 | 重启是否保留 MRW 设置 |
+| `--orbit-rfm-en {0,1}` | `rfm_en` | 1 | LP4/LP5 Refresh Management |
+| `--orbit-dsm-en {0,1}` | `dsm_en` | 0 | LP5 Deep Sleep Mode |
+| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT |
+| `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 值 |
+| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | CK/CS/CA 终端 |
+| `--orbit-zq-bg-mode {0,1}` | `zq_bg_mode` | 1 | LP5 ZQ background mode |
+| `--orbit-lpddr4-rpre {-1,0,1}` | `lpddr4_rpre` | -1（自动） | 仅 LP4；-1 时按 `dram_t_ck` 自动推导 |
+
+#### 训练、功耗、刷新与周期控制
+
+| 变量 / CLI | orbit 字段 | 默认 | 说明 |
+|---|---|---|---|
+| `--orbit-initial-training` | `initial_training` | 1 | 初始训练开关 |
+| `--orbit-command-bus-training` | `command_bus_training` | 1 | Command bus training |
+| `--orbit-ca-vref-training` | `ca_vref_training` | 1 | CA Vref training |
+| `--orbit-prbs-training` | `prbs_training` | 1 | PRBS training |
+| `--orbit-reboot-with-training` | `reboot_with_training` | 1 | 重启后重新训练 |
+| `--orbit-phy-vref-trn-mode` / `--orbit-phy-duty-trn-mode` | `phy_vref_trn_mode` / `phy_duty_trn_mode` | 1 / 1 | PHY Vref/Duty training 模式 |
+| `--orbit-dram-vref-trn-mode` / `--orbit-dram-duty-trn-mode` | `dram_vref_trn_mode` / `dram_duty_trn_mode` | 1 / 1 | DRAM Vref/Duty training 模式 |
+| `--orbit-init-zq-calibration` / `--orbit-zq-calibration` | `init_zq_calibration` / `zq_calibration` | 1 / 1 | 初始化/周期 ZQ 校准 |
+| `--orbit-zq-calibration-period` | `zq_calibration_period` | 160000 | 单位 us（uint32；硬件上限约 160000） |
+| `--orbit-periodic-training` / `--orbit-periodic-training-period` | `periodic_training` / `periodic_training_period` | 1 / 164000 | 周期训练；字段为 **uint16**，164000 写入二进制截断为 32928 |
+| `--orbit-temp-sensing` / `--orbit-temp-sensing-period` | `temp_sensing` / `temp_sensing_period` | 1 / 32000 | 温度传感周期 |
+| `--orbit-dynamic-power-down` / `--orbit-dynamic-power-down-threshold` | `dynamic_power_down` / `dynamic_power_down_threshold` | 1 / 65535 | 动态掉电阈值（ACLK 周期） |
+| `--orbit-dynamic-self-refresh` / `--orbit-dynamic-self-refresh-threshold` | `dynamic_self_refresh` / `dynamic_self_refresh_threshold` | 1 / 32768 | 动态自刷新阈值（16-bit 范围） |
+| `--orbit-phy-idle-cnt-th` / `--orbit-phy-low-power` | `phy_idle_cnt_th` / `phy_low_power` | 128 / 0 | PHY 空闲阈值/低功耗 |
+| `--orbit-regional-clock-gating` / `--orbit-dram-clock-gating` / `--orbit-phy-clock-gating` | `regional_clock_gating` / `dram_clock_gating` / `phy_clock_gating` | 0 / 0 / 0 | 时钟门控（当前默认禁用） |
+| `--orbit-t-refiab` / `--orbit-t-refipb` / `--orbit-t-zqcal` | `t_refiab` / `t_refipb` / `t_zqcal` | 3904000 / 488000 / 1000000 | 刷新/ZQ 周期参数（ps 量级，按结构定义） |
+
+#### 仅 JSON/GUI 额外可设置的字段
+
+`gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`；C 路径不解析 JSON 覆盖）。除上述 CLI 对应字段外，还可覆盖例如：
+
+- `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`，且每个值都存在于 timing table；未用槽位填 0）；
+- `link_err_cnt_th`、`byte_lane_inversion` 等 registry 中暴露的标量字段；
+- 数组/结构体字段（如 `chip[]`、`region_start/end`）建议不要直接在 JSON 手写：`ddr_config_init` 会跳过大部分数组类型，容量/geometry 请通过 `--target-ddr-size`/`--orbit-config-density`/`--orbit-num-rank` 等标准参数生成，保证 region 与 geometry 自洽；
+- GUI（`python3 gui.py`）提供对应控件、Load/Save JSON、Load Binary、Analyze 和 Replace Timing。
+
+## 3. 修改方式与工具链
+
+### 3.1 一次性生成（推荐）
+
+在 `/home/se/git/ddr_timingtable_gen_tool` 下使用 `gen_timing_params`：它先生成 `0x000..0x7FF` timing entries，再生成 `0x800` orbit_config，写出 4 KiB `ddr_timing_table.bin`。默认用 C 参考路径（调用 `gen_ddr_config`），加 `--orbit-config-use-python` 使用 Python 实现（两条路径在相同参数下应逐字节一致）。
+
+```bash
+cd /home/se/git/ddr_timingtable_gen_tool
+./gen_timing_params \
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width 16 \
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000 \
+  --write-lecc-upto 625 --read-lecc-upto 625 --write-odt-upto 10000 \
+  --cpipe-depth 1 --dpipe-depth 1 --omc-freq-ratio 1 --phy-freq-ratio 1 \
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630 \
+  --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 1 \
+  --target-ddr-size 4096 --orbit-freq-level 1 \
+  --orbit-config-use-python \
+  333 418 628 2500
+```
+
+### 3.2 JSON 覆盖（字段级微调）
+
+```bash
+cat > /tmp/custom_orbit.json <<'EOF'
+{
+  "dynamic_power_down_threshold": 60000,
+  "periodic_training_period": 100000
+}
+EOF
+
+./gen_timing_params \
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width 16 \
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000 \
+  --write-lecc-upto 625 --read-lecc-upto 625 --write-odt-upto 10000 \
+  --cpipe-depth 1 --dpipe-depth 1 --omc-freq-ratio 1 --phy-freq-ratio 1 \
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630 \
+  --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 1 \
+  --target-ddr-size 4096 --orbit-freq-level 1 \
+  --orbit-config-use-python --orbit-config-json /tmp/custom_orbit.json \
+  333 418 628 2500
+```
+
+注意：`periodic_training_period` 结构体字段为 uint16，100000 写入后读回为 `100000 & 0xFFFF = 34464`；这是字段宽度截断，不是解析错误。需要保持原始 ns/us 值时请确认字段位宽或改选可容纳的值/其他字段。
+
+### 3.3 SCP 构建路径（复现固件内默认表）
+
+`build/scp.mk` 调用的是 `toolchains/ddr_timingtable_gen_tool` 中的生成器（与独立仓库同源，但 `gen_ddr_config` 采用面向构建的 6 个位置参数接口）：
+
+```bash
+cd /home/se/git/arise2/toolchains/ddr_timingtable_gen_tool
+./gen_ddr_config 1 0 1 0 1 1 \
+  --density 16 --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 \
+  --target-ddr-size 4096 --clean
+# 位置参数依次为：machine_mode=1(SoC), use_release=0, ddr_type=1(LP5),
+#               two_channel=0(1ch), freq_level=1(6000), default_ch=1(OMC1)
+# 输出 ddr_config.bin（orbit_config prefix），构建脚本再与 timing_table.bin 合成 4 KiB 表
+```
+
+独立仓库的 `./gen_ddr_config` 是面向单独调试的 2 位置参数包装（`macro_ddr_type macro_two_channel`，其余用 `--density/--freq-level/--default-ch/--byte-mode/--mixed/--dq-width/--num-rank/--target-ddr-size`），`gen_timing_params` 会自动调用它。两套入口最终写入同一 `orbit_config` 布局，改动时需保持 C/Python 与两边参数一致（见 `tests/test_build_scp_parity.py`、`tests/test_c_python_parity.py`）。
+
+### 3.4 替换到 FIP/FWU_FIP/FWPK
+
+```bash
+python3 ddr_image_tool.py parse <fip.bin> --table lpddr5 --json
+python3 ddr_image_tool.py extract <fip.bin> --table lpddr5 --output /tmp/orig_lp5.bin
+python3 ddr_image_tool.py replace \
+  --input <fip.bin> --timing /tmp/new_lp5.bin --table lpddr5 \
+  --output /tmp/fip_new.bin --json --report-json /tmp/replace_report.json
+```
+
+- 替换只允许同尺寸槽位（通常 4096B）、只改目标 timing payload 字节，工具会重解析输出并验证目标范围外字节不变。
+- 默认拒绝 `input == output`（禁止原地覆盖）和覆盖已存在输出（除非 `--force`）；`--dry-run` 只校验并输出报告；no-op 默认不写输出。
+- 兼容性规则（`firmware_image.py::validate_timing_compatibility` / `_validate_runtime_topology`）：
+  - 硬拒绝：`dram_type` 不一致、`two_channel` 不一致、新表自身拓扑/容量不合法（`omc_channel` 1ch 只能 0/1、2ch 必须 2；`num_rank` 1/2；`chip size>0`；region 数与区间必须与容量/geometry 完全匹配；容量必须 MB 对齐且 `[1024, 32768]` 且不超过 geometry）；
+  - 允许的运行时变化（记入 `changes` 与 `warnings`，要求上板验证）：同一 channel 下的 `omc_channel`、`num_of_region`、`region_start/end` 以及 `density/num_rank/mixed/byte_mode/dq_width`；`periods`/`dram_t_ck`/`dfs_lvl_t_ck`/`timingtable_size` 变化也会列入 changes；
+  - `--allow-incompatible` 仅用于实验/负向测试，可将硬错误降级为警告并写入（仍不能绕过解析失败等 fatal error）；生产不要使用；
+  - FIP/FWU_FIP 含证书条目时工具会警告：直接替换不会更新签名/证书，安全启动镜像需走签名流程重新生成；`fip.bin` 替换不会自动更新 `fwu_fip.bin`。
+
+### 3.5 直接修改二进制字段（仅限调试，不推荐）
+
+若必须直接 patch 4 KiB 表：结构定义在 `arise2_omc.h`（`struct timing_param`/`struct orbit_config`），Python 侧在 `orbit_config.py`；`orbit_config` 从 0x800 开始，字段偏移随 DRAM 类型和 1ch/2ch 变化（1ch prefix 360B vs 2ch 408B）。直接修改容易破坏：
+- `chip[]` geometry 与 `region_start/end`/`capacity` 的一致性；
+- `dram_t_ck`/`dfs_lvl_t_ck` 与 timing entries 的精确 `t_ck` 匹配；
+- 字段位宽（例如 uint16 截断）；
+- 没有 CRC/签名保护的 v1 表格式下，错误表可能导致 SCP 拒绝启动（当前 chip 平台安全停机并等待 BL2 20s 超时，可用 J-Link fastboot 恢复）。
+修改后必须用 `ddr_image_tool.py parse`、`firmware_image.py` 校验，并优先在目标板验证；不要手工修改 FIP 的证书/其他 entry。
+
+## 4. 示例与预期结果（均已在本机工具上执行验证）
+
+以下命令均可在 `/home/se/git/ddr_timingtable_gen_tool` 根目录执行；`ddr_timing_table.bin` 是工具输出文件（gitignored）。
+
+### 示例 1：1ch LP5 4GB OMC1（6000MT/s 档，4 个频率点）
+
+命令同 3.1。预期 `ddr_image_tool.py parse ddr_timing_table.bin` 输出：
+
+```text
+file_size: 4096
+container_kind: timing_table
+dram_type: lpddr5  two_channel: False  orbit_available: True
+periods: 333 418 628 2500  timing_entries: 4
+orbit: omc_channel=1 density=16 num_rank=1 dq_width=16 num_of_region=2
+       region_start=[2147483648, 36507222016]
+       region_end=[4294967295, 38654705663]
+```
+
+解释：`periods 333/418/628/2500` 是 LP5 tWCK；`--orbit-freq-level 1` 对应 `dram_t_ck=1332`（6000 档）与 DFS `[1672,2512,5000]`；`--target-ddr-size 4096` → 两个 region：低区 `0x80000000..0xFFFFFFFF`（2GB）+ 高区 `0x880000000..0x8FFFFFFFF`（2GB）；`--orbit-default-ch 1` → `omc_channel=1`（OMC1）。
+
+### 示例 2：仅修改容量/OMC（同一 1ch 固件）
+
+把示例 1 的参数只改为 `--orbit-default-ch 0 --target-ddr-size 2048`（其余参数完全相同）：
+
+```bash
+./gen_timing_params \
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width 16 \
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000 \
+  --write-lecc-upto 625 --read-lecc-upto 625 --write-odt-upto 10000 \
+  --cpipe-depth 1 --dpipe-depth 1 --omc-freq-ratio 1 --phy-freq-ratio 1 \
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630 \
+  --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 0 \
+  --target-ddr-size 2048 --orbit-freq-level 1 --orbit-config-use-python \
+  333 418 628 2500
+python3 ddr_image_tool.py parse ddr_timing_table.bin
+```
+
+预期输出中的 orbit 行为：
+
+```text
+orbit: omc_channel=0 density=16 num_rank=1 dq_width=16 num_of_region=1
+       region_start=[2147483648, 0] region_end=[4294967295, 0]
+```
+
+说明：容量从 4GB 降到 2GB 时由 `num_of_region=2` 变为 1，高区清零；`omc_channel` 从 1 变为 0；timing 半区保持同一组 6000MT/s 时序。该表可直接替换进支持运行时容量/OMC 的 1ch FIP（替换报告产生 `runtime topology change ...; board validation required` 警告，但无 compatibility error）；1GB 表同理可生成，但固定 512MB GPU 窗口导致 4K 桌面不可用是已知限制（见 `runtime-ddr-config-changes.md`）。
+
+### 示例 3：修改频率档位/DFS（3200MT/s 低速档）
+
+```bash
+./gen_timing_params \
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width 16 \
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000 \
+  --write-lecc-upto 625 --read-lecc-upto 625 --write-odt-upto 10000 \
+  --cpipe-depth 1 --dpipe-depth 1 --omc-freq-ratio 1 --phy-freq-ratio 1 \
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630 \
+  --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 1 \
+  --target-ddr-size 4096 --orbit-freq-level 4 --orbit-config-use-python \
+  628 2500
+python3 ddr_image_tool.py parse ddr_timing_table.bin --json
+```
+
+预期关键字段：
+
+```json
+{
+  "periods": "628 2500",
+  "orbit": {
+    "dram_t_ck": 2512,
+    "dfs_lvl_t_ck": [5000, 0, 0],
+    "timingtable_size": 2
+  }
+}
+```
+
+注意 `628` tWCK 在 `wck_1to4_upto=630` 下按 4:1 转为内部 `tCK=2512`；`2500` 按 2:1 转为 5000。修改频率时务必同时调整 `periods` 与 `--orbit-freq-level`，保证 orbit 的 `dram_t_ck`/`dfs_lvl_t_ck` 能在 timing 半区找到精确匹配项。
+
+### 示例 4：修改特定时序阈值/LP5 特征（例如关闭 link ECC）
+
+将示例 3（或 6000 档）中的 `--read-lecc-upto 625 --write-lecc-upto 625` 改为 `0`（即所有 period 都不启用 link ECC/LECC）：
+
+```bash
+./gen_timing_params \
+  --dram-type lpddr5 --phy-name sphy-v9r8 --speed-bin 6400 --dq-width 16 \
+  --wire-length 10 --read-dbi-upto 10000 --write-dbi-upto 10000 \
+  --read-lecc-upto 0 --write-lecc-upto 0 --write-odt-upto 10000 \
+  --cpipe-depth 1 --dpipe-depth 1 --omc-freq-ratio 1 --phy-freq-ratio 1 \
+  --wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630 \
+  --orbit-config-density 16 --orbit-num-rank 1 --orbit-default-ch 1 \
+  --target-ddr-size 4096 --orbit-freq-level 1 --orbit-config-use-python \
+  333 418 628 2500
+python3 ddr_image_tool.py parse ddr_timing_table.bin --json
+```
+
+解析 JSON 中 LP5 timing entry 的 `read_link_parity`/`write_link_parity` 为 `0`（默认 `625` 下为 `1`），`read_dbi`/`write_dbi` 按规则重算；也可用 `--emit-report` 查看 `timing_report` 中的 `read_lecc`/`write_lecc`。阈值/特性开关会改变 training/时序语义，必须通过 `--check-jedec`、工具自测和实板启动验证。
+
+### 示例 5：JSON 覆盖字段（含字段位宽验证）
+
+按 3.2 生成后，解析 JSON 中可看到：
+
+```text
+dynamic_power_down_threshold: 60000
+periodic_training_period: 34464   # 100000 写入 uint16 后的截断值
+```
+
+若只需修改 CLI 已暴露的字段，可直接加参数，例如 `--orbit-phy-odt 4 --orbit-rfm-en 0`，不必写 JSON。
+
+### 示例 6：替换进 FIP 并查看兼容性报告
+
+以 ACPI/EDK2 1ch 4GB FIP（`/tmp/opencode/arise_rt_out/bin/fip.bin`，MD5 `12d0cc4db2be0edb3752b66ed5c2f04b`，`scp-timing` 是包含 LP4/LP5 表的 FWPK）为例，先重跑示例 2 生成 1ch 2GB OMC0 的 `ddr_timing_table.bin`（或使用已保存的同类表），再替换 LP5 表：
+
+```bash
+python3 ddr_image_tool.py replace \
+  --input /tmp/opencode/arise_rt_out/bin/fip.bin \
+  --timing ddr_timing_table.bin --table lpddr5 \
+  --output /tmp/fip_1ch_2gb_omc0.bin \
+  --dry-run --json --report-json /tmp/fip_1ch_2gb_omc0_report.json
+```
+
+预期报告关键内容：
+
+```text
+compatibility.errors = []
+compatibility.warnings = [
+  "runtime topology change omc_channel: 1 -> 0; board validation required",
+  "runtime topology change num_of_region: 2 -> 1; board validation required",
+  "runtime topology change region_start: ...; board validation required",
+  "runtime topology change region_end: ...; board validation required"
+]
+output.verified_unchanged_outside_target = true
+warnings = [ ...FIP certificate 未重签提示... ]
+```
+
+该报告说明：工具已校验新表自身 topology/capacity 合法、类型/channel 未变、目标槽位其余字节未动；运行时容量/OMC 变化是**允许但必须上板验证**的改动，不能只凭替换成功就认为所有固件/内存布局已适配。替换真实文件时去掉 `--dry-run`（目标文件不能与输入相同，已存在目标需 `--force`），然后按目标平台刷写流程验证启动、SCP/AP 日志与内存压测；安全启动镜像还需重新签名证书。
+
+## 5. 修改前自检清单
+
+1. **类型/channel**：新表 `dram_type` 与 `two_channel` 必须与目标固件一致；跨类型/跨 channel 需重编整包固件，不是改表能解决的。
+2. **容量**：`1024 <= target_MB <= min(geometry_MB, 32768, 固件 TARGET_DDRSIZE)`；必须 MB 对齐；`region` 必须由生成器按规则生成，不要手写不一致的 region。
+3. **频率**：`periods` 转换后的 `t_ck` 必须精确包含 `dram_t_ck` 与所有非零 `dfs_lvl_t_ck`；`timingtable_size` 1..4；LP5 wck 1:4/2:1 与 `wck_1to4_upto` 对齐。
+4. **1ch OMC**：1ch 允许 `omc_channel=0/1`，2ch 必须 `2`；1ch OMC1 运行时还必须依赖固件支持运行时 OMC 路由（CMN/hash/remap/OMC reset 等，见 `runtime-ddr-config-changes.md`）。
+5. **工具校验**：替换前 `ddr_image_tool.py replace --dry-run --json`，确认 `success=true`、无 `compatibility.errors`、`output.verified_unchanged_outside_target=true`；新表先用 `parse` 检查 orbit/timing entries。
+6. **固件与板测**：替换后检查 SCP `[DDR_RT] table accepted: ...` / 非法表拒绝安全停机；AP/内核 MemTotal、`/proc/iomem`、boot0/1 MD5；1GB 4K 桌面不可用属于已知限制，≥2GB 需真实桌面截图/挂起检查（见 `arise2-soc-ddr-layout` skill 的矩阵脚本）。
+7. **签名**：含安全启动证书的 FIP/FWU_FIP 直接替换不会更新签名/证书，必须走签名流程。
