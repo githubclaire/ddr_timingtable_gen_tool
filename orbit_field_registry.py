@@ -67,7 +67,11 @@ FIELDS: List[OrbitField] = [
                help="CA ODT enable"),
     OrbitField("phy_odt", "--orbit-phy-odt", "orbit-phy-odt",
                default=5,
-               help="PHY ODT value"),
+               help="PHY ODT 3-bit code (0..7; SPHY ZQ_CON6 DS0/DS1_TERM; RZQ/N)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="SPHY-V9R8 ZQ_CON6.DS0/DS1_TERM 3-bit (0..7); "
+                         "register code N = RZQ/N (RZQ=240 ohm); "
+                         "SoC chip board override may replace table value"),
     OrbitField("otd_ck", "--orbit-otd-ck", "orbit-otd-ck",
                default=1, choices=(0, 1),
                help="CK ODT termination"),
@@ -189,6 +193,39 @@ def register_argparse(parser, group=None):
         if f.choices is not None:
             kwargs["choices"] = list(f.choices)
         target.add_argument(f.cli_flag, **kwargs)
+
+
+def validate_orbit_values(values):
+    """Validate scalar orbit_config values against registry choices/ranges.
+
+    ``values`` maps canonical orbit_config field names to values (int/str).
+    Returns a list of human-readable error strings (empty when valid).
+    Used by ddr_config_init / gen_timing_params so CLI, JSON and Web API
+    reject out-of-range values instead of silently truncating them.
+    """
+    errors = []
+    by_name = {f.name: f for f in FIELDS}
+    for name, raw in (values or {}).items():
+        f = by_name.get(name)
+        if f is None or raw is None:
+            continue
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            errors.append("%s=%r is not an integer" % (name, raw))
+            continue
+        if f.choices is not None and val not in f.choices:
+            errors.append("%s=%d not in allowed values %r" % (name, val, tuple(f.choices)))
+            continue
+        if f.jedec_min is not None and val < f.jedec_min:
+            errors.append("%s=%d below minimum %d%s" % (
+                name, val, f.jedec_min,
+                (" (%s)" % f.jedec_ref) if f.jedec_ref else ""))
+        if f.jedec_max is not None and val > f.jedec_max:
+            errors.append("%s=%d above maximum %d%s" % (
+                name, val, f.jedec_max,
+                (" (%s)" % f.jedec_ref) if f.jedec_ref else ""))
+    return errors
 
 
 def json_override_from_params(params, is_checked=None, to_int=None):

@@ -818,6 +818,23 @@ def parse_args():
         print("[Info] write-odt-upto({}) value is overrided as 1250 following the limitation of the LPDDR4 SDRAM.".format(args.write_odt_upto))
         args.write_odt_upto = 1249
 
+    # Validate orbit_config scalar choices/ranges from the field registry.
+    # This catches CLI/config values early (including paths that use the C
+    # reference generator) and rejects values such as phy_odt outside 0..7.
+    try:
+        from orbit_field_registry import (FIELDS as _ORBIT_FIELDS,
+                                          validate_orbit_values as _validate_orbit)
+        _orbit_values = {}
+        for _f in _ORBIT_FIELDS:
+            _attr = _f.cli_flag.lstrip('-').replace('-', '_')
+            if hasattr(args, _attr):
+                _orbit_values[_f.name] = getattr(args, _attr)
+        _orbit_errors = _validate_orbit(_orbit_values)
+        if _orbit_errors:
+            parser.error('orbit_config validation failed: ' + '; '.join(_orbit_errors))
+    except ImportError:
+        pass
+
     return args
 
 type_arr = [
@@ -1057,6 +1074,14 @@ def generate_orbit_config_bin(args):
                 json_overrides = json.load(f)
                 # Convert keys to match struct field names (same as JSON keys)
                 overrides.update(json_overrides)
+        try:
+            from orbit_field_registry import validate_orbit_values as _validate_orbit
+            _orbit_errors = _validate_orbit(overrides)
+            if _orbit_errors:
+                sys.exit('orbit_config validation failed:\n  - ' +
+                         '\n  - '.join(_orbit_errors))
+        except ImportError:
+            pass
         
         # Convert dram_type string to match Python expectation
         dram_type = args.dram_type  # 'lpddr4' or 'lpddr5'

@@ -119,6 +119,20 @@ Main sections/cards:
 - Loading JSON or analyzing a binary supplies canonical ps values;
   `ensureTimingUnitPs()` switches the display back to ps first so incoming ps
   values are never misinterpreted as MT/s.
+- Training/ODT/MR validation and help:
+  - `orbit-phy-odt` is constrained to 0..7 (3-bit PHY ODT code); all numeric
+    fields are validated on blur and again on Generate (`validateTimingRanges`,
+    including collapsed cards), with field-level error messages created by
+    `ensureFieldErrorSpans()`. Backend validation lives in
+    `orbit_field_registry.validate_orbit_values()` + `ddr_config_init()` +
+    `gen_timing_params` (CLI/config/JSON overrides).
+  - `applyTrainingConstraints()` mirrors firmware main-tCK gates for
+    `command_bus_training` / `ca_vref_training` (LP4 469..938 ps; LP5 tWCK
+    <=363 ps), warning on `initial_training=0`; it auto-disables/clears
+    ineligible checkboxes and restores user intent when main tCK becomes valid.
+  - Field tooltips, the PHY ODT help panel and the `Field Guide` modal
+    (`#mrOdtGuide`) list ODT/MR definitions (MR17/MR11/MR22/MR3/MR18/MR10,
+    ZQ_CON6 DS0/1_TERM etc.). Full details: `docs/training-odt-constraints.md`.
 - Frequency selection cannot be arbitrary: `freq_plan.py` and the matching
   frontend validation enforce supported points, exact Periods conversion,
   Main/DFS ordering/continuity/uniqueness and maximum 4 active points.

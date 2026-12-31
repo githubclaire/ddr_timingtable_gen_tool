@@ -320,6 +320,8 @@ else:
 
 ### 4.2 Frequency Plan
 
+> Training / ODT / MR 约束（主频门控、PHY ODT 0..7、OTD/MR 映射与板级覆盖、未知板型调试、MR 开放设计）见 [training-odt-constraints.md](training-odt-constraints.md)。当前 GUI 已对 `orbit-phy-odt` 等 ODT/MR 相关数值字段做范围校验（超范围报错），CBT/CA Vref 会随主频门控自动禁用/清零。
+
 | GUI 参数 | CLI / JSON | 影响 | 约束 |
 |---|---|---|---|
 | Main Frequency（界面 MT/s/Gbps；内部 tCK `dram-tck`） | CLI `--dram-tck`（ps）/ JSON `dram_t_ck`（ps） | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |

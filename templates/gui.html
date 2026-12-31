@@ -346,6 +346,10 @@
         .toggle-switch input:checked + .toggle-slider::before {
             transform: translateX(16px);
         }
+        .toggle-switch input:disabled + .toggle-slider {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
         .toggle-switch input:focus + .toggle-slider {
             box-shadow: 0 0 0 2px var(--primary-light);
         }
@@ -860,7 +864,7 @@
                                 Enter a tWCK/tCK period (ps) to see the equivalent DDR data rate (MT/s, Gbps) below each field, or switch to MT/s to enter the data rate directly. For LP5 the WCK ratio and internal tCK are handled automatically; an <code>upto</code> threshold in MT/s enables the feature at data rates &ge; that value.
                             </div>
                             <div class="field field-unit">
-                                <label title="Max tCK/tWCK period to enable write ODT. Unit toggle ps / MT/s uses 2,000,000 / ps conversion (DDR data rate). LP4 capped at 1249ps. Range: LP4 0-1249, LP5 0-10000ps">Write ODT <span class="param-name">(write-odt-upto)</span>
+                                <label title="Per-period write ODT enable threshold (not an impedance code): active when period &lt;= write-odt-upto. Range: LP4 0-1249ps, LP5 0-10000ps. When active, MR11 OP[2:0] DQ_ODT = LP4 code 3 (RZQ/3=80Ω) or LP5 code 5 (RZQ/5=48Ω) from mr_config.h. Unit toggle ps / MT/s uses 2,000,000 / ps (DDR data rate).">Write ODT <span class="param-name">(write-odt-upto)</span>
                                     <span class="help-icon" onclick="toggleHelp(event, 'help-write-odt')">?</span>
                                 </label>
                                 <input type="number" name="write-odt-upto" value="1249" step="1" min="0" max="1249">
@@ -869,9 +873,9 @@
                                 <div class="range-bar"><div class="range-bar-fill"></div></div>
                                 <span class="field-error-msg"></span>
                             </div>
-                            <div class="help-text" id="help-write-odt">On-die termination for write operations. Enable at higher frequencies to improve signal integrity. LP4 spec caps this at 1249ps; LP5 allows up to 10000ps.</div>
+                            <div class="help-text" id="help-write-odt"><strong>write-odt-upto (threshold, ps):</strong> enables the timing-entry <code>write_odt</code> flag when <code>period &lt;= threshold</code> (higher frequencies). Range: LP4 0..1249ps, LP5 0..10000ps. This is not the ODT impedance value: when enabled, firmware writes MR11 OP[2:0] DQ_ODT using compile-time <code>mr_config.h</code> constants (LP4 <code>LPDDR4_DQ_ODT=3</code> = 80Ω; LP5 <code>LPDDR5_DQ_ODT=5</code> = 48Ω; RZQ=240Ω, code N=RZQ/N).</div>
                             <div class="field field-unit">
-                                <label title="Max tCK/tWCK (ps) to enable read DBI. Range: 0-10000ps">Read DBI <span class="param-name">(read-dbi-upto)</span></label>
+                                <label title="Threshold in ps (0-10000): enable read DBI when period &lt;= threshold; sets MR3 OP[6] (LP5/LP4) and timing entry read_dbi.">Read DBI <span class="param-name">(read-dbi-upto)</span></label>
                                 <input type="number" name="read-dbi-upto" value="10000" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="read-dbi-upto-readout"></span>
@@ -879,7 +883,7 @@
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit">
-                                <label title="Max tCK/tWCK (ps) to enable write DBI. Range: 0-10000ps">Write DBI <span class="param-name">(write-dbi-upto)</span></label>
+                                <label title="Threshold in ps (0-10000): enable write DBI when period &lt;= threshold; sets MR3 OP[7] (LP5/LP4) and timing entry write_dbi.">Write DBI <span class="param-name">(write-dbi-upto)</span></label>
                                 <input type="number" name="write-dbi-upto" value="10000" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="write-dbi-upto-readout"></span>
@@ -887,14 +891,14 @@
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lpddr5-only">
-                                <label title="Max tWCK (ps) to enable read link ECC (LPDDR5 only). Range: 0-10000ps">Read LECC <span class="param-name">(read-lecc-upto)</span></label>
+                                <label title="LP5 only; threshold in ps (0-10000), strict condition period &lt; threshold: sets MR22 OP[6] RECC (read link ECC) and timing entry read_link_parity.">Read LECC <span class="param-name">(read-lecc-upto)</span></label>
                                 <input type="number" name="read-lecc-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="read-lecc-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lpddr5-only">
-                                <label title="Max tWCK (ps) to enable write link ECC (LPDDR5 only). Range: 0-10000ps">Write LECC <span class="param-name">(write-lecc-upto)</span></label>
+                                <label title="LP5 only; threshold in ps (0-10000), strict condition period &lt; threshold: sets MR22 OP[4] WECC (write link ECC) and timing entry write_link_parity.">Write LECC <span class="param-name">(write-lecc-upto)</span></label>
                                 <input type="number" name="write-lecc-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="write-lecc-upto-readout"></span>
@@ -978,7 +982,7 @@
                                 <span class="dual-readout" id="min-dram-tck-readout"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to enable WCK 1:4 mode. Must keep 314/333/357/364/418/556/628 on the 4:1 side and 2500 on the 2:1 side for the supported LP5 points. Range: 0-10000ps">WCK 1:4 <span class="param-name">(wck-1to4-upto)</span></label>
+                                <label title="Threshold in ps (0-10000): ratio=4 if period &lt;= threshold else ratio=2. Sets timing entry wck_ratio and PHY mode; MR18 OP[7] CKR=1 when ratio=2. Must map supported points exactly (314..628 -> 4, 2500 -> 2).">WCK 1:4 <span class="param-name">(wck-1to4-upto)</span></label>
                                 <input type="number" name="wck-1to4-upto" value="630" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-1to4-upto-readout"></span>
@@ -1147,20 +1151,32 @@
                             <span class="arrow">&#9654;</span>
                         </div>
                         <div class="card-body two-col collapsed">
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-initial-training" checked><span class="toggle-slider"></span></label><label>Initial Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="command-bus-training" checked><span class="toggle-slider"></span></label><label>Command Bus Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="ca-vref-training" checked><span class="toggle-slider"></span></label><label>CA Vref Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="prbs-training" checked><span class="toggle-slider"></span></label><label>PRBS Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="reboot-with-training" checked><span class="toggle-slider"></span></label><label>Reboot with Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-vref-trn-mode" checked><span class="toggle-slider"></span></label><label>PHY Vref Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-duty-trn-mode" checked><span class="toggle-slider"></span></label><label>PHY Duty Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-vref-trn-mode" checked><span class="toggle-slider"></span></label><label>DRAM Vref Training</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-duty-trn-mode" checked><span class="toggle-slider"></span></label><label>DRAM Duty Training</label></div>
-                            <div class="field"><label title="PHY ODT value; firmware board code may override at runtime">PHY ODT</label><input type="number" name="orbit-phy-odt" value="5" min="0" max="15"></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ck" checked><span class="toggle-slider"></span></label><label>OTD CK</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label>OTD CS</label></div>
-                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ca" checked><span class="toggle-slider"></span></label><label>OTD CA</label></div>
-                            <div class="field checkbox lp5-field"><label class="toggle-switch"><input type="checkbox" name="orbit-zq-bg-mode" checked><span class="toggle-slider"></span></label><label>ZQ Background Mode (LP5)</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-initial-training" checked><span class="toggle-slider"></span></label><label title="Master switch for main-frequency phy_training(). Keep 1 on real silicon; 0 skips main training and is only for SPHY_V9R8_EMUL=1/emulation (not a safe ‘disable all training’ switch)">Initial Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="command-bus-training" checked><span class="toggle-slider"></span></label><label title="Command Bus Training enable (CBT/FSP path; LP5 MR16/MR18, LP4 MR12). Effective only when initial_training=1 and the main-frequency gate passes: LP4 tCK 469..938 ps or LP5 tWCK &lt;= 363 ps; firmware auto-clears it to 0 otherwise (LP5 5500/364ps and slower are gated out).">Command Bus Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="ca-vref-training" checked><span class="toggle-slider"></span></label><label title="CA Vref training sweep inside CBT (MR12 CA Vref). Requires initial_training=1 and command_bus_training=1, and uses the same main-frequency gate; firmware auto-clears both on ineligible main frequencies.">CA Vref Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="prbs-training" checked><span class="toggle-slider"></span></label><label title="PRBS read/write offset measurement and merge into stored training results. Firmware temporarily forces this to 0 on the 800M/wck_on tier during all-level training; 0 clears prbs_result and uses HW training results (documented rock-stable path).">PRBS Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="reboot-with-training" checked><span class="toggle-slider"></span></label><label title="Affects only warm/S3 reboot path (cfg-&gt;reboot=1): 1 retrains DFS levels; 0 replays stored train_result when available (falls back to training if SRAM lost/table changed). Cold boot always trains all levels.">Reboot with Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-vref-trn-mode" checked><span class="toggle-slider"></span></label><label title="PHY DQ/DQS Vref sweep (sphy_v9r8_phy_vref_training); also gates per-level Vref restore and reboot Vref replay. 1 default; 0 disables training/replay and may hurt DFS stability.">PHY Vref Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="PHY RX offset/duty training (sphy_v9r8_phyrx_offset_training). 1 default; temporary forced 0 on 800M/wck_on DFS tier during all-level training.">PHY Duty Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-vref-trn-mode" checked><span class="toggle-slider"></span></label><label title="DRAM DQ Vref training (MR14/15) and trained-value FSP update. When 0, DFS writes static MR14/15 on every switch; on 800M/wck_on tier MR14/15 stays static regardless.">DRAM Vref Training</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: DRAM DCM duty training (MR30). Ignored on LPDDR4; temporary forced 0 on 800M/wck_on tier during all-level training.">DRAM Duty Training</label></div>
+                            <div class="field">
+                                <label title="PHY ODT code 0..7 (3-bit SPHY-V9R8 ZQ_CON6 DS0/DS1_TERM); SoC chip firmware may override by board type, GPU uses table value">PHY ODT <span class="param-name">(orbit-phy-odt, 0..7)</span>
+                                    <span class="help-icon" onclick="toggleHelp(event, 'help-phy-odt')">?</span>
+                                </label>
+                                <input type="number" name="orbit-phy-odt" value="5" min="0" max="7" step="1">
+                                <span class="field-error-msg"></span>
+                            </div>
+                            <div class="help-text" id="help-phy-odt"><strong>PHY ODT (0..7, 3-bit code):</strong> written to SPHY-V9R8 <code>zq_con6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and the DVFS0/1 copies. RZQ=240Ω; code N = RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec). SoC chip firmware overrides by board type before orbit_init (20A3=6, Laptop=7, PMIC/21A/24A/unknown=5); GPU mode uses the timing-table value (DDR6400 tuned default 6, must match MR17 SOC_ODT=6).</div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ck" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[3] (ODTD CK, CK ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTE_CK (MR22 OP[3]) and ignores this field. SoC chip board type may override at runtime.">OTD CK</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[4] (ODTD CS, CS ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTE_CS (MR22 OP[4]) and ignores this field. SoC chip board type may override at runtime.">OTD CS</label></div>
+                            <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ca" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[5] (ODTD CA, CA ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTD_CA (MR22 OP[5]) and ignores this field. SoC chip board type may override at runtime.">OTD CA</label></div>
+                            <div class="field checkbox lp5-field"><label class="toggle-switch"><input type="checkbox" name="orbit-zq-bg-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 MR28: 1=background ZQ calibration mode (default), 0=normal ZQ mode.">ZQ Background Mode (LP5)</label></div>
+                            <div class="status warning" id="trainingGateNotice" style="display:none;grid-column:1/-1;"></div>
+                            <div style="grid-column:1/-1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
+                                <strong>Training / ODT notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). PHY ODT is range-limited to 0..7 and may be overridden by SoC board type at runtime; GPU uses the table value.
+                                <a href="./docs/training-odt-constraints.md" target="_blank" rel="noopener">Training/ODT &amp; MR definitions &rarr;</a>
+                            </div>
                         </div>
                     </div>
 
@@ -1187,7 +1203,7 @@
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="orbit-ca-odt" checked><span class="toggle-slider"></span></label>
-                                <label>CA ODT</label>
+                                <label title="0/1. Enable DRAM CA receiver ODT: MR11 OP[6:4] = LPDDR4_CA_ODT/LPDDR5_CA_ODT = 2 (RZQ/2 = 120Ω) when 1; 0 disables. The ODT code itself is a compile-time mr_config.h constant, not editable in timing table.">CA ODT</label>
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="init-zq-calibration" checked><span class="toggle-slider"></span></label>
@@ -1199,15 +1215,15 @@
                             </div>
                             <div class="field" id="zq-calibration-period-field">
                                 <label>ZQ Calibration Period</label>
-                                <input type="number" name="zq-calibration-period" value="160000" min="1" max="10000000">
+                                <input type="number" name="zq-calibration-period" value="160000" min="1000" max="10000000">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="periodic-training" id="periodic-training-cb" onchange="togglePeriodicTraining()" checked><span class="toggle-slider"></span></label>
-                                <label>Periodic Training</label>
+                                <label title="Periodic training enable. PHY scheduler path is frequency-gated (LP5 tWCK<938/dvfs>=2; LP4 tCK<938/dvfs>=3); OMC/DFI path requires use_dfi_train_if=1 (default 0, not exposed).">Periodic Training</label>
                             </div>
                             <div class="field" id="periodic-training-period-field">
-                                <label>Periodic Training Period</label>
-                                <input type="number" name="periodic-training-period" value="164000" min="1" max="10000000">
+                                <label title="Periodic training interval in us. Stored as uint16 in orbit_config: values above 65535 truncate. Source default 164000 is stored as 32928. Range 1000..10000000 in the form; actual register uses the low 16 bits.">Periodic Training Period</label>
+                                <input type="number" name="periodic-training-period" value="164000" min="1000" max="10000000">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="temp-sensing" id="temp-sensing-cb" onchange="toggleTempSensing()" checked><span class="toggle-slider"></span></label>
@@ -1215,7 +1231,7 @@
                             </div>
                             <div class="field" id="temp-sensing-period-field">
                                 <label>Temp Sensing Period</label>
-                                <input type="number" name="temp-sensing-period" value="32000" min="1" max="10000000">
+                                <input type="number" name="temp-sensing-period" value="32000" min="1000" max="10000000">
                             </div>
                             <div class="field"><label>t_refiab</label><input type="number" name="t-refiab" value="3904000" min="100000" max="10000000"></div>
                             <div class="field"><label>t_refipb</label><input type="number" name="t-refipb" value="488000" min="50000" max="10000000"></div>
@@ -1238,14 +1254,14 @@
                                 <input type="number" name="wdqs-ctrl-mode" value="1" min="0" max="3">
                             </div>
                             <div class="field field-unit lp4-field">
-                                <label title="Max tCK (ps) to enable extended read post-amble. Range: 0-10000ps">RPSTE <span class="param-name">(rpste-upto)</span></label>
+                                <label title="LP4 threshold in ps (0-10000): sets timing entry rpste and MR1 OP[7] RPST (read post-amble type) when period &lt;= threshold.">RPSTE <span class="param-name">(rpste-upto)</span></label>
                                 <input type="number" name="rpste-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rpste-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp4-field">
-                                <label title="Max tCK (ps) to enable extended write post-amble. Range: 0-10000ps">WPSTE <span class="param-name">(wpste-upto)</span></label>
+                                <label title="LP4 threshold in ps (0-10000): sets timing entry wpste when period &lt;= threshold. MR3 WPST is compile-time LPDDR4_WPST=0, not a variable MR code.">WPSTE <span class="param-name">(wpste-upto)</span></label>
                                 <input type="number" name="wpste-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wpste-upto-readout"></span>
@@ -1262,63 +1278,63 @@
 
                             <!-- LP5 fields -->
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Upper tWCK bound for WCK always-on (0 = unbounded). Effective range is [upto, from].">WCK Always-On From / Upper <span class="param-name">(wck-always-on-from)</span></label>
+                                <label title="Upper tWCK bound for WCK always-on (0 = unbounded 1e6 ps). Window is [wck-always-on-upto, wck-always-on-from]; sets timing entry wck_on and MR18 OP[4] WCK_ON.">WCK Always-On From / Upper <span class="param-name">(wck-always-on-from)</span></label>
                                 <input type="number" name="wck-always-on-from" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-always-on-from-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Lower tWCK bound for WCK always-on (0 = unbounded). Effective range is [upto, from].">WCK Always-On Upto / Lower <span class="param-name">(wck-always-on-upto)</span></label>
+                                <label title="Lower tWCK bound for WCK always-on (0 = unbounded 1e6 ps). Window is [wck-always-on-upto, wck-always-on-from]; sets timing entry wck_on and MR18 OP[4] WCK_ON.">WCK Always-On Upto / Lower <span class="param-name">(wck-always-on-upto)</span></label>
                                 <input type="number" name="wck-always-on-upto" value="630" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-always-on-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to enable NT-ODT. Range: 0-10000ps">NT-ODT <span class="param-name">(nt-odt-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): enable NT-ODT when tWCK &lt;= threshold; timing entry nt_odt=1, MR11 OP[3] NT_ODT_EN=1, MR41 OP[7:5] NT_DQ_ODT=3 (RZQ/3=80Ω).">NT-ODT <span class="param-name">(nt-odt-upto)</span></label>
                                 <input type="number" name="nt-odt-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="nt-odt-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to enable bank-group mode. Range: 0-10000ps">BG Mode <span class="param-name">(bg-mode-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): timing entry bank_mode selects 16-bank vs bank-group mode; written to MR3 OP[3] (bank_mode) per period.">BG Mode <span class="param-name">(bg-mode-upto)</span></label>
                                 <input type="number" name="bg-mode-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="bg-mode-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to enable WCK high-frequency mode. Range: 0-10000ps">WCK HF <span class="param-name">(wck-hf-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): sets timing entry wck_fm, written to MR18 OP[3] WCK_FM per period.">WCK HF <span class="param-name">(wck-hf-upto)</span></label>
                                 <input type="number" name="wck-hf-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-hf-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to set WCK PST as 4.5*tWCK. Range: 0-10000ps">WCK PST1 <span class="param-name">(wck-pst1-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): selects WCK postamble mode 4.5*tWCK (MR10 WCK_PST field via timing entry wck_pst); must be &gt;= wck-pst2-upto.">WCK PST1 <span class="param-name">(wck-pst1-upto)</span></label>
                                 <input type="number" name="wck-pst1-upto" value="1250" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-pst1-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to set WCK PST as 6.5*tWCK. Range: 0-10000ps">WCK PST2 <span class="param-name">(wck-pst2-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): selects WCK postamble mode 6.5*tWCK; must be &lt;= wck-pst1-upto.">WCK PST2 <span class="param-name">(wck-pst2-upto)</span></label>
                                 <input type="number" name="wck-pst2-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-pst2-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to set RDQS PST as 2.5*tWCK. Range: 0-10000ps">RDQS PST1 <span class="param-name">(rdqs-pst1-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): sets RDQS postamble/preamble mode fields in MR10 via timing entry rdqs_pst/rdqs_pre; must be &gt;= rdqs-pst2-upto.">RDQS PST1 <span class="param-name">(rdqs-pst1-upto)</span></label>
                                 <input type="number" name="rdqs-pst1-upto" value="1250" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rdqs-pst1-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to set RDQS PST as 4.5*tWCK. Range: 0-10000ps">RDQS PST2 <span class="param-name">(rdqs-pst2-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000): sets RDQS postamble 4.5*tWCK; must be &lt;= rdqs-pst1-upto.">RDQS PST2 <span class="param-name">(rdqs-pst2-upto)</span></label>
                                 <input type="number" name="rdqs-pst2-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rdqs-pst2-upto-readout"></span>
@@ -1326,7 +1342,7 @@
                             </div>
                             <div class="field checkbox lp5-field" style="display:none;">
                                 <label class="toggle-switch"><input type="checkbox" name="enhanced-nt-odt"><span class="toggle-slider"></span></label>
-                                <label>Enhanced NT-ODT</label>
+                                <label title="LPDDR5 only: timing parameter LPDDR5_ENHANCED_NT_ODT (MR0 OP[0] capability). Must match the DRAM spec; the runtime MR0 check in orbit_init.c is currently commented out, so mismatch is not rejected by firmware.">Enhanced NT-ODT</label>
                             </div>
                         </div>
                     </div>
@@ -1515,6 +1531,30 @@
                 <p style="margin-top:6px;"><strong>WCK Always-On</strong> matches the SCP toolchain:
                    enabled when <code>upto &le; period &le; from</code>, with <code>0</code> meaning unbounded.
                    For the build default <code>from=0, upto=630</code>, it is enabled for periods &ge; 630 ps.</p>
+            </div>
+            <div class="guide-section" id="mrOdtGuide">
+                <h3>Training, ODT &amp; MR Register Definitions</h3>
+                <p>ODT values are not all the same kind of parameter: <code>phy_odt</code> is a 3-bit PHY impedance code; <code>otd_ck/cs/ca</code> and <code>ca_odt</code> enable switches; timing thresholds such as <code>write-odt-upto</code> enable a per-period timing flag and the firmware then uses a compile-time MR code from <code>mr_config.h</code>.</p>
+                <table class="constraint-table">
+                    <thead><tr><th>GUI field / orbit field</th><th>Range</th><th>Definition / MR register</th><th>Firmware constraints</th></tr></thead>
+                    <tbody>
+                        <tr><td>PHY ODT (<code>orbit-phy-odt</code> / <code>phy_odt</code>)</td><td>0..7 (3-bit code)</td><td>SPHY-V9R8 <code>ZQ_CON6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and DVFS0/1 copies. RZQ=240Ω; code N=RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec).</td><td>SoC chip firmware overrides by board type before <code>orbit_init</code>: 20A3=6, Laptop=7, PMIC/21A/24A/unknown=5 (unknown currently falls back to 5); GPU mode uses timing-table value (DDR6400 tuned default 6; LP5 must match MR17 SOC_ODT=6).</td></tr>
+                        <tr><td>OTD CK (<code>orbit-otd-ck</code> / <code>otd_ck</code>)</td><td>0 or 1</td><td>LP5: MR17 OP[3] ODTD_CK (CK ODT termination disable for non-target rank). LP4: MR22 OP[3] uses compile-time <code>LPDDR4_ODTE_CK</code> (currently 0).</td><td>SoC chip board type may override <code>otd_*</code> together with <code>phy_odt</code>; LP4 currently ignores this field.</td></tr>
+                        <tr><td>OTD CS (<code>orbit-otd-cs</code> / <code>otd_cs</code>)</td><td>0 or 1</td><td>LP5: MR17 OP[4] ODTD_CS. LP4: MR22 OP[4] uses compile-time <code>LPDDR4_ODTE_CS</code> (currently 0).</td><td>Same as OTD CK; LP4 currently ignores this field.</td></tr>
+                        <tr><td>OTD CA (<code>orbit-otd-ca</code> / <code>otd_ca</code>)</td><td>0 or 1</td><td>LP5: MR17 OP[5] ODTD_CA. LP4: MR22 OP[5] uses compile-time <code>LPDDR4_ODTD_CA</code> (currently 0).</td><td>Same as OTD CK; LP4 currently ignores this field.</td></tr>
+                        <tr><td>CA ODT (<code>orbit-ca-odt</code> / <code>ca_odt</code>)</td><td>0 or 1</td><td>1 enables CA receiver ODT: MR11 OP[6:4] = <code>LPDDR4_CA_ODT</code> / <code>LPDDR5_CA_ODT</code> = 2 (RZQ/2 = 120Ω); 0 disables.</td><td>ODT code is a compile-time constant in <code>mr_config.h</code>; not editable in timing table.</td></tr>
+                        <tr><td>Write ODT (<code>write-odt-upto</code>)</td><td>LP4 0..1249 ps; LP5 0..10000 ps</td><td>Per-period threshold: <code>write_odt = threshold &gt;= period</code>. When active: MR11 OP[2:0] DQ_ODT = LP4 <code>LPDDR4_DQ_ODT=3</code> (80Ω) / LP5 <code>LPDDR5_DQ_ODT=5</code> (48Ω).</td><td>Value is a period threshold (ps or MT/s in UI), not an impedance code. LP4 backend clamps values &gt;1249 ps to 1249 ps (UI rejects out-of-range input).</td></tr>
+                        <tr><td>NT-ODT (<code>nt-odt-upto</code>)</td><td>LP5 0..10000 ps</td><td>Per-period threshold <code>nt_odt = threshold &gt;= tWCK</code>. When active: MR11 OP[3] NT_ODT_EN=1 and MR41 OP[7:5] = <code>LPDDR5_NT_DQ_ODT=3</code> (80Ω).</td><td>LP5 only. MR41 code write is skipped in the CBT (<code>proc_cbt</code>) path; Enhanced NT-ODT must match DRAM capability.</td></tr>
+                        <tr><td>Enhanced NT-ODT (<code>enhanced-nt-odt</code>)</td><td>0 or 1</td><td>Timing parameter <code>LPDDR5_ENHANCED_NT_ODT</code>; device capability corresponds to MR0 OP[0].</td><td>LP5 only; runtime MR0 capability check in <code>orbit_init.c</code> is currently commented out, so mismatches are not rejected in firmware.</td></tr>
+                        <tr><td>Read/Write DBI (<code>read-dbi-upto</code> / <code>write-dbi-upto</code>)</td><td>0..10000 ps</td><td>Per-period threshold; sets MR3 OP[6] read DBI / OP[7] write DBI and timing-entry flags.</td><td>Threshold semantics are <code>threshold &gt;= period</code>.</td></tr>
+                        <tr><td>Read/Write LECC (<code>read-lecc-upto</code> / <code>write-lecc-upto</code>)</td><td>LP5 0..10000 ps</td><td>Strict <code>period &lt; threshold</code>; sets MR22 OP[6] RECC / OP[4] WECC and timing-entry link-parity flags; also selects LP5 memcfg table.</td><td>LP5 only; read and write link parity can also be cleared on slow/wck-off DFS points by firmware.</td></tr>
+                        <tr><td>RPSTE / WPSTE (<code>rpste-upto</code> / <code>wpste-upto</code>)</td><td>LP4 0..10000 ps</td><td><code>rpste</code> sets MR1 OP[7] RPST; <code>wpste</code> sets timing-entry post-amble flag. MR3 WPST uses compile-time <code>LPDDR4_WPST=0</code>.</td><td>LP4 only; <code>threshold &gt;= period</code>.</td></tr>
+                        <tr><td>BG Mode (<code>bg-mode-upto</code>)</td><td>LP5 0..10000 ps</td><td>Threshold selects timing-entry <code>bank_mode</code>; written to MR3 OP[3] per period.</td><td>LP5 only; 16-bank vs bank-group mode changes with period.</td></tr>
+                        <tr><td>WCK/RDQS thresholds (<code>wck-1to4-upto</code>, <code>wck-hf-upto</code>, <code>wck-always-on-from/upto</code>, <code>wck/rdqs-pst*-upto</code>)</td><td>0..10000 ps (always-on 0=unbounded)</td><td><code>wck-1to4-upto</code> picks ratio 4/2 and MR18 OP[7] CKR; <code>wck-hf-upto</code> -&gt; MR18 OP[3] WCK_FM; <code>wck-always-on-from/upto</code> -&gt; MR18 OP[4] WCK_ON; PST controls -&gt; MR10 WCK/RDQS postamble fields.</td><td>LP5 only; PST2 &lt;= PST1; wck-always-on window is [upto, from]; wck-1to4 must keep supported frequency points exact.</td></tr>
+                        <tr><td>Training checkboxes</td><td>0 or 1</td><td>See Training Options card / docs for per-bit firmware gates.</td><td>CBT/CA Vref auto-cleared by firmware when main tCK fails gate; <code>initial_training=0</code> skips main phy_training (emulation only); wck_on/800M tier temporarily disables several modes.</td></tr>
+                    </tbody>
+                </table>
+                <p style="margin-top:8px;">Full constraint table and MR/ODT definitions: <a href="./docs/training-odt-constraints.md" target="_blank" rel="noopener">docs/training-odt-constraints.md</a>.</p>
             </div>
         </div>
     </div>
@@ -2122,6 +2162,109 @@ function setFreqLoadNotice(msg, type) {
     el.style.display = 'block';
 }
 
+// ============================================================
+// Training option constraints (main tCK / initial_training gates)
+// Mirrors SCP-firmware orbit_init.c:
+//   CBT + CA Vref gate: LP4 dram_t_ck in [469,938] ps;
+//                       LP5 dram_t_ck/wck_ratio <= 363 ps.
+// The firmware mutates these fields to 0 in RAM when the gate fails.
+// UI mirrors that effective state and remembers user intent so switching
+// back to an eligible Main Frequency restores the selections.
+// ============================================================
+let trainingGateDesired = { cbt: true, caVref: true };
+
+function getTrainingGateState() {
+    const dt = getDramType();
+    const sel = getMainTckSelect();
+    const tck = sel && sel.value ? parseInt(sel.value) : NaN;
+    if (isNaN(tck) || tck <= 0) {
+        return { supported: false, tck: null, reason: 'Main Frequency is not selected' };
+    }
+    if (dt === 'lpddr4') {
+        const supported = tck >= 469 && tck <= 938;
+        return {
+            supported: supported,
+            tck: tck,
+            reason: supported ? '' :
+                `LP4 CBT/CA-Vref gate requires main tCK 469..938 ps (current ${tck} ps)`
+        };
+    }
+    const pts = getFreqPoints(dt);
+    const pt = pts.find(p => p.tck === tck);
+    const wck = pt ? pt.period : Math.round(tck / (tck >= 2500 ? 2 : 4));
+    const supported = wck <= 363;
+    return {
+        supported: supported,
+        tck: tck,
+        wck: wck,
+        reason: supported ? '' :
+            `LP5 CBT/CA-Vref gate requires main tWCK <= 363 ps (current ${wck} ps)`
+    };
+}
+
+function captureTrainingDesired() {
+    const cbt = document.querySelector('[name="command-bus-training"]');
+    const ca = document.querySelector('[name="ca-vref-training"]');
+    if (cbt) trainingGateDesired.cbt = !!cbt.checked;
+    if (ca) trainingGateDesired.caVref = !!ca.checked;
+}
+
+function applyTrainingConstraints() {
+    const gate = getTrainingGateState();
+    const initial = document.querySelector('[name="orbit-initial-training"]');
+    const cbt = document.querySelector('[name="command-bus-training"]');
+    const ca = document.querySelector('[name="ca-vref-training"]');
+    if (!initial || !cbt || !ca) return gate;
+    const baseOk = gate.supported && initial.checked;
+    if (baseOk) {
+        cbt.disabled = false;
+        cbt.checked = !!trainingGateDesired.cbt;
+        ca.disabled = !cbt.checked;
+        ca.checked = cbt.checked ? !!trainingGateDesired.caVref : false;
+    } else {
+        cbt.checked = false;
+        cbt.disabled = true;
+        ca.checked = false;
+        ca.disabled = true;
+    }
+    const note = document.getElementById('trainingGateNotice');
+    if (note) {
+        const msgs = [];
+        if (!gate.supported) {
+            msgs.push(gate.reason + '; firmware forces command_bus_training=0 and ca_vref_training=0 at runtime.');
+        } else if (!initial.checked) {
+            msgs.push('initial_training=0 skips main-frequency phy_training(); only for SPHY_V9R8_EMUL=1/emulation, not recommended on real silicon.');
+        }
+        if (msgs.length) {
+            note.textContent = msgs.join(' ');
+            note.style.display = 'block';
+        } else {
+            note.textContent = '';
+            note.style.display = 'none';
+        }
+    }
+    return gate;
+}
+
+function setupTrainingControls() {
+    const initial = document.querySelector('[name="orbit-initial-training"]');
+    const cbt = document.querySelector('[name="command-bus-training"]');
+    const ca = document.querySelector('[name="ca-vref-training"]');
+    if (cbt) cbt.addEventListener('change', function() {
+        trainingGateDesired.cbt = this.checked;
+        applyTrainingConstraints();
+    });
+    if (ca) ca.addEventListener('change', function() {
+        trainingGateDesired.caVref = this.checked;
+        applyTrainingConstraints();
+    });
+    if (initial) initial.addEventListener('change', function() {
+        applyTrainingConstraints();
+    });
+    captureTrainingDesired();
+    applyTrainingConstraints();
+}
+
 function updateDfsLevelDefaults() {
     // Apply a complete Freq Level preset (called on preset change, DRAM type
     // switch, and initial page load).
@@ -2139,6 +2282,7 @@ function updateDfsLevelDefaults() {
     updateFieldRanges();
     updateAllDualReadouts();
     updateFreqViz();
+    applyTrainingConstraints();
 }
 
 function updatePeriodsFromDefaults() {
@@ -2153,6 +2297,7 @@ function onMainTckChange() {
     renderDerivedPeriods();
     updateAllDualReadouts();
     updateFreqViz();
+    applyTrainingConstraints();
 }
 
 function onDfsChange(idx) {
@@ -2163,6 +2308,7 @@ function onDfsChange(idx) {
     renderDerivedPeriods();
     updateAllDualReadouts();
     updateFreqViz();
+    applyTrainingConstraints();
 }
 
 function loadFrequencyPlanFromValues(mainVal, dfsVals, periodsStr) {
@@ -2259,8 +2405,8 @@ function updateFieldRanges() {
     // Update write-odt tooltip
     const odtLabel = document.querySelector('label[title*="write ODT"]');
     if (odtLabel) odtLabel.title = isLp5
-        ? 'Max tWCK (ps) to enable write ODT. Range: 0-10000ps'
-        : 'Max tCK (ps) to enable write ODT. Capped at 1249ps by LPDDR4 spec. Range: 0-1249ps';
+        ? 'Per-period write ODT enable threshold (ps, 0-10000; not an impedance code). tag period <= threshold -> timing entry write_odt=1 -> MR11 OP[2:0] DQ_ODT = LPDDR5_DQ_ODT(5)=RZQ/5=48ohm.'
+        : 'Per-period write ODT enable threshold (ps, 0-1249; not an impedance code). period <= threshold -> timing entry write_odt=1 -> MR11 OP[2:0] DQ_ODT = LPDDR4_DQ_ODT(3)=RZQ/3=80ohm.';
 
     // Update period label tooltip with dynamic memcfg-aware bounds
     const periodLabel = document.querySelector('label[title*="periods"]');
@@ -2415,14 +2561,14 @@ function buildFieldRanges() {
         'rpste-upto': { min: 0, max: 10000 },
         'wpste-upto': { min: 0, max: 10000 },
         // Orbit config numeric fields (not timing-table values)
-        'orbit-phy-odt': { min: 0, max: 15 },
+        'orbit-phy-odt': { min: 0, max: 7, unit: 'code' },
         'orbit-config-density': { min: 1, max: 32 },
         'dynamic-power-down-threshold': { min: 0, max: 1000000 },
         'dynamic-self-refresh-threshold': { min: 0, max: 1000000 },
         'phy-idle-cnt-th': { min: 0, max: 65535 },
-        'zq-calibration-period': { min: 1, max: 10000000 },
-        'periodic-training-period': { min: 1, max: 10000000 },
-        'temp-sensing-period': { min: 1, max: 10000000 },
+        'zq-calibration-period': { min: 1000, max: 10000000 },
+        'periodic-training-period': { min: 1000, max: 10000000 },
+        'temp-sensing-period': { min: 1000, max: 10000000 },
         't-refiab': { min: 100000, max: 10000000 },
         't-refipb': { min: 50000, max: 10000000 },
         't-zqcal': { min: 100000, max: 10000000 },
@@ -2476,7 +2622,10 @@ function validateFieldOnBlur(field) {
             field.classList.add('field-error');
             field.classList.remove('field-valid');
             if (errMsg) {
-                errMsg.textContent = `Valid: ${range.min}-${range.max} ps`;
+                const unit = range.unit || 'ps';
+                errMsg.textContent = unit === 'ps'
+                    ? `Valid: ${range.min}-${range.max} ps`
+                    : `Valid: ${range.min}-${range.max} ${unit}`;
                 errMsg.style.display = 'block';
             }
         } else {
@@ -2490,7 +2639,18 @@ function validateFieldOnBlur(field) {
     updateDualReadout(name);
 }
 
+function ensureFieldErrorSpans() {
+    document.querySelectorAll('input[type="number"]').forEach(field => {
+        if (!field.parentElement.querySelector('.field-error-msg')) {
+            const span = document.createElement('span');
+            span.className = 'field-error-msg';
+            field.insertAdjacentElement('afterend', span);
+        }
+    });
+}
+
 function setupBlurValidation() {
+    ensureFieldErrorSpans();
     document.querySelectorAll('input[type="number"]').forEach(field => {
         field.addEventListener('blur', () => validateFieldOnBlur(field));
         field.addEventListener('input', () => {
@@ -3128,6 +3288,7 @@ function fillGuiFromAnalysis(data) {
         toggleDynamicSelfRefresh();
         togglePhyLowPower();
     }
+    captureTrainingDesired();
     if (loadedMainTck !== null && loadedMainTck !== undefined) {
         loadFrequencyPlanFromValues(loadedMainTck, loadedDfs || [0, 0, 0], loadedPeriods);
     } else {
@@ -3137,6 +3298,7 @@ function fillGuiFromAnalysis(data) {
     updateConfigSummary();
     updateAllDualReadouts();
     updateFreqViz();
+    applyTrainingConstraints();
 }
 
 function setFieldValue(name, value) {
@@ -3348,16 +3510,25 @@ function validateTimingRanges() {
     // --- Per-field individual range checks ---
     for (const [fieldName, range] of Object.entries(FIELD_RANGES)) {
         const field = document.querySelector(`[name="${fieldName}"]`);
-        if (!field || !field.value || field.offsetParent === null) continue;
+        if (!field || !field.value) continue;
         if (field.tagName === 'SELECT' || field.readOnly) continue;
+        // Validate fields in collapsed cards too, but skip controls disabled
+        // by DRAM type or hidden feature sections.
+        const hiddenWrap = field.closest('.hidden, .lp4-field, .lp5-field, .lpddr5-only');
+        if (hiddenWrap && getComputedStyle(hiddenWrap).display === 'none') continue;
         let val = parseInt(field.value);
         if (isNaN(val)) continue;
         if (isMTs && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
             val = Math.round(2000000 / val);
         }
         if (val < range.min || val > range.max) {
-            const display = isMTs ? `${field.value}MT/s = ${val}ps` : `${val}ps`;
-            errors.push(`${fieldName}: ${display} (valid: ${range.min}-${range.max}ps)`);
+            const unit = range.unit || 'ps';
+            if (unit === 'ps') {
+                const display = isMTs ? `${field.value}MT/s = ${val}ps` : `${val}ps`;
+                errors.push(`${fieldName}: ${display} (valid: ${range.min}-${range.max}ps)`);
+            } else {
+                errors.push(`${fieldName}: ${val} ${unit} (valid: ${range.min}-${range.max} ${unit})`);
+            }
             field.classList.add('field-error');
         } else {
             field.classList.remove('field-error');
@@ -3785,6 +3956,7 @@ function applyLoadedParams(params) {
     togglePhyLowPower();
     toggleDynamicPowerDown();
     toggleDynamicSelfRefresh();
+    captureTrainingDesired();
     if (params['dram-tck'] !== undefined && params['dram-tck'] !== null && params['dram-tck'] !== '') {
         const loadedDfs = [0, 1, 2].map(i => {
             const v = params['dfs-lvl-t-ck-' + i];
@@ -3798,6 +3970,7 @@ function applyLoadedParams(params) {
     updateConfigSummary();
     updateAllDualReadouts();
     updateFreqViz();
+    applyTrainingConstraints();
 }
 
 // ============================================================
@@ -4099,6 +4272,7 @@ updateMrrByteLane();
 renderPeriods();
 setupTimingUnitToggle();
 setupBlurValidation();
+setupTrainingControls();
 updateFieldRanges();
 togglePeriodicTraining();
 toggleTempSensing();

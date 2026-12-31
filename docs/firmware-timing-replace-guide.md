@@ -252,5 +252,5 @@ python3 ddr_image_tool.py replace --input input.bin --timing timing.bin \
   - 更新 FIP/FWU 签名或证书；
   - 修改固件中的 `pll_lookup_table`、`ddr_t_ck_rate_map`、`SwInfo` 频率枚举映射（见 `customer-frequency-plan-guide.md` 第 10 节）；
   - 改变容量/通道等编译期固件属性（runtime capacity/OMC 支持的前提是目标固件本身包含 runtime parser 和对应布局能力）。
-- 替换工具的兼容性检查主要覆盖 DRAM 类型/channel/runtime 拓扑与容量字段；**不替代完整的频率计划语义校验**。请使用本工具生成且已通过频率校验的 timing table（见 `customer-frequency-plan-guide.md`）。
+- 替换工具的兼容性检查主要覆盖 DRAM 类型/channel/runtime 拓扑与容量字段；**不替代完整的频率计划语义校验**，也不会专门校验/告警 training、`phy_odt`、`otd_ck/cs/ca`、`ca_odt` 等字段变化。请使用本工具生成且已通过频率/范围校验的 timing table（见 `customer-frequency-plan-guide.md` 和 `training-odt-constraints.md`）。
 - 修改后建议按实板验证流程检查启动日志、`SwInfo`、内存压力/稳定性；低容量/特殊拓扑遵循对应固件发布说明。

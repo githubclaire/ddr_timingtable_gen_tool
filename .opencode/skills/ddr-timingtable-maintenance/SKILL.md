@@ -25,6 +25,7 @@ the SCP build output.
 | Delivery/decision/validation doc | `docs/customer-customization-plan.md` |
 | Customer frequency UI/constraints guide | `docs/customer-frequency-plan-guide.md` |
 | Customer firmware detection/replacement guide | `docs/firmware-timing-replace-guide.md` |
+| Training / ODT / MR constraints & definitions guide | `docs/training-odt-constraints.md` |
 | FIP/FWU_FIP/FWPK/GPU flash parsing & replacement tool | `firmware_image.py`、`ddr_image_tool.py`、`docs/firmware-image-tool-plan.md` |
 | Web deployment (GitHub Pages static + local public server) | `docs/web-deployment.md` |
 | GUI / static web design | `docs/detailed-design-gui-and-analysis.md` |
@@ -172,6 +173,78 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
 - Docs/customer guides: `docs/customer-frequency-plan-guide.md` (frequency plan +
   MT/s/Gbps conversion) and `docs/firmware-timing-replace-guide.md` (SoC/GPU
   replacement). Static GitHub Pages build copies both guides to `_site/docs/`.
+
+## Training / ODT / MR constraints (2026-12-31)
+
+Full guide: `docs/training-odt-constraints.md`. Key invariants:
+
+- **Training switches are stored in the orbit_config prefix** (all before
+  `prbs_result`), so timing-table replacement can change them, but firmware
+  gates them:
+  - `initial_training=1` required for main `phy_training()`; `0` skips only
+    main-frequency training (DFS loop still runs; cold-boot `train_result`
+    zeroed) -> emulation (`SPHY_V9R8_EMUL=1`) only, not real silicon.
+  - `command_bus_training` + `ca_vref_training`: firmware auto-clears both
+    when main frequency fails gate: LP4 `dram_t_ck` 469..938ps; LP5
+    `dram_t_ck / wck_ratio <= 363ps` (supported LP5 5500/364ps and slower
+    fail). `ca_vref_training` also requires CBT; `command_bus_training`
+    controls CBT/FSP path.
+  - `phy_vref_trn_mode` gates PHY DQ/DQS vref train + DFS/reboot vref replay;
+    `phy_duty_trn_mode` gates PHY RX offset/duty; `dram_vref_trn_mode` gates
+    DRAM vref (MR14/15) + FFS/FSP updates; `dram_duty_trn_mode` LP5-only DRAM
+    duty/MR30; `prbs_training` gates PRBS offset merge; `reboot_with_training`
+    only affects `cfg->reboot=1` (S3/warm resume; cold boot always trains all).
+    wck_on/800M tier temporarily forces `phy_duty_trn_mode`,
+    `dram_vref_trn_mode`, `dram_duty_trn_mode`, `prbs_training` to 0 during
+    all-level training.
+  - `periodic_training` PHY path is frequency-gated by `sphy_v9r8_train_en`
+    (LP5 tWCK<938/dvfs>=2; LP4 tCK<938/dvfs>=3); OMC/DFI path needs
+    `use_dfi_train_if=1` (default 0, not in UI). `periodic_training_period` is
+    uint16: default 164000 stores as 32928.
+- **PHY ODT (`orbit-phy-odt` / `phy_odt`)**: 3-bit code **0..7** (RZQ=240Ω;
+  code N=RZQ/N, 0=off). Written to SPHY `zq_con6.ZQ_DS0/1_TERM` (bits 5:3 /
+  13:11) and DVFS0/1 copies. UI 0..15 was tightened to min 0/max 7 and backend
+  validates (`orbit_field_registry.validate_orbit_values`, `ddr_config_init`,
+  `gen_timing_params`). **SoC chip board override** in
+  `mod_arise2_omc.c::arise2_omc_start()` overwrites `phy_odt` and
+  `otd_ck/cs/ca`: PMIC/21A/24A=5, 20A3=6, Laptop=7, HH_MINIPC=6, unknown/else=5
+  (so timing-table value does NOT take effect on SoC chip, including unknown
+  board today). GPU mode has no board override and uses table value (DDR6400
+  tuned default 6; LP5 should match MR17 SOC_ODT=6).
+- **ODT / MR mappings**:
+  - `otd_ck/cs/ca` (0/1) -> LP5 MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA; LP4 path
+    uses compile-time `LPDDR4_ODTE_CK/CS`, `LPDDR4_ODTD_CA` constants
+    (currently 0) and ignores the table fields.
+  - `ca_odt` (0/1) -> MR11 OP[6:4] CA ODT code 2 (120Ω) when enabled
+    (compile-time constant).
+  - `write-odt-upto` threshold (LP4 0..1249ps / LP5 0..10000ps) sets per-period
+    `write_odt`; MR11 DQ ODT code = LP4 3 (80Ω) / LP5 5 (48Ω).
+  - `nt-odt-upto` (LP5 0..10000ps) -> `nt_odt`; MR11 OP[3] NT_ODT_EN + MR41
+    OP[7:5]=3 (80Ω). `enhanced-nt-odt` -> LPDDR5_ENHANCED_NT_ODT/MR0 OP[0]
+    (runtime MR0 check currently commented out).
+  - DBI (`read/write-dbi-upto` 0..10000ps) -> MR3 OP[6]/[7]; LP5
+    `read/write-lecc-upto` (strict >) -> MR22 OP[6]/[4]; LP4 rpste -> MR1
+    OP[7]; `bg-mode-upto` -> MR3 OP[3]; WCK/RDQS/pst thresholds ->
+    MR18/MR10 fields.
+  - `orbit_config` `lp4_mr*` / `lp5_mr*` fields are runtime shadow caches
+    written by `orbit_mrw_command()`, NOT initial configuration inputs. Do not
+    expose/use them as raw MR override. Opening arbitrary MR overrides needs a
+    versioned whitelist interface (mask/value + firmware apply in
+    `orbit_timing_param_mrw_*` + tool validation/CRC); short term edit
+    `mr_config.h` and rebuild firmware. Design details in
+    `docs/training-odt-constraints.md` section 6.
+- **UI behavior**: Training card shows an inline notice and dynamically
+  enables/disables+clears CBT/CA Vref from main tCK gate (remembers intended
+  selections and restores when eligible); `initial_training=0` warning;
+  `orbit-phy-odt` error span with `Valid: 0-7 code`; all numeric inputs get
+  field error spans (`ensureFieldErrorSpans`) and are validated even in
+  collapsed cards. Defaults match `ddr_config_init.py`/SCP `ddr_config.h`
+  (only `periodic_training_period` source default 164000 truncates to 32928).
+- **Unknown-board debug proposal**: current SCP chip else branch forces
+  `phy_odt=5`; recommended change (documented, not applied) is to keep
+  timing-table `phy_odt/otd_*` in unknown-board branch with explicit log
+  (optional compile switch for production safe fallback), preserving default
+  behavior when table is default.
 
 ## Firmware image (FIP / FWU_FIP / FWPK / GPU flash) parsing and replacement
 
@@ -443,6 +516,18 @@ python3 tools/refresh_golden_refs.py
 - Using filename/fixed offset to decide SoC vs GPU; detection must be
   content-based and raw timing input must never be accepted for replacement.
 - Forgetting to copy new customer docs into static Pages build (`_site/docs/`).
+- Setting `phy_odt` outside 0..7 (3-bit PHY field masks wrap) or assuming it
+  takes effect on SoC chip without accounting for board-type overrides; on
+  unknown SoC boards the else branch still forces 5.
+- Assuming `otd_ck/cs/ca` affect LP4 (LP4 uses compile-time constants), or
+  trying to configure arbitrary MR registers through the runtime `lp4_mr*`/
+  `lp5_mr*` shadow fields.
+- Treating training checkboxes as unconditional switches: check main-tCK
+  gate (CBT/CA Vref), `initial_training`, cold/reboot path and wck_on/800M
+  temporary overrides.
+- Forgetting to update UI defaults/ranges when code defaults or hardware field
+  widths change (keep `orbit_field_registry.py`, `ddr_config_init.py`,
+  `templates/gui.html`, docs and tests in sync).
 
 ## Commit / push
 

@@ -286,6 +286,19 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn("key !== 'timing-unit'", self.html)
         self.assertIn('ensureTimingUnitPs();', self.html)
         self.assertIn('firmware-timing-replace-guide.md', self.html)
+        # Training/ODT constraints, MR definitions and PHY ODT 0..7 validation.
+        self.assertIn('training-odt-constraints.md', self.html)
+        self.assertIn('max="7"', self.html)
+        self.assertIn("'orbit-phy-odt': { min: 0, max: 7, unit: 'code' }", self.html)
+        self.assertIn('function applyTrainingConstraints', self.html)
+        self.assertIn('function getTrainingGateState', self.html)
+        self.assertIn('id="trainingGateNotice"', self.html)
+        self.assertIn('id="mrOdtGuide"', self.html)
+        self.assertIn('SOC_ODT', self.html)
+        self.assertIn('ZQ_DS0_TERM', self.html)
+        self.assertIn('MR17 OP[3]', self.html)
+        self.assertIn('Enhanced NT-ODT', self.html)
+        self.assertIn('ensureFieldErrorSpans', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

@@ -6,6 +6,7 @@ Key documentation:
 
 - [Customer frequency modification guide](docs/customer-frequency-plan-guide.md) — customer-facing MT/s / Gbps UI, supported fixed frequency points, presets, constraints and valid/invalid examples (Chinese).
 - [Firmware timing replacement guide](docs/firmware-timing-replace-guide.md) — SoC FIP/FWU_FIP/FWPK vs GPU full-flash content auto-detection, target slots, validation/report fields and troubleshooting (Chinese).
+- [Training / ODT / MR constraints](docs/training-odt-constraints.md) — training option gates, PHY ODT 0..7 range and board overrides, ODT/CA ODT/MR register definitions, unknown-board debug notes and MR-open design (Chinese).
 - [Timing table controllable variables and examples](docs/timing-table-variables-and-examples.md) — timing_param / orbit_config fields, CLI/JSON/GUI/replacement examples.
 - [Runtime DDR configuration changes and rationale](docs/runtime-ddr-config-changes.md) — runtime capacity / 1ch OMC0/OMC1 changes across SCP/AP/generator, verification results, and GPU-mode port status.
 - [Customer customization plan](docs/customer-customization-plan.md) — customer adaptation constraints, implementation details, board-test matrix and risks.
@@ -141,6 +142,7 @@ Features:
 - All CLI parameters exposed in categorized sections
 - Fixed-point frequency plan UI in customer-friendly **MT/s / Gbps** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s/Gbps prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
 - ps / **MT/s** unit toggle for editable timing thresholds (MT/s = 2,000,000 / period_ps; fixed frequency dropdowns/auto Periods stay in ps internally)
+- Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions (see `docs/training-odt-constraints.md`)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
@@ -185,6 +187,9 @@ Public/external mode:
 - Customer firmware replacement guide (SoC FIP/FWU_FIP/FWPK vs GPU full flash
   auto-detection, target slots, compatibility/safety reports): `docs/firmware-timing-replace-guide.md`
   (also served on the web UI as `docs/firmware-timing-replace-guide.md`).
+- Training / ODT / MR constraints guide (training gates, PHY ODT 0..7 + board
+  overrides, ODT/CA ODT/MR definitions, unknown-board debug notes): `docs/training-odt-constraints.md`
+  (also served on the web UI as `docs/training-odt-constraints.md`).
 - See `docs/web-deployment.md` for the deployed systemd user services,
   external tunnel/URL, update flow, and permanent-domain/server options.
 

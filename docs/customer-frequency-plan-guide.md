@@ -354,3 +354,4 @@ JSON 覆盖示例（`override.json`，配合 `--orbit-config-use-python --orbit-
 - 固件镜像解析与 timing 替换安全边界：`docs/firmware-image-tool-plan.md`
 - 在线工具使用说明：`docs/web-deployment.md`
 - **固件类型识别与 timing table 替换说明（SoC / GPU，含自动检测顺序、报告字段与安全校验）**：`docs/firmware-timing-replace-guide.md`
+- **Training / ODT / MR 约束与定义（主频门控、PHY ODT 0..7、MR 寄存器映射、MR 开放设计）**：`docs/training-odt-constraints.md`

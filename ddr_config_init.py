@@ -146,6 +146,14 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     Parameters mirror ddr_config.h.  Any keyword argument matching a scalar
     struct field overrides that field after the defaults are applied.
     """
+    try:
+        from orbit_field_registry import validate_orbit_values
+        _orbit_errors = validate_orbit_values(kwargs)
+        if _orbit_errors:
+            raise ValueError('; '.join(_orbit_errors))
+    except ImportError:
+        pass
+
     # --- Clock / timingtable_size / DFS levels -----------------------------
     cfg.reboot = 0
     cfg.rclk_t_ck = 20000
@@ -292,7 +300,7 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.rfm_en = kwargs.get('rfm_en', 1)
     cfg.dsm_en = kwargs.get('dsm_en', 0)
     cfg.ca_odt = kwargs.get('ca_odt', 1)
-    cfg.phy_odt = kwargs.get('phy_odt', 5)
+    cfg.phy_odt = int(kwargs.get('phy_odt', 5))
     cfg.otd_ck = kwargs.get('otd_ck', 1)
     cfg.otd_cs = kwargs.get('otd_cs', 1)
     cfg.otd_ca = kwargs.get('otd_ca', 1)

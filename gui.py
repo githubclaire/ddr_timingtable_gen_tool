@@ -1100,7 +1100,8 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
                 'max_upload_bytes': MAX_REQUEST_BYTES,
             })
         elif path in ('/docs/customer-frequency-plan-guide.md',
-                      '/docs/firmware-timing-replace-guide.md'):
+                      '/docs/firmware-timing-replace-guide.md',
+                      '/docs/training-odt-constraints.md'):
             doc_path = os.path.join(
                 os.path.dirname(__file__), 'docs', os.path.basename(path))
             if os.path.exists(doc_path):

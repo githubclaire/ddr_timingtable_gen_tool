@@ -2,7 +2,7 @@
 
 > 适用仓库：`/home/se/git/ddr_timingtable_gen_tool`（4 KiB timing table / orbit_config 生成与替换工具）
 > 更新日期：2026-12-30
-> 相关文档：[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 参数到运行时容量/1ch OMC 配置的改动与原因）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[customer-customization-plan.md](customer-customization-plan.md)（整机适配与板测记录）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与替换方案）。
+> 相关文档：[training-odt-constraints.md](training-odt-constraints.md)（Training/ODT/MR 约束与定义）、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 参数到运行时容量/1ch OMC 配置的改动与原因）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[customer-customization-plan.md](customer-customization-plan.md)（整机适配与板测记录）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与替换方案）。
 
 ## 1. 文件契约与可修改边界
 
@@ -50,7 +50,7 @@
 | 走线长度 | `--wire-length`（默认 0，构建常用 10） | PHY timing 调整 | 单位 mm/板级参数 |
 | 时钟比 | `--omc-freq-ratio`、`--phy-freq-ratio` | orbit 字段 `omc_freq_ratio`/`phy_freq_ratio` 及 timing | 1ch 默认 1；双通道/平台按构建配置 |
 | 其他 timing 开关 | `--enable {lpddr4-byte-mode,additive-latency}`、`--meso-synchronizer`、`--pl-en`、`--min-dram-tck`、`--dram-tck` | timing 计算/校验 + orbit 主频 | `--dram-tck` 覆盖 orbit 主频 `dram_t_ck`（与 `Freq Level` 预设不同值时必须 `--orbit-config-use-python`，GUI 主频字段走同一路径）；`--min-dram-tck` 强制校验所有 period >= 该值（最大工作频率约束） |
-| Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限钳位 1249） |
+| Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限 1249ps，LP5 上限 10000ps）。启用后写入 MR11/MR3/MR22 的 ODT/DBI/LECC 位（ODT code 为 `mr_config.h` 常量）；详见 `training-odt-constraints.md` |
 | LP4 专有 | `--variable-trrd`、`--wdqs-ctrl-mode`、`--txsr-as-1st-ed`、`--rpste-upto`、`--wpste-upto`、`--geardown-upto` | LP4 timing entry 字段 | `rpste/wpste` 按 `up to` 判定；`--geardown-upto` 在当前 argparse 中定义为布尔开关（不是整数阈值），使用前确认代码路径 |
 | LP5 专有 | `--nt-odt-upto`、`--enhanced-nt-odt`、`--bg-mode-upto`、`--wck-always-on-from/upto`、`--wck-1to4-upto`、`--wck-hf-upto`、`--wck-pst1/2-upto`、`--rdqs-pst1/2-upto` | LP5 timing entry 字段（`nt_odt`/`bg_mode`/`wck_on`/`wck_ratio`/`wck_fm`/`wck_pst`/`rdqs_pst`） | `wck_always_on` 有效窗口为 `[upto_eff, from_eff]`（0 映射 1e6，注意与名字相反）；`wck_pst2_upto <= wck_pst1_upto`、`rdqs_pst2_upto <= rdqs_pst1_upto`；SCP 构建用 `--wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630` |
 | 仿真/校验/报告 | `--emulation`、`--check-jedec`、`--emit-report`、`--emit-container` | 仿真 PHY timing / JEDEC 检查 / `.report.txt` / `.container` | `--check-jedec` 做保守 JEDEC 下限校验；板测仍以 `--emit-report` 和实板为准 |
@@ -76,9 +76,9 @@
 | `--orbit-reboot-with-mrw {0,1}` | `reboot_with_mrw` | 1 | 重启是否保留 MRW 设置 |
 | `--orbit-rfm-en {0,1}` | `rfm_en` | 1 | LP4/LP5 Refresh Management |
 | `--orbit-dsm-en {0,1}` | `dsm_en` | 0 | LP5 Deep Sleep Mode |
-| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT |
-| `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 值 |
-| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | CK/CS/CA 终端 |
+| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT 使能（MR11 OP[6:4]；ODT code=2/RZQ/2=120Ω 为 `mr_config.h` 常量） |
+| `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 3-bit code **0..7**（越界报错）；写入 PHY `zq_con6.DS0/1_TERM`；SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/其他及未知=5），GPU 使用表值（默认 6）；详见 `training-odt-constraints.md` |
+| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | LP5: MR17 OP[3]/[4]/[5]（ODTD CK/CS/CA）；LP4 路径当前使用 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 常量（忽略表字段）；SoC 板级可能覆盖 |
 | `--orbit-zq-bg-mode {0,1}` | `zq_bg_mode` | 1 | LP5 ZQ background mode |
 | `--orbit-lpddr4-rpre {-1,0,1}` | `lpddr4_rpre` | -1（自动） | 仅 LP4；-1 时按 `dram_t_ck` 自动推导 |
 
@@ -86,16 +86,16 @@
 
 | 变量 / CLI | orbit 字段 | 默认 | 说明 |
 |---|---|---|---|
-| `--orbit-initial-training` | `initial_training` | 1 | 初始训练开关 |
-| `--orbit-command-bus-training` | `command_bus_training` | 1 | Command bus training |
-| `--orbit-ca-vref-training` | `ca_vref_training` | 1 | CA Vref training |
-| `--orbit-prbs-training` | `prbs_training` | 1 | PRBS training |
-| `--orbit-reboot-with-training` | `reboot_with_training` | 1 | 重启后重新训练 |
-| `--orbit-phy-vref-trn-mode` / `--orbit-phy-duty-trn-mode` | `phy_vref_trn_mode` / `phy_duty_trn_mode` | 1 / 1 | PHY Vref/Duty training 模式 |
-| `--orbit-dram-vref-trn-mode` / `--orbit-dram-duty-trn-mode` | `dram_vref_trn_mode` / `dram_duty_trn_mode` | 1 / 1 | DRAM Vref/Duty training 模式 |
+| `--orbit-initial-training` | `initial_training` | 1 | 主频 `phy_training()` 入口；0 仅用于 `SPHY_V9R8_EMUL=1` 仿真，实板保持 1（会跳过主频训练但 DFS loop 仍执行） |
+| `--orbit-command-bus-training` | `command_bus_training` | 1 | CBT 开关；仅 `initial_training=1` 且主频满足门控（LP4 469..938ps；LP5 tWCK<=363ps）时生效，固件运行时会自动清零不满足条件的主频 |
+| `--orbit-ca-vref-training` | `ca_vref_training` | 1 | CA Vref 扫描；依赖 `initial_training=1` + `command_bus_training=1` 及同一主频门控 |
+| `--orbit-prbs-training` | `prbs_training` | 1 | PRBS offset 测量/合并；0 清 `prbs_result` 走 HW 校准；LP5 800M/wck_on 档全频点训练期间临时被固件置 0 |
+| `--orbit-reboot-with-training` | `reboot_with_training` | 1 | 仅影响热启动/S3 resume：1 重训 DFS；0 有存储结果时回放；冷启动无影响 |
+| `--orbit-phy-vref-trn-mode` / `--orbit-phy-duty-trn-mode` | `phy_vref_trn_mode` / `phy_duty_trn_mode` | 1 / 1 | PHY Vref（含 per-level/重启回放）/ PHY RX offset-duty 训练；wck_on 档临时屏蔽 PHY duty |
+| `--orbit-dram-vref-trn-mode` / `--orbit-dram-duty-trn-mode` | `dram_vref_trn_mode` / `dram_duty_trn_mode` | 1 / 1 | DRAM Vref（MR14/15）/ DRAM duty（LP5 only，MR30）；wck_on 档临时屏蔽 |
 | `--orbit-init-zq-calibration` / `--orbit-zq-calibration` | `init_zq_calibration` / `zq_calibration` | 1 / 1 | 初始化/周期 ZQ 校准 |
 | `--orbit-zq-calibration-period` | `zq_calibration_period` | 160000 | 单位 us（uint32；硬件上限约 160000） |
-| `--orbit-periodic-training` / `--orbit-periodic-training-period` | `periodic_training` / `periodic_training_period` | 1 / 164000 | 周期训练；字段为 **uint16**，164000 写入二进制截断为 32928 |
+| `--orbit-periodic-training` / `--orbit-periodic-training-period` | `periodic_training` / `periodic_training_period` | 1 / 164000 | 周期训练；PHY 侧受频率门控（LP5 tWCK<938/dvfs>=2、LP4 tCK<938/dvfs>=3），OMC/DFI 侧需 `use_dfi_train_if=1`（默认0/未暴露）；字段为 **uint16**，164000 写入二进制截断为 32928 |
 | `--orbit-temp-sensing` / `--orbit-temp-sensing-period` | `temp_sensing` / `temp_sensing_period` | 1 / 32000 | 温度传感周期 |
 | `--orbit-dynamic-power-down` / `--orbit-dynamic-power-down-threshold` | `dynamic_power_down` / `dynamic_power_down_threshold` | 1 / 65535 | 动态掉电阈值（ACLK 周期） |
 | `--orbit-dynamic-self-refresh` / `--orbit-dynamic-self-refresh-threshold` | `dynamic_self_refresh` / `dynamic_self_refresh_threshold` | 1 / 32768 | 动态自刷新阈值（16-bit 范围） |

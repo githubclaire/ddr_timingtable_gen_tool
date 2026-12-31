@@ -87,7 +87,10 @@ Purpose:
 
 The UI uses **MT/s / Gbps** display with canonical ps internal/JSON/API values;
 tests assert the MT/s conversion helpers, unit conversion list and canonical
-payload conversion (`convertTimingParamsToPs`).
+payload conversion (`convertTimingParamsToPs`). `test_ddr_config_init` /
+`test_gui_validation` also cover the 0..7 PHY ODT range, backend/CLI
+rejection of out-of-range values, HTML default sync with `ddr_config_init`,
+and browser smoke covers the main-tCK training gate and MR/ODT help text.
 
 ### 2.5 Firmware Image Parsing and Replacement
 

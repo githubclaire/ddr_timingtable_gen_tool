@@ -184,6 +184,31 @@ class DefaultsAndOverrides(unittest.TestCase):
         with self.assertRaises(ValueError):
             _t_ck_set('lpddr5', 0, 'bad')
 
+    def test_phy_odt_3bit_range_and_cli_validation(self):
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5', phy_odt=7)
+        self.assertEqual(cfg.phy_odt, 7)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', phy_odt=8)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', phy_odt=-1)
+        # CLI path also rejects out-of-range values instead of truncating.
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(root, 'gen_timing_params'),
+             '--dram-type', 'lpddr5', '--phy-name', 'sphy-v9r8',
+             '--speed-bin', '6400', '--dq-width', '16',
+             '--orbit-config-density', '16',
+             '--wire-length', '10', '--cpipe-depth', '1', '--dpipe-depth', '1',
+             '--omc-freq-ratio', '1', '--phy-freq-ratio', '1',
+             '--orbit-phy-odt', '8', '--orbit-config-use-python',
+             '314', '418', '628', '2500'],
+            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('phy_odt=8', proc.stderr + proc.stdout)
+
 
 class Serialization(unittest.TestCase):
     def test_prefix_sizes(self):

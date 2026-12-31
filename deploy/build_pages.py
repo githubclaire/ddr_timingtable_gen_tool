@@ -135,7 +135,8 @@ def build_site(out_dir, pyodide_dir=None, download=True):
     # linked from the Frequency Plan / Replace Timing cards.
     guide_dir = out_dir / 'docs'
     for guide_name in ('customer-frequency-plan-guide.md',
-                       'firmware-timing-replace-guide.md'):
+                       'firmware-timing-replace-guide.md',
+                       'training-odt-constraints.md'):
         guide_src = ROOT / 'docs' / guide_name
         if guide_src.is_file():
             guide_dir.mkdir(parents=True, exist_ok=True)

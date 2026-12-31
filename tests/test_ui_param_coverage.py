@@ -72,7 +72,7 @@ ALT = {
     'phy-duty-trn-mode': '0',
     'dram-vref-trn-mode': '0',
     'dram-duty-trn-mode': '0',
-    'orbit-phy-odt': '9',
+    'orbit-phy-odt': '7',
     'orbit-otd-ck': '0',
     'orbit-otd-cs': '0',
     'orbit-otd-ca': '0',

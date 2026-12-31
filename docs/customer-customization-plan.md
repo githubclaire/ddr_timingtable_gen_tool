@@ -644,7 +644,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
    - `ctrl_dq_width=16`、`ch_intr_size=CH_256`、`reqq_depth=40`、`int_cpipe_depth=1`、`dram_boot=BY_MC` 等为当前默认/硬件假设；
    - `half_dq_en` 固定 0，不支持 half DQ；
    - `mrr_byte_lane` 按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），与物理板级 lane 映射需一致；
-   - `phy_odt` 默认 5，运行时板级代码可能覆盖；
+   - `phy_odt` 默认 5（3-bit 范围 0..7），SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/PMIC/21A/24A/unknown=5，未知板型当前不采用 timing table 值；GPU 用表值）；OTD/CA ODT/训练选项与 MR 映射详见 `training-odt-constraints.md`；
    - `periodic_training_period` 是 uint16，默认 164000 us 写入二进制为 32928；客户自定义该值需注意字段位宽；
    - `dynamic_*_threshold` 硬件 16-bit 上限 65535；`zq_calibration_period` 硬件建议 <=160000 us；
    - `two_channel` 时 `region_start/end` 减半，`default_ch` 被忽略；`num_of_ch[r]=2` 固定。

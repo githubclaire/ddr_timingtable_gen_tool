@@ -197,6 +197,45 @@ def generate_and_analyze(params):
 
 
 class FormCoverage(unittest.TestCase):
+    def test_ui_defaults_match_code_defaults(self):
+        """HTML defaults must mirror ddr_config_init()/SCP ddr_config.h."""
+        import re
+        import orbit_config
+        import ddr_config_init
+        cfg = orbit_config.create_orbit_config('lpddr5', False)
+        ddr_config_init.ddr_config_init(cfg, dram_type='lpddr5',
+                                        two_channel=False)
+        controls = form_controls()
+        raw = open(os.path.join(ROOT, 'templates', 'gui.html')).read()
+        for gui, field in EXACT_ORBIT.items():
+            if field not in [x[0] for x in cfg._fields_]:
+                continue
+            kind, attrs = controls[gui][0]
+            if kind == 'select':
+                m = re.search(
+                    r'<select[^>]*name="%s"[^>]*>(.*?)</select>' %
+                    re.escape(gui), raw, re.S)
+                self.assertIsNotNone(m, gui)
+                opt = re.search(
+                    r'<option[^>]*value="([^"]*)"[^>]*selected', m.group(1))
+                if not opt:
+                    opt = re.search(
+                        r'<option[^>]*selected[^>]*value="([^"]*)"', m.group(1))
+                self.assertIsNotNone(opt, gui)
+                ui_val = int(opt.group(1))
+            elif attrs.get('type') == 'checkbox':
+                ui_val = 1 if 'checked' in attrs else 0
+            else:
+                ui_val = int(attrs.get('value', '0'), 0)
+            code_val = int(getattr(cfg, field))
+            if field == 'periodic_training_period':
+                # uint16 field: source default 164000 is stored as 32928.
+                self.assertEqual(ui_val & 0xFFFF, code_val)
+            else:
+                self.assertEqual(ui_val, code_val,
+                                 '%s (UI default) != %s (code default)'
+                                 % (gui, field))
+
     def test_every_control_is_accounted_for(self):
         controls = form_controls()
         accounted = (set(EXACT_ORBIT) | set(DERIVED) | set(NON_ROUNDTRIP) |
@@ -295,7 +334,7 @@ class IndividualFields(unittest.TestCase):
                     'periods': '628 2500', 'dram-tck': '2512'}),
         ('lpddr5', {'orbit-byte-mode': '1'}),
         ('lpddr5', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
-        ('lpddr5', {'orbit-phy-odt': '9'}),
+        ('lpddr5', {'orbit-phy-odt': '7'}),
         ('lpddr5', {'orbit-otd-ck': '0'}),
         ('lpddr5', {'orbit-initial-training': '0'}),
         ('lpddr5', {'zq-calibration': '0'}),
