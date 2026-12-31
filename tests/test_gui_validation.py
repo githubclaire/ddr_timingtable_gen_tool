@@ -315,6 +315,9 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('id="odtOverrideSummary"', self.html)
         self.assertIn('id="odt-dq-link"', self.html)
         self.assertIn('id="odtMrOptionsCard"', self.html)
+        self.assertIn('id="odtTypeNote"', self.html)
+        self.assertIn('OTD CA <span class="param-name">(odt-lp4-odtd-ca, LP4)</span>', self.html)
+        self.assertIn('OTD CA <span class="param-name">(orbit-otd-ca)</span>', self.html)
         # PHY ODT moved into MR ODT Codes card; SOC ODT Code remains there.
         codes_card = self.html.split('id="odtMrCard"', 1)[1].split('id="odtMrOptionsCard"', 1)[0]
         self.assertIn('name="orbit-phy-odt"', codes_card)
@@ -327,6 +330,16 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('name="odt-wck-code"', wck_field)
         # Wire Length is before Main Frequency in PHY & Clock ordering.
         self.assertLess(self.html.index('name="wire-length"'), self.html.index('name="dram-tck"'))
+        # CA ODT and OTD CK/CS/CA moved into MR ODT Options.
+        for name in ('orbit-ca-odt', 'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca'):
+            self.assertIn('name="%s"' % name, options_card)
+        training_card = self.html.split('Training Options', 1)[1].split('Calibration &amp; Refresh', 1)[0]
+        for name in ('orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca'):
+            self.assertNotIn('name="%s"' % name, training_card)
+        calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('Power Management', 1)[0] if 'Calibration &amp; Refresh' in self.html else ''
+        # Calibration card appears after Options; split against LP4/LP5 section safely.
+        calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('LP4/LP5-Specific Options', 1)[0]
+        self.assertNotIn('name="orbit-ca-odt"', calibration_card)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

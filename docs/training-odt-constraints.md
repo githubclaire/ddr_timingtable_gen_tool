@@ -169,11 +169,11 @@ timing table 的 `orbit_config` 尾部在 `region_end` 之后、`prbs_result` �
 | CS ODT OP `odt-cs-odt-op` | `odt_cs_odt_op` (7) | 0/1 | LP5 MR11 OP[7] CS_ODT_OP | 0 / 1 | LP5 only |
 | X8 ODTD Lower/Upper `odt-x8-odtd-lower/upper` | `odt_x8_odtd_lower` (8) / `odt_x8_odtd_upper` (9) | 0/1 | LP4 MR22 OP[6]/[7]，LP5 MR17 OP[6]/[7] | 0/0 | 两种类型均有效 |
 | LP4 ODTE CK/CS `odt-lp4-odte-ck/cs` | `odt_lp4_odte_ck` (10) / `_cs` (11) | 0/1 | LP4 MR22 OP[3]/[4] ODTE_CK/CS | 0/0 | LP4 only |
-| LP4 ODTD CA `odt-lp4-odtd-ca` | `odt_lp4_odtd_ca` (12) | 0/1 | LP4 MR22 OP[5] ODTD_CA | 0/0 | LP4 only；对应表字段 `otd_ca` 在 LP4 不生效 |
+| LP4 ODTD CA `odt-lp4-odtd-ca` | `odt_lp4_odtd_ca` (12) | 0/1 | LP4 MR22 OP[5] ODTD_CA | 0/0 | LP4 only；与 LP5 `orbit-otd-ca`/`otd_ca`（MR17 OP[5]）是同一个 JEDEC ODTD_CA 功能但存储不同（LP4 在 override mask 尾部，LP5 是直接 orbit 字段且板型可覆盖）；UI 用同一个类型化 **OTD CA** 标签，LP4/LP5 切换时自动显示各自后端字段 |
 
 语义与默认行为：
 
-- **UI**：拆成两张与 Training Options 同级的普通卡片并排在 Memory Topology 右侧：**MR ODT Codes**（DQ/CA/SOC/NT-DQ code + 直接字段 PHY ODT，含 override 计数、Reset 与 linked 状态；WCK enable 与 code 合并在同一字段）和 **MR ODT Options**（CS ODT code/OP、X8 ODTD、LP4 ODTE/ODTD）；`markOdtOverride()` 置对应 bit 并给字段加 `override` 标记（即使编辑回默认值也显式覆盖），linked 字段下方显示当前使能状态（如 `↔ Write ODT threshold enabled` / `disabled`）；切换 DRAM 类型会把 mask 清 0 并恢复该类型显示默认；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
+- **UI**：拆成两张与 Training Options 同级的普通卡片并排在 Memory Topology 右侧：**MR ODT Codes**（DQ/CA/SOC/NT-DQ code + 直接字段 PHY ODT，含 override 计数、Reset 与 linked 状态；WCK enable 与 code 合并在同一字段）和 **MR ODT Options**（CA ODT 直接字段；LP5: OTD CK/CS/CA 直接字段 + WCK enable/code + CS ODT code/OP；LP4: 单个类型化 OTD CA（`odt-lp4-odtd-ca`, mask bit12，与 LP5 `orbit-otd-ca` 同为 ODTD_CA 功能但采用 override tail）+ ODTE CK/CS + X8 ODTD；LP4/LP5 专属字段按当前 DRAM 类型自动显隐，直接字段不受 override mask/Reset 影响；说明文字与类型提示随卡片/切换更新）；`markOdtOverride()` 置对应 bit 并给字段加 `override` 标记（即使编辑回默认值也显式覆盖），linked 字段下方显示当前使能状态（如 `↔ Write ODT threshold enabled` / `disabled`）；切换 DRAM 类型会把 mask 清 0 并恢复该类型显示默认；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
 - **固件**：`orbit_odt_ov(cfg, bit, field, compile_time_default)` 逐字段判断 mask bit；LP5 WCK enable 独立受 bit4 控制。SCP/GPU 的 `orbit_init.c` 与 SCP `sphy_v9r8_functions.c` 的 CBT MR41/MR18 路径均已读取覆盖值。GPU 默认表 mask=0 时保留 `mr_config.h` 的 LP5 调优值（DQ=4/CA=1/CS_ODT_OP=0）；GPUCARD 的客户修改需自行板测。
 - **默认值/类型差异**：SCP LP5 与 GPU LP5 编译期宏不同；工具 UI 显示 SCP `mr_config.h` 默认值，GPU 用户若需显式写入与 SCP 相同的值（如 GPU 上写 CA=2）直接编辑该字段即可（会置 mask bit）。只改一个字段时未置位的其他字段在 SCP 用 SCP 默认，在 GPU 用 GPU 调优默认。
 - **兼容性**：旧固件（未包含该尾部解析）会忽略新增字段；旧表在新固件中因零填充 mask=0 行为不变；`firmware_image` 会把这些字段变化列为 allowed customer change 警告并提示板测。默认表/现有 golden 参考文件无需刷新。
