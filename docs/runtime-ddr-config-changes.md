@@ -212,11 +212,22 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
    - 生成 1ch OMC1 替换表时用 toolchains `gen_ddr_config 0 0 2 0 <freq> 1 --density 4 --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 --target-ddr-size 1024 --clean`（第 6 个位置参数 `macro_deflaut_ch=1`；第 4 个 `macro_two_channel=0`），再把得到的 `ddr_config.bin` 与 timing half 合成 4KiB 表；或在独立生成器中用 `--orbit-default-ch 1` 生成完整 4KiB 表，再由 `GPU_DDR_TIMING_OVERRIDE` 打包。
 2. **`TARGET_DDRSIZE` 上限语义**：当前 GPU runtime parser 与 SOC 一致，强制 `total_bytes <= TARGET_DDRSIZE`。若希望 GPU 固件在 `TARGET_DDRSIZE=4096` 编译时也能接受 8GB 表（只要 `geometry` 允许），需要把上限改为 `min(geometry, 32768)` 并确认 GPU 所有内存/VRAM/framebuffer/驱动路径都不依赖编译期 `TARGET_DDRSIZE`；建议等实板测试时再确认策略。
 3. **实板验证项（拿到 GPU 卡后）**：
-   - 通过 GPU flash 流程（YMODEM/现有 gpu flash 工具）刷入 `gpu_ramfw` 镜像，确认 UART 出现 `[DDR_RT] table accepted: ...`，无 `[DMC] invalid DDR timing table, halting GPU boot`；检查 SwInfo 的 channel/total/ddr freq 字段；
+   - 使用已固化的 `ddr-stress-suite/tools/host/gpu_ddr_runtime_matrix.py` 全量矩阵执行（先单负向 smoke 验证 halt 后 PCIe/glfdbg 恢复路径，再按物理卡匹配的 `--profile` 跑全量；详见 6.3.1）；基础镜像必须由当前 `arise2_gpu` 源码重建；
+   - 通过 GPU flash 流程（glfdbg 取代历史 YMODEM/现有 gpu flash 工具）刷入 `gpu_ramfw` 镜像，确认 UART 出现 `[DDR_RT] table accepted: ...`，无 `[DMC] invalid DDR timing table, halting GPU boot`；检查 SwInfo 的 channel/total/ddr freq 字段；
    - 验证 1ch LP4 1024MB（OMC0/OMC1）和 2ch LP5 2/4/8GB 的 DDR 初始化、training、DFS、内存读写/压力、渲染/4K/Heaven 稳定性；
    - 重点验证 1ch OMC1 的 `VMM_HASH`/`VMEM_HASH +0xC`、`FB_CHI_ID_CTRL`、NOC MIU channel、OMC reset/PHY 路径和 SwInfo/GPU 驱动对 runtime 容量的理解；
    - 若使用 `gpu_onestage` 目标，先解决其 `mem0` 链接溢出并做同样的 runtime 逻辑验证；
    - 如后续要支持同一 GPU 固件 1ch/2ch 或 LP4/LP5 切换，仍需单独的布局/描述符方案（当前与 SOC 一样只固定类型/channel，支持同类型内的容量与 1ch OMC0/OMC1）。
+
+### 6.3.1 GPU mode 全量验收矩阵（2026-12-31 固化，脚本已离线验证，待实卡）
+
+已把 GPU mode runtime DDR 全量验收流程固化为两个可复用脚本（`ddr-stress-suite@githubclaire/ddr-stress-suite`）：
+
+- `tools/host/gpu_runtime_matrix_tables.py`：读取每个基础 GPU flash 镜像 `0x7000` 的 4 KiB timing table，按 table 自身 `dram_type/channel/geometry/density/dram_t_ck` 自动识别 topology，生成正向/负向 runtime 表与替换后的完整 flash 镜像（只修改 `0x7000..0x7fff` 4 KiB 槽位），并写 `cases.json/tsv`（含基础/镜像/表 MD5、期望 UART 行、`DdrTypeIdx`/`DdrFreqIdx`）。正表只改容量/region 与 1ch `omc_channel`；负表覆盖 7 类 reject 分支（region 错、512MB、容量超上限、非法 OMC、chip geometry 减半/归零、相反 channel 表），并用 Python parser 镜像自检。
+- `tools/host/gpu_ddr_runtime_matrix.py`：支持无卡离线 `--prepare-only`/`--dry-run` 和实卡执行。默认 5 个已提交 topology（LP5 2ch 8192/4096/2048MB、LP4 2ch 2048MB、LP4 1ch 1024MB）共 **44 项 = 9 正向 + 35 负向**；默认压力模式在 6 个代表正例（每 profile 最大容量，LP4 1ch OMC0/OMC1 各一）追加 `screen_gpu_card.py --fault-modes --duration 120`、`ddr_bar2_matrix.py --stop-graphics` 与冷重启持久化；其余正例逐项做 UART + SwInfo + driver + `glmark2 --validate` 快速功能校验。
+- 实卡流程（`.100` Arise2，`0000:0b:00.0`，`arise2`，`/dev/ttyUSB0` 禁用 `/dev/ttyUSB1`，S5+WoL `enp13s0`）：只读快照当前 flash → 刷入并全量回读校验稳定镜像（默认旧 6000 稳定镜像 `3aeb...`；旧镜像缺 runtime parser、orbit region 为 legacy 布局，脚本允许作为恢复镜像并按 legacy `8192MB/2ch` 校验 SwInfo，但不允许作为 runtime 基础镜像）→ 基线 boot/SwInfo/quick GPU 验证 → 逐项 flash/reboot。每次刷写必须 `glfdbg sf -p` 成功 + `sf -d` 回读前缀 `cmp`/MD5 PASS 后才允许重启；任何失败不重启。正向精确检查 `[DDR_RT] table accepted: ...`、SwInfo（Magic `0x41524459`、ChannelSize/ChannelNum/TotalMemSize、UmaMode=0、DdrTypeIdx 4/2、DdrFreqIdx、BoardCode `0x20`、video memory）、驱动与无 fault、`glmark2 --validate` 非软件渲染。负向精确检查 `[DDR_RT] invalid timing table (<reason>), reject` + `[DMC] invalid DDR timing table, halting GPU boot` 且无 accepted/fail/USAGE FAULT；每个负向后立即恢复稳定镜像并验证 boot/UART/SwInfo/driver/quick GPU。恢复任一环节失败即 `RECOVERY_FAILED=YES` 中止，不再刷写/重启并保留远端目录供手动恢复；全部通过后再次恢复稳定镜像并清理远端 `/home/se/arise2_runtime_matrix`，输出 `summary.tsv/json` 与 `acceptance_summary.txt`。
+- 硬件前须确认基础镜像来自当前 `arise2_gpu` 源码（含 `DDR_RT` 标记；脚本硬件模式检测并拒绝旧镜像），一次只运行与物理卡匹配的单个 `--profile`（禁止跨卡型刷写）；先跑单负向 smoke（`--profile <p> --kinds negative --cases neg_512mb`）验证 GPU RAMFW halt 后 ROM 已配 PCIe、主机可经 `glfdbg sf` 恢复稳定镜像，再跑全量（完整命令/参数/风险见 `ddr-stress-suite/docs/gpu-runtime-ddr-matrix.md` 与 `arise2-soc-ddr-layout` skill）。
+- 已完成离线验证（2026-12-31）：用 5 个合成 topology 基础镜像准备出 44 项并核对仅 4KiB 表槽位变化/镜像 MD5；44 个生成表全部送入按当前 `arise2_ddr_runtime.c` 编译的 5 个 C parser harness（LP5/LP4 × 1ch/2ch），正例 `VALID=1` 且 CH/OMC/TOTAL/GEOM/NREG 全匹配，负例 `VALID=0` 且 reject reason 精确匹配；历史稳定 6000 UART/dmesg 解析（SwInfo 字段、fault 计数）与 mock 全流程/恢复失败中止逻辑测试通过。**当前仍无 GPU mode 卡，尚未执行实板矩阵或验证 halt 后 PCIe 恢复路径；离线结果不等同实板 PASS。**
 
 ### 6.4 对“当前 SCP 修改能否改到 GPU mode”的直接回答
 
@@ -230,4 +241,4 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 - **未实板覆盖**：当前板物理 DRAM 为 8GB，32GB 上限/33GB 拒绝只做单测/工具/构建验证；真实 >8GB 颗粒板不可用。
 - **未覆盖场景**：S3 休眠/热复位/DFS 全频率切换组合、LP4/LP5 同固件、ECC timing table、GPU reserved UI 大小变化、长时间浸泡；安全启动 `EDKSECURE_BOOT=1`/正式签名 FIP/FWU_FIP 验签缺少密钥/签名镜像，未验证。
 - **已知限制**：1GB 默认 4K 桌面不可用（固定 512MB GPU 窗口，`MemTotal` 约 373–379MB）；敏感/低内存压测需停桌面会话。
-- **GPU mode**：本次改动未在 `arise2_gpu` 实现或验证；GPU 卡固件需要独立适配与板测，不能把 SOC 全量矩阵 PASS 外推到 GPU mode。
+- **GPU mode**：runtime parser/OMC/capacity 适配已落入 `arise2_gpu` 并完成交叉编译、主机 parser 与离线矩阵镜像/脚本验证（`gpu_ddr_runtime_matrix.py`，44 项 + 压力/恢复）；当前仍无 GPU mode 卡，尚未做刷写/启动/渲染/BAR2 与负向 halt 后 `glfdbg` 恢复的实板验证，不能把 SOC 全量矩阵 PASS 或离线验证外推到 GPU mode。
