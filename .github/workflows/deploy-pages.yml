@@ -3,9 +3,6 @@ name: Deploy GUI to GitHub Pages
 on:
   push:
     branches: [master]
-    paths:
-      - 'templates/gui.html'
-      - '.github/workflows/deploy-pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -18,10 +15,13 @@ jobs:
       - name: Checkout master
         uses: actions/checkout@v4
 
-      - name: Prepare site
-        run: |
-          mkdir -p _site
-          cp templates/gui.html _site/index.html
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Build static browser-side site
+        run: python3 deploy/build_pages.py --output _site
 
       - name: Deploy to gh-pages
         uses: peaceiris/actions-gh-pages@v4
@@ -30,4 +30,4 @@ jobs:
           publish_dir: ./_site
           publish_branch: gh-pages
           force_orphan: true
-          commit_message: "Deploy GUI to GitHub Pages"
+          commit_message: "Deploy browser-side DDR timing tool to GitHub Pages"

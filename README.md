@@ -35,7 +35,8 @@ python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 
 
 ### Core Components
 - `gen_timing_params`: Main unified UI (modified original + orbit config integration)
-- `gui.py`: Web-based GUI (runs in browser at http://localhost:5010; public HTTPS deployment see `docs/web-deployment.md`)
+- `gui.py`: Web-based GUI (runs in browser at http://localhost:5010; public HTTPS/server deployment see `docs/web-deployment.md`)
+- `web_browser_api.py` + `web/browser_bridge.js` + `deploy/build_pages.py`: static GitHub Pages pure-browser (Pyodide) build; files stay in the browser
 - `orbit_config.py`: Python ctypes implementation of orbit_config struct
 - `ddr_config_init.py`: Python implementation of ddr_config_init() 
 - `gen_ddr_config`: Original C compiler wrapper
@@ -148,8 +149,15 @@ Public/external mode:
 - Bind address/port via `DDR_GUI_HOST` / `DDR_GUI_PORT`; HTML is served with
   `Cache-Control: no-store` and optional gzip so local updates are visible on
   the next browser load without client-side installation.
+- **Static pure-browser deployment (GitHub Pages)**: `python3 deploy/build_pages.py --output _site`
+  builds a self-contained site; the GitHub Actions workflow publishes it to `gh-pages` on
+  `master` push. The UI's upload/analyze/generate/replace operations run locally in the browser
+  via Pyodide (`web_browser_api.py`), so customer files never leave their machine. See
+  `docs/web-deployment.md` for enabling Pages, updating, and migrating to a server later.
+- The UI `Replace Timing in Firmware...` modal supports SoC FIP/FWU_FIP/FWPK and GPU full flash
+  images (auto-selected `scp-timing` / 4 KiB slot) with byte-preservation validation and download.
 - See `docs/web-deployment.md` for the deployed systemd user services,
-  external tunnel/URL, update flow, and permanent-domain options.
+  external tunnel/URL, update flow, and permanent-domain/server options.
 
 ## Firmware Image (FIP / FWU_FIP / GPU Flash) Inspection and Replacement
 

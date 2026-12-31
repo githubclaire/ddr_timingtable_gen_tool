@@ -1296,10 +1296,17 @@
             <div class="buttons">
                 <button type="button" class="btn btn-outline" onclick="saveJson()">Save JSON</button>
                 <button type="button" class="btn btn-outline" onclick="loadJson()">Load JSON</button>
-                <button type="button" class="btn btn-outline" onclick="loadBinary()">Load Binary / FIP / GPU Flash</button>
-                <button type="button" class="btn btn-outline" onclick="replaceTimingInFirmware()">Replace Timing...</button>
+                <button type="button" class="btn btn-outline" onclick="loadBinary()" title="Analyze raw timing table, FWPK, SoC FIP/FWU_FIP or GPU full flash">Load / Analyze Image...</button>
+                <button type="button" class="btn btn-outline" onclick="replaceTimingInFirmware()" title="Replace timing table in SoC FIP/FWU_FIP/FWPK or GPU full flash">Replace Timing in Firmware...</button>
                 <span class="btn-spacer"></span>
                 <button type="button" class="btn btn-success" onclick="generate()" id="generateBtn">Generate Binary</button>
+            </div>
+            <div style="margin-top:8px;font-size:12px;color:var(--text-secondary);line-height:1.6;">
+                Load / Analyze supports raw 4 KiB timing tables, FWPK containers, SoC TF-A FIP/FWU_FIP
+                (<code>scp-timing</code> entry) and GPU mode full flash images (<code>0x7000</code> /
+                <code>0x12000</code> timing slot). <strong>Replace Timing in Firmware</strong> supports
+                SOC FIP/FWU_FIP/FWPK and GPU full flash images; it only replaces the 4 KiB timing table,
+                verifies all other bytes are unchanged, and downloads a new image without overwriting input.
             </div>
         </form>
         <div id="status" class="status"></div>
@@ -1352,6 +1359,72 @@
         <div class="fp-actions">
             <button class="btn btn-outline" onclick="closeFilePathDialog()">Cancel</button>
             <button class="btn btn-primary" id="fpConfirmBtn" onclick="confirmFilePath()">OK</button>
+        </div>
+    </div>
+</div>
+
+<!-- Replace Timing in Firmware Modal -->
+<div id="replaceModal" class="modal">
+    <div class="modal-content" style="max-width:700px;">
+        <div class="modal-header">
+            <h2>Replace Timing Table in Firmware</h2>
+            <span class="close" onclick="closeReplaceModal()">&times;</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.65;margin-bottom:14px;">
+            <strong>Supported SOC firmware:</strong> TF-A FIP / FWU_FIP (with a <code>scp-timing</code>
+            entry) and FWPK multi-table containers (auto-select the matching table from the firmware).<br>
+            <strong>Supported GPU firmware:</strong> complete GPU mode flash image
+            (<code>gpu_flash_*.bin</code>; auto-detects regular <code>0x7000</code> or onestage
+            <code>0x12000</code> 4 KiB timing slot).<br>
+            Only the 4 KiB timing table is modified; ROM/signed RAM and all other bytes are verified
+            byte-for-byte unchanged. The result is downloaded by the browser and never overwrites the input.
+        </div>
+        <div style="margin-bottom:12px;">
+            <label for="replFirmwareFile" style="display:block;font-weight:600;margin-bottom:5px;">
+                1. Firmware image (SOC FIP/FWU_FIP/FWPK or GPU full flash)
+            </label>
+            <input type="file" id="replFirmwareFile" style="width:100%;"
+                   onchange="document.getElementById('replFirmwareName').textContent = (this.files && this.files[0]) ? this.files[0].name : '';">
+            <div id="replFirmwareName" style="font-size:12px;color:var(--text-secondary);margin-top:3px;"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+            <label for="replTimingFile" style="display:block;font-weight:600;margin-bottom:5px;">
+                2. New timing table (raw 4 KiB timing table; FWPK/FIP/GPU flash is also accepted and auto-extracted)
+            </label>
+            <input type="file" id="replTimingFile" style="width:100%;"
+                   onchange="document.getElementById('replTimingName').textContent = (this.files && this.files[0]) ? this.files[0].name : '';">
+            <div id="replTimingName" style="font-size:12px;color:var(--text-secondary);margin-top:3px;"></div>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;">
+            <div style="flex:1;min-width:180px;">
+                <label for="replTable" style="display:block;font-weight:600;margin-bottom:5px;">Target table (optional)</label>
+                <select id="replTable" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-alt);color:var(--text);">
+                    <option value="">Auto / default</option>
+                    <option value="lpddr4">lpddr4</option>
+                    <option value="lpddr5">lpddr5</option>
+                </select>
+            </div>
+            <div style="flex:1;min-width:180px;">
+                <label for="replOutputName" style="display:block;font-weight:600;margin-bottom:5px;">Output filename (optional)</label>
+                <input type="text" id="replOutputName" placeholder="&lt;input-name&gt;.new.bin"
+                       style="width:100%;padding:6px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-alt);color:var(--text);">
+            </div>
+        </div>
+        <div style="margin-bottom:12px;font-size:12px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;margin-right:18px;">
+                <input type="checkbox" id="replAllowIncompatible">
+                Allow incompatible timing fields (diagnostic only; may not boot)
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;">
+                <input type="checkbox" id="replForce">
+                Output even if timing table is unchanged
+            </label>
+        </div>
+        <div id="replaceStatus" class="status" style="display:none;"></div>
+        <div class="fp-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+            <button type="button" class="btn btn-outline" id="replDownloadBtn" style="display:none;" onclick="downloadReplaceResult()">Download Result Again</button>
+            <button type="button" class="btn btn-outline" onclick="closeReplaceModal()">Close</button>
+            <button type="button" class="btn btn-primary" id="replaceStartBtn" onclick="submitReplaceTiming()">Replace Timing</button>
         </div>
     </div>
 </div>
@@ -2303,15 +2376,70 @@ async function loadBinary() {
     }
 }
 
-async function replaceTimingInFirmware() {
+let lastReplaceResult = null;
+
+function showReplaceStatus(html, type) {
+    const el = document.getElementById('replaceStatus');
+    el.className = 'status ' + (type || '');
+    el.innerHTML = html;
+    el.style.display = 'block';
+}
+
+function replaceTimingInFirmware() {
+    openReplaceModal();
+}
+
+function openReplaceModal() {
+    lastReplaceResult = null;
+    ['replFirmwareFile', 'replTimingFile', 'replOutputName'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    ['replFirmwareName', 'replTimingName'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = '';
+    });
+    const table = document.getElementById('replTable');
+    if (table) table.value = '';
+    const allow = document.getElementById('replAllowIncompatible');
+    if (allow) allow.checked = false;
+    const force = document.getElementById('replForce');
+    if (force) force.checked = false;
+    const status = document.getElementById('replaceStatus');
+    if (status) { status.style.display = 'none'; status.innerHTML = ''; }
+    const dl = document.getElementById('replDownloadBtn');
+    if (dl) dl.style.display = 'none';
+    document.getElementById('replaceModal').style.display = 'block';
+}
+
+function closeReplaceModal() {
+    const modal = document.getElementById('replaceModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function downloadReplaceResult() {
+    if (lastReplaceResult && lastReplaceResult.output_b64) {
+        downloadBase64(lastReplaceResult.output_name || 'firmware.new.bin',
+                       lastReplaceResult.output_b64);
+    }
+}
+
+async function submitReplaceTiming() {
+    const inputFile = (document.getElementById('replFirmwareFile').files || [])[0];
+    const timingFile = (document.getElementById('replTimingFile').files || [])[0];
+    if (!inputFile || !timingFile) {
+        showReplaceStatus('<strong>Error:</strong> select both the firmware image and the new timing table.', 'error');
+        return;
+    }
+    const table = document.getElementById('replTable').value || null;
+    const outputName = (document.getElementById('replOutputName').value || '').trim() || null;
+    const allowIncompatible = document.getElementById('replAllowIncompatible').checked;
+    const force = document.getElementById('replForce').checked;
+    const btn = document.getElementById('replaceStartBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> Replacing...';
+    showReplaceStatus('Replacing timing table...', '');
     try {
-        const inputFile = await pickFile('');
-        if (!inputFile) return;
-        const timingFile = await pickFile('');
-        if (!timingFile) return;
-        const table = window.prompt('Target table (blank = auto/default, or lpddr4 / lpddr5; ignored for GPU flash):', '');
-        if (table === null) return;
-        showStatus('Replacing timing table...', '');
         const inputB64 = await fileToBase64(inputFile);
         const timingB64 = await fileToBase64(timingFile);
         const response = await fetch('/api/replace-upload', {
@@ -2322,50 +2450,71 @@ async function replaceTimingInFirmware() {
                 input_b64: inputB64,
                 timing_name: timingFile.name,
                 timing_b64: timingB64,
-                table: table.trim() || null,
+                table: table,
+                output_name: outputName,
+                allow_incompatible: allowIncompatible,
                 dry_run: false,
-                force: false
+                force: force
             })
         });
         const result = await response.json();
         if (result.success) {
+            lastReplaceResult = result;
             const rep = result.report || {};
             const out = rep.output || {};
             let msg = '<strong>Timing replaced.</strong>';
+            if (rep.input && rep.input.container_kind) {
+                msg += ' container=' + escapeHtmlText(rep.input.container_kind);
+            }
+            if (rep.input && rep.input.gpu) {
+                msg += ' gpu_layout=' + escapeHtmlText(rep.input.gpu.layout);
+            }
+            if (rep.selected_table || (rep.input && rep.input.selected_table)) {
+                msg += ' table=' + escapeHtmlText(rep.selected_table || rep.input.selected_table);
+            }
             if (result.output_name) {
-                msg += ' output=' + escapeHtmlText(result.output_name) +
+                msg += '<br>output=' + escapeHtmlText(result.output_name) +
                        ' size=' + escapeHtmlText(result.output_size) +
                        ' md5=' + escapeHtmlText(result.output_md5 || '');
             }
             msg += '<br>changed=' + escapeHtmlText(out.changed_bytes) +
-                   ' bytes, md5=' + escapeHtmlText(out.md5 || '');
-            if (rep.input && rep.input.container_kind) {
-                msg += ', container=' + escapeHtmlText(rep.input.container_kind);
-            }
-            if (rep.input && rep.input.gpu) {
-                msg += ', gpu_layout=' + escapeHtmlText(rep.input.gpu.layout);
-            }
+                   ' bytes, output md5=' + escapeHtmlText(out.md5 || '');
             if (rep.written === false && rep.note) {
                 msg += '<br>' + escapeHtmlText(rep.note);
             }
             (rep.warnings || []).forEach(function(w) {
                 msg += '<br>Warning: ' + escapeHtmlText(w);
             });
+            showReplaceStatus(msg, 'success');
             showStatus(msg, 'success');
+            const dl = document.getElementById('replDownloadBtn');
             if (result.output_b64) {
+                dl.style.display = 'inline-block';
                 downloadBase64(result.output_name || (inputFile.name + '.new.bin'),
                                result.output_b64);
+            } else {
+                dl.style.display = 'none';
             }
         } else {
+            lastReplaceResult = null;
             const rep = result.report || {};
             let msg = '<strong>Error:</strong> ' + escapeHtmlText(result.message || 'replace failed');
+            (rep.errors || []).forEach(function(e) {
+                msg += '<br>Error: ' + escapeHtmlText(e);
+            });
             (rep.warnings || []).forEach(function(w) {
                 msg += '<br>Warning: ' + escapeHtmlText(w);
             });
+            showReplaceStatus(msg, 'error');
             showStatus(msg, 'error');
+            document.getElementById('replDownloadBtn').style.display = 'none';
         }
     } catch (e) {
+        showReplaceStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
         showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Replace Timing';
     }
 }
 
@@ -3081,6 +3230,7 @@ document.getElementById('fpPathInput').addEventListener('keydown', function(e) {
 // Close file path modal on backdrop click
 window.onclick = function(event) {
     if (event.target === document.getElementById('filePathModal')) closeFilePathDialog();
+    if (event.target === document.getElementById('replaceModal')) closeReplaceModal();
 };
 
 // ============================================================
@@ -3096,6 +3246,7 @@ document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
         document.querySelectorAll('.help-text.visible').forEach(el => el.classList.remove('visible'));
         closeFilePathDialog();
+        closeReplaceModal();
         closeGuide();
     }
 });
