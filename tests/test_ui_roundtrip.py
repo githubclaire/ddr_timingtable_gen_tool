@@ -127,6 +127,13 @@ EXACT_ORBIT = {
     'dq-width': 'dq_width',
 }
 
+# Hardware fields where 0 means enable and 1 means disable; the UI checkbox
+# is ON when the field is 0 (checked means enabled).
+ACTIVE_LOW_GUI = {
+    'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
+    'odt-lp4-odte-ck', 'odt-lp4-odte-cs', 'odt-lp4-odtd-ca',
+}
+
 # Recoverable but not a direct struct field.
 DERIVED = {
     'two-channel': 'analysis.two_channel',
@@ -249,7 +256,13 @@ class FormCoverage(unittest.TestCase):
                 self.assertIsNotNone(opt, gui)
                 ui_val = int(opt.group(1))
             elif attrs.get('type') == 'checkbox':
-                ui_val = 1 if 'checked' in attrs else 0
+                checked = 1 if 'checked' in attrs else 0
+                # Active-low hardware fields (0=enable, 1=disable) map UI ON
+                # (checked) to field value 0 and OFF to 1.
+                if gui in ACTIVE_LOW_GUI:
+                    ui_val = 0 if checked else 1
+                else:
+                    ui_val = checked
             else:
                 ui_val = int(attrs.get('value', '0'), 0)
             code_val = int(getattr(cfg, field))
@@ -285,6 +298,59 @@ class FormCoverage(unittest.TestCase):
         self.assertEqual(eff5['odt_nt_dq_code'], 3)
         self.assertEqual(eff5['odt_cs_code'], 0)
         self.assertEqual(eff5['odt_cs_odt_op'], 1)
+
+    def test_ui_timing_defaults_match_code(self):
+        """Timing threshold defaults must match the generator/build defaults."""
+        controls = form_controls()
+        raw = open(os.path.join(ROOT, 'templates', 'gui.html')).read()
+        expected = {
+            'read-lecc-upto': '625',
+            'write-lecc-upto': '625',
+            'rpste-upto': '0',
+            'wpste-upto': '0',
+            'nt-odt-upto': '0',
+            'wck-hf-upto': '624',
+            'wck-pst1-upto': '0',
+            'wck-pst2-upto': '0',
+            'rdqs-pst1-upto': '0',
+            'rdqs-pst2-upto': '0',
+        }
+        for name, value in expected.items():
+            kind, attrs = controls[name][0]
+            self.assertEqual(kind, 'input', name)
+            self.assertEqual(attrs.get('value'), value, name)
+        self.assertIn('checked', controls['variable-trrd'][0][1])
+        # LP5 write ODT default is 10000 in the build; LP4 caps at 1249.
+        self.assertIn(
+            "writeOdtField.value = dramType === 'lpddr5' ? '10000' : '1249'",
+            raw)
+
+    def test_odt_fields_are_impedance_dropdowns_and_active_low_mapping(self):
+        controls = form_controls()
+        for name in ('odt-dq-code', 'odt-ca-code', 'odt-soc-code',
+                     'odt-nt-dq-code', 'odt-wck-code', 'odt-cs-code',
+                     'orbit-phy-odt'):
+            kind, attrs = controls[name][0]
+            self.assertEqual(kind, 'select', name)
+        raw = open(os.path.join(ROOT, 'templates', 'gui.html')).read()
+        for label in ('RZQ/1 (240 Ω)', 'RZQ/2 (120 Ω)', 'RZQ/3 (80 Ω)',
+                      'RZQ/4 (60 Ω)', 'RZQ/5 (48 Ω)', 'RZQ/6 (40 Ω)'):
+            self.assertIn(label, raw)
+        # CS ODT 2-bit code has its own JEDEC mapping.
+        self.assertIn('0 — RZQ/3 (80 Ω, default)', raw)
+        self.assertIn('1 — RZQ/2 (120 Ω)', raw)
+        self.assertIn('2 — RZQ/1 (240 Ω)', raw)
+        self.assertIn('3 — RFU (reserved)', raw)
+        # Active-low switches: default checkbox state uses the same mapping.
+        for name in ACTIVE_LOW_GUI:
+            kind, attrs = controls[name][0]
+            self.assertEqual(attrs.get('type'), 'checkbox')
+        # Code hooks for inverted UI mapping and status badges.
+        for marker in ('ACTIVE_LOW_SWITCHES', 'checkboxValueForField',
+                       'checkedForFieldValue', 'updateSwitchStates',
+                       'updatePhyOdtWarning', 'updateX8OdtdVisibility',
+                       'odt-phy-soc-warning', 'id="odtX8OdtdField"'):
+            self.assertIn(marker, raw)
 
     def test_every_control_is_accounted_for(self):
         controls = form_controls()

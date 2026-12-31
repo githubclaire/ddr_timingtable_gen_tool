@@ -7,10 +7,10 @@
 ## 1. 先看结论
 
 1. **Training 选项写入 timing table，但不是所有位都能自由控制训练行为**：存在频率门控、前置条件、冷/热启动差异和 wck_on 档临时屏蔽。
-2. **`PHY ODT` 是 3-bit 编码，合法范围 0..7**（不是 0..15）；由 PHY `zq_con6.ZQ_DS0/DS1_TERM` 及 DVFS0/1 副本使用。
+2. **`PHY ODT` 是 3-bit 编码，合法范围 0..7**（不是 0..15）；由 PHY `zq_con6.ZQ_DS0/DS1_TERM` 及 DVFS0/1 副本使用。UI 将 ODT code 都做成带 spec 阻抗值说明的下拉框（0=Disabled/Hi-Z，1..6=RZQ/1..6 = 240/120/80/60/48/40Ω；DRAM MR code 7=RFU，PHY code 7≈34Ω）。`PHY ODT` 与 `SOC ODT Code` 按 spec 应使用相同阻抗码；UI 对此只做非阻断警告（不强制联动，因为 SoC 板型固件可能在运行时覆盖 PHY ODT）。
 3. **SoC chip 固件会在运行时按板型覆盖 `phy_odt`（以及 `otd_ck/cs/ca`）**；已识别板型会覆盖表值，未知/识别失败板型当前保留 timing table 中的 `phy_odt`/`otd_*`（默认表仍是 5/1/1/1）。GPU mode 没有该板级覆盖，使用 timing table 中的值。
-4. **`otd_ck/cs/ca` 三个表字段主要写 LP5 MR17 OP[3]/[4]/[5]**；LP4 路径忽略这三个表字段，改用 MR22 OP[3]/[4]/[5] 的 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 或新增的 MR ODT Codes 覆盖字段 `odt_lp4_odte_ck/cs`、`odt_lp4_odtd_ca`。
-5. **新增 MR ODT Codes（`mr_config.h` 局部覆盖）**：UI/CLI/JSON/timing table 可覆盖 DQ/CA/SOC/WCK/NT-DQ/CS ODT code、WCK ODT enable、CS ODT OP、X8 ODTD 选择位以及 LP4 ODTE/ODTD 位；默认 `odt_override_mask=0` 时不覆盖，固件继续使用 `mr_config.h` 编译期默认值（SCP LP5 为 5/2/6，GPU DDR6400 调优为 4/1/0），旧表和现有 golden 默认输出字节不变。UI 编辑某字段会自动置对应 mask bit，且与 `write-odt-upto`/`CA ODT`/`nt-odt-upto`/WCK enable 联动（详见 3.5 节）。
+4. **`otd_ck/cs/ca` 三个表字段主要写 LP5 MR17 OP[3]/[4]/[5]**；硬件定义为 **0=enable，1=disable**。LP4 路径忽略这三个表字段，改用 MR22 OP[3]/[4]/[5] 的 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 或新增的 MR ODT Codes 覆盖字段 `odt_lp4_odte_ck/cs`、`odt_lp4_odtd_ca`（同样 0=enable，1=disable）。UI 开关 ON 即 enable，提交字段值 0；OFF 提交 1；旁边显示 `Enabled (0)` / `Disabled (1)` 状态徽标。
+5. **新增 MR ODT Codes（`mr_config.h` 局部覆盖）**：UI/CLI/JSON/timing table 可覆盖 DQ/CA/SOC/WCK/NT-DQ/CS ODT code、WCK ODT enable、CS ODT OP、X8 ODTD 选择位以及 LP4 ODTE/ODTD 位；默认 `odt_override_mask=0` 时不覆盖，固件继续使用 `mr_config.h` 编译期默认值（SCP LP5 为 5/2/6，GPU DDR6400 调优为 4/1/0），旧表和现有 golden 默认输出字节不变。UI 编辑某字段会自动置对应 mask bit，且与 `write-odt-upto`/`CA ODT`/`nt-odt-upto`/WCK enable 联动；`CA ODT` 开关和 `CA ODT Code` 放在同一字段；`X8 ODTD` 仅 x8/byte-mode 显示，x16 时隐藏（交互切到 x16 会清除 mask bit8/9）（详见 3.5 节）。
 6. **UI/CLI/JSON 对 ODT/MR 相关参数做范围/枚举校验，超过范围报错**（前端字段级/Generate 校验 + 后端 `orbit_field_registry.validate_orbit_values` / `ddr_config_init` / `gen_timing_params`）。
 7. **主频变化会动态门控 CBT / CA Vref Training**：UI 根据当前 Main Frequency 自动禁用/清零不满足条件的 `command_bus_training` 和 `ca_vref_training`，并显示提示；切回合法主频时恢复之前的选择。
 8. **当前仍不能直接把任意 MR 寄存器作为 timing table 配置项开放**：`orbit_config` 中已有的 `lp4_mr*` / `lp5_mr*` 是运行时影子缓存，不是初始化输入；本次仅开放了带白名单 mask 的 ODT 相关局部覆盖（尾部追加结构，不改变既有字段偏移），任意 MR override（Vref/DFE/驱动等）仍需版本化接口与板测（见第 6 节）。
@@ -44,28 +44,32 @@
 
 ## 3. ODT / MR 定义、取值范围与校验
 
-RZQ 典型值为 240Ω，ODT code N 通常表示 `RZQ / N`（具体以 PHY/DRAM spec 为准）。
+RZQ 典型值为 240Ω，ODT code 与阻抗映射（按 JEDEC LPDDR5/5X MR 定义，UI 下拉直接显示）：
+
+- 3-bit DRAM ODT code（DQ/CA/SOC/WCK/NT-DQ）：`0=Disable/Hi-Z`，`1=RZQ/1 (240Ω)`，`2=RZQ/2 (120Ω)`，`3=RZQ/3 (80Ω)`，`4=RZQ/4 (60Ω)`，`5=RZQ/5 (48Ω)`，`6=RZQ/6 (40Ω)`，`7=RFU`（保留；旧版文档提到的 ≈34Ω 按 DRAM MR 规范属于 RFU，工具保留 0..7 兼容值但标注 RFU）。
+- `PHY ODT`（SPHY 3-bit）：`0=Disabled/Hi-Z`，`1..6` 同上，`7=RZQ/7 (≈34Ω)`（PHY 侧）。
+- `CS ODT Code`（LP5 MR19 OP[7:6]，2-bit）：`00=RZQ/3 (80Ω, default)`，`01=RZQ/2 (120Ω)`，`10=RZQ/1 (240Ω)`，`11=RFU`；LPDDR5 固定为 RZQ/3，LPDDR5X 由该字段选择。
 
 | UI 字段 / 字段名 | 类型与范围 | 最终位置 / MR 定义 | 当前代码 / 约束 |
 |---|---|---|---|
-| `PHY ODT` / `orbit-phy-odt` / `phy_odt` | 整型 **0..7**（3-bit） | SPHY-V9R8 `zq_con6.ZQ_DS0_TERM`（bits[5:3]）、`ZQ_DS1_TERM`（bits[13:11]），以及 DVFS0/1 bank 的 `ZQ_DS0/1_TERM`（bits[18:16]/[26:24]） | Code 1=240Ω、2=120Ω、3=80Ω、4=60Ω、5=48Ω、6=40Ω、7≈34Ω；0 按 PHY/DRAM spec 为关闭/Hi-Z。**SoC chip 覆盖表**：PMIC/21A/24A=5，20A3=6，Laptop=7（同时覆盖 `otd_ck/cs/ca`）；unknown/else 保留表值（默认表为 5/1/1/1）。GPU 无覆盖，使用表值（DDR6400 调优默认 6，LP5 应与 MR17 SOC_ODT=6 匹配）。GUI 原 0..15 已收紧为 0..7；越界前后端均报错 |
-| `OTD CK` / `orbit-otd-ck` / `otd_ck` | 0/1 | LP5：MR17 OP[3] `ODTD_CK`（CK ODT termination disable）；LP4：MR22 OP[3] 使用 `odt_lp4_odte_ck` 覆盖值或编译期 `LPDDR4_ODTE_CK`（默认 0） | LP5 由 `cfg->otd_ck` 写入；LP4 路径不使用 `cfg->otd_ck`，使用的 `odt_lp4_odte_ck` 位于 MR ODT Codes 块。LP5 的 `otd_*` 可由 SoC 板型运行时覆盖 |
-| `OTD CS` / `orbit-otd-cs` / `otd_cs` | 0/1 | LP5：MR17 OP[4] `ODTD_CS`；LP4：MR22 OP[4] 使用 `odt_lp4_odte_cs` 覆盖值或编译期 `LPDDR4_ODTE_CS`（默认 0） | 同上；LP4 不使用 `cfg->otd_cs` |
-| `OTD CA` / `orbit-otd-ca` / `otd_ca` | 0/1 | LP5：MR17 OP[5] `ODTD_CA`（非目标 rank CA ODT disable）；LP4：MR22 OP[5] 使用 `odt_lp4_odtd_ca` 覆盖值或编译期 `LPDDR4_ODTD_CA`（默认 0） | 同上；LP4 不使用 `cfg->otd_ca`。它与 `ca_odt`（目标 rank MR11 CA receiver ODT 使能）不是同一个功能 |
-| `CA ODT` / `orbit-ca-odt` / `ca_odt` | 0/1 | 使能时写 MR11 OP[6:4] CA ODT 码：使用 `odt_ca_code` 覆盖值或编译期 `LPDDR4/5_CA_ODT=2`（120Ω）；0 关闭（不写 CA_ODT code） | ODT code 默认来自 `mr_config.h`，现在可通过 MR ODT Codes 的 `odt_ca_code` 单独覆盖（mask bit1）；与 `orbit-ca-odt` 联动 |
+| `PHY ODT` / `orbit-phy-odt` / `phy_odt` | 下拉 **0..7**（3-bit） | SPHY-V9R8 `zq_con6.ZQ_DS0_TERM`（bits[5:3]）、`ZQ_DS1_TERM`（bits[13:11]），以及 DVFS0/1 bank 的 `ZQ_DS0/1_TERM`（bits[18:16]/[26:24]） | 下拉选项显示 spec 阻抗：0=Disabled/Hi-Z，1=240Ω，2=120Ω，3=80Ω，4=60Ω，5=48Ω，6=40Ω，7≈34Ω。**SoC chip 覆盖表**：PMIC/21A/24A=5，20A3=6，Laptop=7（同时覆盖 `otd_ck/cs/ca`）；unknown/else 保留表值（默认表为 5/1/1/1）。GPU 无覆盖，使用表值（DDR6400 调优默认 6，LP5 应与 MR17 SOC_ODT=6 匹配）。按 spec PHY ODT 应与 SOC ODT 相同；UI 在两者不同时显示非阻断警告（不自动联动，因为板级 PHY 覆盖独立于表） |
+| `OTD CK Enable` / `orbit-otd-ck` / `otd_ck` | 0/1（**0=enable，1=disable**） | LP5：MR17 OP[3] `ODTD_CK`（CK ODT termination disable）；LP4：MR22 OP[3] 使用 `odt_lp4_odte_ck` 覆盖值或编译期 `LPDDR4_ODTE_CK`（默认 0） | LP5 由 `cfg->otd_ck` 写入；LP4 路径不使用 `cfg->otd_ck`，使用的 `odt_lp4_odte_ck` 位于 MR ODT Codes 块。UI 开关 ON=enable 提交字段 0，OFF=disable 提交 1，并显示状态徽标；LP5 `otd_*` 可由 SoC 板型运行时覆盖 |
+| `OTD CS Enable` / `orbit-otd-cs` / `otd_cs` | 0/1（**0=enable，1=disable**） | LP5：MR17 OP[4] `ODTD_CS`；LP4：MR22 OP[4] 使用 `odt_lp4_odte_cs` 覆盖值或编译期 `LPDDR4_ODTE_CS`（默认 0） | 同上；LP4 不使用 `cfg->otd_cs`；不是 CS ODT Code/OP 的使能 |
+| `OTD CA Enable` / `orbit-otd-ca` / `otd_ca` | 0/1（**0=enable，1=disable**） | LP5：MR17 OP[5] `ODTD_CA`（非目标 rank CA ODT disable）；LP4：MR22 OP[5] 使用 `odt_lp4_odtd_ca` 覆盖值或编译期 `LPDDR4_ODTD_CA`（默认 0） | 同上；LP4 不使用 `cfg->otd_ca`。它与 `ca_odt`（目标 rank MR11 CA receiver ODT 使能，1=enable）不是同一个功能 |
+| `CA ODT Enable / Code` / `orbit-ca-odt` / `ca_odt` + `odt-ca-code` | 0/1；code 下拉 0..7 | 使能时写 MR11 OP[6:4] CA ODT 码：使用 `odt_ca_code` 覆盖值或编译期 `LPDDR4/5_CA_ODT=2`（120Ω）；0 关闭（不写 CA_ODT code）。下拉显示 0=Disabled、1=240Ω、2=120Ω(default)、3=80Ω、4=60Ω、5=48Ω、6=40Ω、7=RFU | ODT code 默认来自 `mr_config.h`，可通过 MR ODT Codes 的 `odt_ca_code` 单独覆盖（mask bit1）；`CA ODT` 开关与 code 合并在 MR ODT Codes 同一字段，关闭时 code 只读 |
 | `MRR Byte Lane` / `orbit-mrr-byte-lane` / `mrr_byte_lane` | **0..0xFF**（8-bit mask） | `ORBIT_MRR_BYTE_LANE` 寄存器 `0x120`：field0 (SW) 与 field1 都写入 masked 后的 mask；用于板级/封装 byte lane 扭转时选择 MRR 返回数据的 byte lane | 默认随 `dq_width` 派生：32→`0x11`、8→`0xFF`、16/4→`0x55`；可手工覆盖用于客户自定义板级布线。**SCP/GPU 编译 `DDR_BIT_SW=1` 的非 HH 板当前在 `orbit_init.c` 中硬编码 0x101/0x202 并覆盖此字段**；`DDR_BIT_SW=0` 或 HH mini-PC 路径使用表值。`DDR_BIT_SW` 本身仍是编译期宏，不在 timing table 中 |
 | `Byte Lane Inversion` / `orbit-byte-lane-inversion` / `byte_lane_inversion` | **0..0xFF**（8-bit mask） | `ORBIT_BYTE_LANE_INVERSION` 寄存器 `0x124`；标记哪些 byte lane 的 8 bit 引脚顺序在板级/封装上被反转（1st↔8th, ...） | 默认 `0x00`；`orbit_init.c` 无条件按表写入（所有板型/DRAM 类型）；硬件布线相关，错误设置会导致 MRR/训练读回错误 |
-| `Write ODT` / `write-odt-upto` | LP4 **0..1249 ps**；LP5 **0..10000 ps** | 逐 period 阈值 `write_odt = (threshold >= period)`；启用时写 MR11 OP[2:0] DQ_ODT：使用 `odt_dq_code` 覆盖值或 LP4 `LPDDR4_DQ_ODT=3`（80Ω）、LP5 `LPDDR5_DQ_ODT=5`（48Ω） | 这是阈值不是阻抗码；LP4 后端旧行为会把 >1249 钳位到 1249，Web UI/新校验应报范围错误；支持 ps 或 MT/s 显示（`MT/s = 2,000,000 / ps`）；与 MR ODT Codes 的 `odt_dq_code` 联动 |
-| `NT-ODT` / `nt-odt-upto` | LP5 **0..10000 ps** | 逐 period 阈值 `nt_odt = (threshold >= period)`；没有单独的 NT-ODT enable checkbox，阈值 >0 即启用、0 禁用；启用时 MR11 OP[3] NT_ODT_EN=1，MR41 OP[7:5] 使用 `odt_nt_dq_code` 覆盖值或 `LPDDR5_NT_DQ_ODT=3`（80Ω） | LP5 only；MR41 code 写入在 `proc_cbt` 路径跳过；需 DRAM 支持 NT-ODT；与 `odt_nt_dq_code` 联动；`Enhanced NT-ODT` 是独立的 MR0/时序能力选项，不是 MR11 NT_ODT_EN 开关 |
+| `Write ODT` / `write-odt-upto` | LP4 **0..1249 ps**（默认 1249）；LP5 **0..10000 ps**（默认 10000） | 逐 period 阈值 `write_odt = (threshold >= period)`；启用时写 MR11 OP[2:0] DQ_ODT：使用 dropdown `odt_dq_code` 覆盖值或 LP4 `LPDDR4_DQ_ODT=3`（80Ω）、LP5 `LPDDR5_DQ_ODT=5`（48Ω） | 这是阈值不是阻抗码；LP4 后端旧行为会把 >1249 钳位到 1249，Web UI/新校验应报范围错误；支持 ps 或 MT/s 显示（`MT/s = 2,000,000 / ps`）；与 MR ODT Codes 的 `odt_dq_code` 联动；UI 切 DRAM 类型时同步 LP4 1249 / LP5 10000 |
+| `NT-ODT` / `nt-odt-upto` | LP5 **0..10000 ps**（默认 0=disabled） | 逐 period 阈值 `nt_odt = (threshold >= period)`；没有单独的 NT-ODT enable checkbox，阈值 >0 即启用、0 禁用；启用时 MR11 OP[3] NT_ODT_EN=1，MR41 OP[7:5] 使用 dropdown `odt_nt_dq_code` 覆盖值或 `LPDDR5_NT_DQ_ODT=3`（80Ω） | LP5 only；MR41 code 写入在 `proc_cbt` 路径跳过；需 DRAM 支持 NT-ODT；与 `odt_nt_dq_code` 联动；`Enhanced NT-ODT` 是独立的 MR0/时序能力选项，不是 MR11 NT_ODT_EN 开关 |
 | `Enhanced NT-ODT` / `enhanced-nt-odt` | 0/1（checkbox） | timing 参数 `LPDDR5_ENHANCED_NT_ODT`；设备能力对应 MR0 OP[0] | LP5 only；`orbit_init.c` 中 MR0 OP[0] 校验当前被注释掉，不匹配不会被固件拒绝，需按颗粒 spec 确认 |
 | `Read DBI` / `read-dbi-upto`、`Write DBI` / `write-dbi-upto` | **0..10000 ps** | 逐 period 阈值（`>=`），控制 timing entry `read_dbi`/`write_dbi`；MR3 OP[6] Read DBI / OP[7] Write DBI（LP4/LP5） | 阈值不是固定 MR 位；按 period 变化 |
-| `Read LECC` / `read-lecc-upto`、`Write LECC` / `write-lecc-upto` | LP5 **0..10000 ps** | 严格 `period < threshold`；控制 `read_link_parity`/`write_link_parity`，写 MR22 OP[6] RECC / OP[4] WECC（LP5）；同时影响 memcfg 表 | LP5 only；在慢速/wck-off DFS 点固件可能清除 link parity |
-| `RPSTE` / `rpste-upto`、`WPSTE` / `wpste-upto` | LP4 **0..10000 ps** | `rpste` 控制 LP4 MR1 OP[7] RPST；`wpste` 控制 timing entry 的 post-amble flag（MR3 WPST 使用编译期 `LPDDR4_WPST=0`） | LP4 only；`threshold >= period` |
+| `Read LECC` / `read-lecc-upto`、`Write LECC` / `write-lecc-upto` | LP5 **0..10000 ps**（默认 625/625，与 SCP/GPU 构建一致） | 严格 `period < threshold`；控制 `read_link_parity`/`write_link_parity`，写 MR22 OP[6] RECC / OP[4] WECC（LP5）；同时影响 memcfg 表 | LP5 only；在慢速/wck-off DFS 点固件可能清除 link parity |
+| `RPSTE` / `rpste-upto`、`WPSTE` / `wpste-upto` | LP4 **0..10000 ps**（默认 0/0） | `rpste` 控制 LP4 MR1 OP[7] RPST；`wpste` 控制 timing entry 的 post-amble flag（MR3 WPST 使用编译期 `LPDDR4_WPST=0`） | LP4 only；`threshold >= period` |
 | `BG Mode` / `bg-mode-upto` | LP5 **0..10000 ps** | 逐 period 阈值控制 `bank_mode`，写 MR3 OP[3]（16-bank/bank-group） | LP5 only |
 | `WCK 1:4` / `wck-1to4-upto` | **0..10000 ps** | `wck_ratio = (threshold >= tWCK) ? 4 : 2`；MR18 OP[7] CKR 在 ratio=2 时为 1；同时影响 memcfg/PHY | 必须使支持的 LP5 频点映射正确（314/333/357/364/418/556/628 → ratio 4，2500 → ratio 2）；否则频率校验拒绝 |
-| `WCK HF` / `wck-hf-upto` | LP5 **0..10000 ps** | 控制 `wck_fm`；写 MR18 OP[3] WCK_FM | LP5 only |
+| `WCK HF` / `wck-hf-upto` | LP5 **0..10000 ps**（默认 624，generator 默认） | 控制 `wck_fm`；写 MR18 OP[3] WCK_FM | LP5 only |
 | `WCK Always-On From/Upto` / `wck-always-on-from` / `wck-always-on-upto` | **0..10000 ps**（0=unbounded/1e6） | 控制 `wck_on`；写 MR18 OP[4] WCK_ON；有效窗口 `[upto_eff, from_eff]` | 名称与直觉相反；`0` 映射为无界 |
-| `WCK PST1/2` / `wck-pst1-upto` / `wck-pst2-upto`；`RDQS PST1/2` | **0..10000 ps** | 控制 `wck_pst`/`rdqs_pst` 等 timing entry，写 LP5 MR10（WCK/RDQS post-amble 字段） | `pst2 <= pst1`；LP5 only |
+| `WCK PST1/2` / `wck-pst1-upto` / `wck-pst2-upto`；`RDQS PST1/2` | **0..10000 ps**（默认 0/0） | 控制 `wck_pst`/`rdqs_pst` 等 timing entry，写 LP5 MR10（WCK/RDQS post-amble 字段） | `pst2 <= pst1`；LP5 only |
 | 其他 training / 周期字段 | 0/1 或上表范围 | 见第 2 节 | `orbit_field_registry` 中 `choices` 校验 0/1；数值型按 registry 范围校验；未知参数类型报错 |
 
 > 说明：LP4 `otd_ck/cs/ca` 三个原表字段仍不参与 LP4 MR22 组装（保留兼容语义）；LP4 的 MR22 OP[3]/[4]/[5]/[6]/[7] 与 MR11 DQ/CA code 现在通过 3.5 节的 MR ODT Codes 白名单字段（`odt_lp4_odte_ck/cs`、`odt_lp4_odtd_ca`、`odt_x8_odtd_lower/upper`、`odt_dq_code`、`odt_ca_code`、`odt_soc_code`）覆盖；未置 mask bit 时仍使用 `mr_config.h` 编译期常量。
@@ -108,7 +112,8 @@ UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py` / SCP `ddr_config.
 | `phy_odt` | 5 | **5**（SoC；GPU DDR6400 调优版 6） | 3-bit；0..7 |
 | `ca_odt` / `otd_ck` / `otd_cs` / `otd_ca` | 1 | **1 / 1 / 1 / 1** | 0/1 |
 | `odt_override_mask` | 0（不覆盖） | **0** | `0..0x1FFF`；置 bit 才从表读取对应 ODT 覆盖值，旧表和默认新表全零 |
-| MR ODT Codes 显示默认（effective） | LP4 3/2/4；LP5 5/2/6/5/1/3/0/1（DQ/CA/SOC/WCK/WCK_EN/NT/CS/CS_OP） | UI 按 DRAM 类型显示上述 SCP 默认值；实际存储字段在 mask=0 时为 0，固件回退 `mr_config.h`（GPU LP5 调优为 DQ=4/CA=1/CS_OP=0） | code 0..7（CS 0..3）；enable 0/1 |
+| MR ODT Codes 显示默认（effective） | LP4 3/2/4；LP5 5/2/6/5/1/3/0/1（DQ/CA/SOC/WCK/WCK_EN/NT/CS/CS_OP） | UI 按 DRAM 类型显示上述 SCP 默认值；实际存储字段在 mask=0 时为 0，固件回退 `mr_config.h`（GPU LP5 调优为 DQ=4/CA=1/CS_OP=0）；`otd_ck/cs/ca` 默认 1/1/1（disabled），LP4 `odt_lp4_odte_ck/cs`、`odt_lp4_odtd_ca` 默认 0（enabled） | code 0..7（CS 0..3）；enable/disable 0/1 |
+| Timing 阈值（与 SCP/GPU code 默认一致） | `read/write-lecc=625`、`write-odt=10000(LP5)/1249(LP4)`、`read/write-dbi=10000`、`wck-1to4=630`、`wck-always-on=0/630`、`nt-odt=0`、`bg-mode=625`、`wck-hf=624`、`wck/rdqs-pst=0`、`rpste/wpste=0`、LP4 `variable-trrd=1`、`txsr-as-1st-ed=1`、`wdqs-ctrl-mode=1` | UI defaults 与上述一致；`write-odt-upto` 在 DRAM 类型切换时按 LP4 1249 / LP5 10000 更新 | 0..10000 ps；LP4 write-odt 上限 1249 |
 | training 开关 / `periodic_training` | 1 | **全部 1** | 0/1 |
 
 - **`periodic_training_period` 说明**：SCP 源码字面量 `164000` 赋给 `uint16_t` 字段，实际存储为 `32928`；旧版 UI 显示 `164000` 容易让客户误以为写入的是 164000。当前 UI 与 `ddr_config_init.py`/`gen_timing_params`/registry 默认值统一为有效值 **32928**，并把范围收紧到 `1000..65535`，越界前后端报错。
@@ -128,7 +133,7 @@ UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py` / SCP `ddr_config.
 
 当前工具的联动/校验：
 
-- **Web UI**：修改 `DQ Width` 时自动同步 `Byte Mode`（DQ=8→x8/1，其他→x16/0），并同时刷新默认 `MRR Byte Lane`；手工把 Byte Mode 改成与 DQ Width 不一致时，字段显示红色错误并在 `Generate Binary` 时拒绝；加载旧 JSON/二进制含不一致值时保留原值并显示错误，要求重新选择后才会生成（不静默改写）。
+- **Web UI**：修改 `DQ Width` 时自动同步 `Byte Mode`（DQ=8→x8/1，其他→x16/0），并同时刷新默认 `MRR Byte Lane`；手工把 Byte Mode 改成与 DQ Width 不一致时，字段显示红色错误并在 `Generate Binary` 时拒绝；加载旧 JSON/二进制含不一致值时保留原值并显示错误，要求重新选择后才会生成（不静默改写）。`X8 ODTD` 字段只在 `byte_mode=1`（x8）显示；选择 x16 时隐藏并清除 override mask bit8/9，选择 x8 时显示。
 - **CLI/JSON/后端**：`gen_timing_params`/`gen_ddr_config`/`ddr_config_init.py` 均拒绝显式不一致的 `dq-width`/`byte_mode`（CLI 未指定 `--orbit-byte-mode` 时自动按 `dq_width==8` 推导；显式不一致返回错误）；C 模板与 SCP `ddr_config.h` 也加入 `#error` 编译期检查；`gui.build_generate_cmd` 在 Web API 路径同样校验。
 - **测试**：`tests/test_ui_roundtrip.py`、`tests/test_ui_param_coverage.py`、`tests/test_ddr_config_init.py`、`tests/test_c_python_parity.py` 覆盖联动值与拒绝路径。
 
@@ -159,23 +164,23 @@ timing table 的 `orbit_config` 尾部在 `region_end` 之后、`prbs_result` �
 
 | UI 字段 | 字段名（bit） | 范围 | 写入 MR/位 | SCP effective 默认（LP4 / LP5） | 联动/说明 |
 |---|---|---|---|---|---|
-| DQ ODT Code `odt-dq-code` | `odt_dq_code` (0) | 0..7 | MR11 OP[2:0] DQ_ODT（LP4/LP5；`tp->write_odt=1` 时） | 3 / 5 | 与 `write-odt-upto > 0` 联动只读；受 `write_odt` timing flag 控制 |
-| CA ODT Code `odt-ca-code` | `odt_ca_code` (1) | 0..7 | MR11 OP[6:4] CA_ODT（LP4/LP5；`ca_odt=1` 时） | 2 / 2 | 与 `CA ODT` 复选框联动；不是 `otd_ca`（MR17 OP[5]） |
+| DQ ODT Code `odt-dq-code` | `odt_dq_code` (0) | 0..7 下拉 | MR11 OP[2:0] DQ_ODT（LP4/LP5；`tp->write_odt=1` 时） | 3 / 5 | 下拉显示 0=Disable、1..6=RZQ/1..6、7=RFU；与 `write-odt-upto > 0` 联动只读；受 `write_odt` timing flag 控制 |
+| CA ODT Code `odt-ca-code` | `odt_ca_code` (1) | 0..7 下拉 | MR11 OP[6:4] CA_ODT（LP4/LP5；`ca_odt=1` 时） | 2 / 2 | 与 `CA ODT` 开关合并在 MR ODT Codes 同一字段；不是 `otd_ca`（MR17 OP[5]）；下拉显示阻抗 |
 | SOC ODT Code `odt-soc-code` | `odt_soc_code` (2) | 0..7 | LP4 MR22 OP[2:0] / LP5 MR17 OP[2:0] SOC_ODT | 4 / 6 | GPU LP5 调优仍 6 |
 | WCK ODT Code `odt-wck-code` | `odt_wck_code` (3) | 0..7 | LP5 MR18 OP[2:0] WCK_ODT（主路径 + CBT） | 0 / 5 | LP5 only；受 `odt-wck-en` 控制 |
 | WCK ODT Enable `odt-wck-en` | `odt_wck_en` (4) | 0/1 | LP5：1 写入 WCK_ODT code，0 强制不写/关闭 | 0 / 1 | LP5 only；关闭时 WCK code 输入只读 |
-| NT DQ ODT Code `odt-nt-dq-code` | `odt_nt_dq_code` (5) | 0..7 | LP5 MR41 OP[7:5] NT_DQ_ODT（`tp->nt_odt=1` 时，主路径+CBT） | 0 / 3 | LP5 only；与 `nt-odt-upto > 0` 联动 |
-| CS ODT Code `odt-cs-code` | `odt_cs_code` (6) | 0..3 | LP5 MR19 OP[7:6] CS_ODT | 0 / 0 | LP5 only，2-bit |
-| CS ODT OP `odt-cs-odt-op` | `odt_cs_odt_op` (7) | 0/1 | LP5 MR11 OP[7] CS_ODT_OP | 0 / 1 | LP5 only |
-| X8 ODTD Lower/Upper `odt-x8-odtd-lower/upper` | `odt_x8_odtd_lower` (8) / `odt_x8_odtd_upper` (9) | 0/1 | LP4 MR22 OP[6]/[7]，LP5 MR17 OP[6]/[7] | 0/0 | 两种类型均有效 |
-| LP4 ODTE CK/CS `odt-lp4-odte-ck/cs` | `odt_lp4_odte_ck` (10) / `_cs` (11) | 0/1 | LP4 MR22 OP[3]/[4] ODTE_CK/CS | 0/0 | LP4 only |
-| LP4 ODTD CA `odt-lp4-odtd-ca` | `odt_lp4_odtd_ca` (12) | 0/1 | LP4 MR22 OP[5] ODTD_CA | 0/0 | LP4 only；与 LP5 `orbit-otd-ca`/`otd_ca`（MR17 OP[5]）是同一个 JEDEC ODTD_CA 功能但存储不同（LP4 在 override mask 尾部，LP5 是直接 orbit 字段且板型可覆盖）；UI 用同一个类型化 **OTD CA** 标签，LP4/LP5 切换时自动显示各自后端字段 |
+| NT DQ ODT Code `odt-nt-dq-code` | `odt_nt_dq_code` (5) | 0..7 下拉 | LP5 MR41 OP[7:5] NT_DQ_ODT（`tp->nt_odt=1` 时，主路径+CBT） | 0 / 3 | LP5 only；与 `nt-odt-upto > 0` 联动；下拉显示阻抗（0=Disable、1..6=RZQ/1..6、7=RFU） |
+| CS ODT Code `odt-cs-code` | `odt_cs_code` (6) | 0..3 下拉 | LP5 MR19 OP[7:6] CS_ODT | 0 / 0 | LP5 only，2-bit；映射 0=RZQ/3(80Ω)/1=RZQ/2(120Ω)/2=RZQ/1(240Ω)/3=RFU；LPDDR5 固定 RZQ/3，LPDDR5X 可选 |
+| CS ODT OP `odt-cs-odt-op` | `odt_cs_odt_op` (7) | 0/1 | LP5 MR11 OP[7] CS_ODT_OP | 0 / 1 | LP5 only；状态显示 Basic(0)/Option(1) |
+| X8 ODTD Lower/Upper `odt-x8-odtd-lower/upper` | `odt_x8_odtd_lower` (8) / `odt_x8_odtd_upper` (9) | 0/1（1=disable 选中 byte） | LP4 MR22 OP[6]/[7]，LP5 MR17 OP[6]/[7] | 0/0 | 仅 x8/byte_mode=1 显示；x16 隐藏；0=follow、1=disable 选中 byte；状态显示 Lower/Upper Follow/Disable |
+| LP4 ODTE CK/CS `odt-lp4-odte-ck/cs` | `odt_lp4_odte_ck` (10) / `_cs` (11) | 0/1（**0=enable, 1=disable**） | LP4 MR22 OP[3]/[4] ODTE_CK/CS | 0/0 | LP4 only；UI 开关 ON=enable 提交 0，OFF=disable 提交 1；状态显示 Enabled(0)/Disabled(1) |
+| LP4 ODTD CA `odt-lp4-odtd-ca` | `odt_lp4_odtd_ca` (12) | 0/1（**0=enable, 1=disable**） | LP4 MR22 OP[5] ODTD_CA | 0/0 | LP4 only；与 LP5 `orbit-otd-ca`/`otd_ca`（MR17 OP[5]，同样 0=enable/1=disable）是同一个 JEDEC ODTD_CA 功能但存储不同（LP4 在 override mask 尾部，LP5 是直接 orbit 字段且板型可覆盖）；UI 用同一个类型化 **OTD CA Enable** 标签，LP4/LP5 切换时自动显示各自后端字段 |
 
 > 说明：`CS ODT Code`（LP5 MR19 OP[7:6]，2-bit CS termination code）和 `CS ODT OP`（LP5 MR11 OP[7] behavior option）都不是 `OTD CS`（LP5 MR17 OP[4] ODTD_CS，非目标 rank CS ODT disable）；三者是不同寄存器位，当前固件没有使能耦合关系，UI 不做错误联动。
 
 语义与默认行为：
 
-- **UI**：拆成两张与 Training Options 同级的普通卡片并排在 Memory Topology 右侧：**MR ODT Codes**（DQ/CA/SOC/NT-DQ code + 直接字段 PHY ODT，含 override 计数、Reset 与 linked 状态；WCK enable 与 code 合并在同一字段）和 **MR Options**（CA ODT 直接字段；LP5: OTD CK/CS/CA 直接字段 + WCK enable/code + CS ODT code/OP + MR28 ZQ Background Mode；LP4: 单个类型化 OTD CA（`odt-lp4-odtd-ca`, mask bit12，与 LP5 `orbit-otd-ca` 同为 ODTD_CA 功能但采用 override tail）+ ODTE CK/CS + X8 ODTD；LP4/LP5 专属字段按当前 DRAM 类型自动显隐，直接字段不受 override mask/Reset 影响；说明文字与类型提示随卡片/切换更新）。`ZQ Background Mode` 与 `ZQ Calibration` 状态联动显示（周期 ZQ 关闭时提示 MR28 模式仍写入）；`CS ODT Code`/`CS ODT OP`/`OTD CS` 为不同 MR 位，不做使能耦合；`markOdtOverride()` 置对应 bit 并给字段加 `override` 标记（即使编辑回默认值也显式覆盖），linked 字段下方显示当前使能状态（如 `↔ Write ODT threshold enabled` / `disabled`）；切换 DRAM 类型会把 mask 清 0 并恢复该类型显示默认；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
+- **UI**：拆成两张与 Training Options 同级的普通卡片并排在 Memory Topology 右侧：**MR ODT Codes**（DQ/NT-DQ/SOC code 下拉、PHY ODT 下拉 + 与 SOC ODT 不一致的非阻断警告、CA ODT Enable 开关与 CA ODT Code 下拉合并为同一字段，含 override 计数、Reset 与 linked 状态）和 **MR Options**（LP5: OTD CK/CS/CA Enable 开关 + WCK enable/code + CS ODT code/OP + MR28 ZQ Background Mode；LP4: 类型化 OTD CA Enable（`odt-lp4-odtd-ca`, mask bit12）+ ODTE CK/CS Enable + X8 ODTD；LP4/LP5 专属字段按当前 DRAM 类型自动显隐）。所有 ODT code 用带 spec 阻抗说明的下拉框；所有 0=enable/1=disable 的开关（LP5 `orbit-otd-ck/cs/ca`、LP4 `odt-lp4-odte-ck/cs`、`odt-lp4-odtd-ca`）在 UI 中 ON=enable 提交字段值 0、OFF=disable 提交 1，并在旁边显示 `Enabled (0)` / `Disabled (1)` 状态；`X8 ODTD` 仅 byte_mode=1/x8 显示，选择 x16 时隐藏并清除 mask bit8/9；`CS ODT OP` 显示 Basic(0)/Option(1)；`ZQ Background Mode` 显示 Background(1)/Normal(0) 并与 `ZQ Calibration` 状态联动；`CS ODT Code`/`CS ODT OP`/`OTD CS` 为不同 MR 位，不做使能耦合；`markOdtOverride()` 置对应 bit 并给字段加 `override` 标记（即使编辑回默认值也显式覆盖），linked 字段下方显示当前使能状态；切换 DRAM 类型会把 mask 清 0、恢复该类型显示默认并同步 write-odt-upto（LP4 1249 / LP5 10000）；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
 - **固件**：`orbit_odt_ov(cfg, bit, field, compile_time_default)` 逐字段判断 mask bit；LP5 WCK enable 独立受 bit4 控制。SCP/GPU 的 `orbit_init.c` 与 SCP `sphy_v9r8_functions.c` 的 CBT MR41/MR18 路径均已读取覆盖值。GPU 默认表 mask=0 时保留 `mr_config.h` 的 LP5 调优值（DQ=4/CA=1/CS_ODT_OP=0）；GPUCARD 的客户修改需自行板测。
 - **默认值/类型差异**：SCP LP5 与 GPU LP5 编译期宏不同；工具 UI 显示 SCP `mr_config.h` 默认值，GPU 用户若需显式写入与 SCP 相同的值（如 GPU 上写 CA=2）直接编辑该字段即可（会置 mask bit）。只改一个字段时未置位的其他字段在 SCP 用 SCP 默认，在 GPU 用 GPU 调优默认。
 - **兼容性**：旧固件（未包含该尾部解析）会忽略新增字段；旧表在新固件中因零填充 mask=0 行为不变；`firmware_image` 会把这些字段变化列为 allowed customer change 警告并提示板测。默认表/现有 golden 参考文件无需刷新。
@@ -258,7 +263,7 @@ timing table 的 `orbit_config` 尾部在 `region_end` 之后、`prbs_result` �
 
 ## 7. 相关文档
 
-- 频率计划与 MT/s/Gbps UI：`docs/customer-frequency-plan-guide.md`
+- 频率计划与 MT/s UI：`docs/customer-frequency-plan-guide.md`
 - SoC/GPU 固件类型识别与 timing table 替换：`docs/firmware-timing-replace-guide.md`
 - timing table 变量总表：`docs/timing-table-variables-and-examples.md`
 - 参数关系与 SCP 传递：`docs/parameter-relationships.md`

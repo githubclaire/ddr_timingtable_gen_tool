@@ -715,7 +715,7 @@ def parse_args():
         ('--orbit-odt-wck-code', 'LP5 MR18 WCK_ODT code 0..7 (default 5)'),
         ('--orbit-odt-wck-en', 'LP5 WCK ODT enable 0/1 (default 1)'),
         ('--orbit-odt-nt-dq-code', 'LP5 MR41 NT_DQ_ODT code 0..7 (default 3)'),
-        ('--orbit-odt-cs-code', 'LP5 MR19 CS ODT/termination code 0..3'),
+        ('--orbit-odt-cs-code', 'LP5 MR19 CS ODT code: 0=RZQ/3(80), 1=RZQ/2(120), 2=RZQ/1(240), 3=RFU'),
         ('--orbit-odt-cs-odt-op', 'LP5 MR11 OP[7] CS ODT option 0/1'),
         ('--orbit-odt-x8-odtd-lower', 'LP4 MR22 OP[6] / LP5 MR17 OP[6] lower byte select 0/1'),
         ('--orbit-odt-x8-odtd-upper', 'LP4 MR22 OP[7] / LP5 MR17 OP[7] upper byte select 0/1'),
@@ -726,9 +726,9 @@ def parse_args():
         orbit_grp.add_argument(_odt_flag, type=lambda s: int(s, 0), default=None,
                                help=_odt_help)
 
-    orbit_grp.add_argument('--orbit-otd-ck', type=int, default=1, choices=[0,1], help='CK ODT termination')
-    orbit_grp.add_argument('--orbit-otd-cs', type=int, default=1, choices=[0,1], help='CS ODT termination')
-    orbit_grp.add_argument('--orbit-otd-ca', type=int, default=1, choices=[0,1], help='CA ODT termination')
+    orbit_grp.add_argument('--orbit-otd-ck', type=int, default=1, choices=[0,1], help='LP5 MR17 ODTD_CK: 0=enable, 1=disable')
+    orbit_grp.add_argument('--orbit-otd-cs', type=int, default=1, choices=[0,1], help='LP5 MR17 ODTD_CS: 0=enable, 1=disable')
+    orbit_grp.add_argument('--orbit-otd-ca', type=int, default=1, choices=[0,1], help='LP5 MR17 ODTD_CA: 0=enable, 1=disable')
     orbit_grp.add_argument('--orbit-zq-bg-mode', type=int, default=1, choices=[0,1], help='LPDDR5 ZQ background mode')
     orbit_grp.add_argument('--orbit-lpddr4-rpre', type=int, default=-1, choices=[-1,0,1],
                            help='LPDDR4 read preamble (auto by dram_t_ck when -1)')

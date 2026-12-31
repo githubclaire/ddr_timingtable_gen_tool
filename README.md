@@ -4,7 +4,7 @@ Unified tool for generating DDR timing tables and orbit configuration binaries f
 
 Key documentation:
 
-- [Customer frequency modification guide](docs/customer-frequency-plan-guide.md) — customer-facing MT/s / Gbps UI, supported fixed frequency points, presets, constraints and valid/invalid examples (Chinese).
+- [Customer frequency modification guide](docs/customer-frequency-plan-guide.md) — customer-facing MT/s UI, supported fixed frequency points, presets, constraints and valid/invalid examples (Chinese).
 - [Firmware timing replacement guide](docs/firmware-timing-replace-guide.md) — SoC FIP/FWU_FIP/FWPK vs GPU full-flash content auto-detection, target slots, validation/report fields and troubleshooting (Chinese).
 - [Training / ODT / MR constraints](docs/training-odt-constraints.md) — training option gates, PHY ODT 0..7 range and board overrides, ODT/CA ODT/MR register definitions, unknown-board debug notes and MR-open design (Chinese).
 - [Timing table controllable variables and examples](docs/timing-table-variables-and-examples.md) — timing_param / orbit_config fields, CLI/JSON/GUI/replacement examples.
@@ -101,7 +101,7 @@ All original `gen_timing_params` arguments supported:
 - `--orbit-lp5-freq-set`: deprecated/ignored (kept for CLI compatibility);
   use `--orbit-freq-level` to choose the LPDDR5 boot set.
 - **Frequency-plan linkage / validation** (`freq_plan.py`): the UI exposes fixed
-  supported-point dropdowns for Main Frequency (shown in MT/s / Gbps) and DFS
+  supported-point dropdowns for Main Frequency (shown in MT/s) and DFS
   Levels (options filtered by DRAM type/order; `0` = unused) and auto-derives
   read-only Periods / Data Rates; selecting a Freq Level preset applies Main +
   DFS + matching Periods together. Advanced / Debug Frequency Options (collapsed)
@@ -144,14 +144,14 @@ Then open http://localhost:5010 in your browser.
 
 Features:
 - All CLI parameters exposed in categorized sections
-- Fixed-point frequency plan UI in customer-friendly **MT/s / Gbps** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s/Gbps prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
+- Fixed-point frequency plan UI in customer-friendly **MT/s** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
 - ps / **MT/s** unit toggle for editable timing thresholds (MT/s = 2,000,000 / period_ps; fixed frequency dropdowns/auto Periods stay in ps internally)
 - Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions; DQ Width <-> Byte Mode linked (DQ8=x8/1, others=x16/0); board MRR byte-lane/inversion fields exposed with 0..0xFF validation; MR ODT Codes partial overrides linked to write-odt/CA ODT/NT-ODT/WCK enable, default mask 0 = `mr_config.h` defaults (see `docs/training-odt-constraints.md`)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
 - Generate binary with modified parameters (browser download)
-- Frequency Plan links `Freq Level` -> Main Frequency (`dram_t_ck`) + DFS Levels + auto Periods; Main/DFS dropdowns show MT/s / Gbps with internal tCK/tWCK ps reference, only offer supported points, and validate against exact timing entries / SCP PLL/rate-map before generation; unsupported loaded values require re-selection
+- Frequency Plan links `Freq Level` -> Main Frequency (`dram_t_ck`) + DFS Levels + auto Periods; Main/DFS dropdowns show MT/s with internal tCK/tWCK ps reference, only offer supported points, and validate against exact timing entries / SCP PLL/rate-map before generation; unsupported loaded values require re-selection
 - Analyze generated binary / FIP / FWU_FIP / FWPK / GPU flash image (browser upload)
 - Replace timing table in FIP/FWU_FIP/FWPK/GPU flash image (browser upload + download)
 - zq_bg_mode field (LPDDR5)
@@ -185,7 +185,7 @@ Public/external mode:
   `docs/web-deployment.md` for enabling Pages, updating, and migrating to a server later.
 - The UI `Replace Timing in Firmware...` modal supports SoC FIP/FWU_FIP/FWPK and GPU full flash
   images (auto-selected `scp-timing` / 4 KiB slot) with byte-preservation validation and download.
-- Customer frequency-edit guide (MT/s / Gbps UI, supported frequency points,
+- Customer frequency-edit guide (MT/s UI, supported frequency points,
   constraints, valid/invalid examples): `docs/customer-frequency-plan-guide.md`
   (also served on the web UI as a styled page: `docs/customer-frequency-plan-guide.html`).
 - Customer firmware replacement guide (SoC FIP/FWU_FIP/FWPK vs GPU full flash

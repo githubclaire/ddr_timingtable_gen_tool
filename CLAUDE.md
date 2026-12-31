@@ -100,7 +100,7 @@ make coverage                          # optional (needs coverage.py)
 
 ### LP5 Unit Conversion
 
-LP5 binary stores internal `t_ck = tWCK * wck_ratio`. The GUI uses tWCK units. Always convert when reading LP5 binary values back for display (divide by `wck_ratio`). Customer-facing frequency/data-rate display uses MT/s / Gbps: `MT/s = 2,000,000 / period_ps` (period is LP5 tWCK or LP4 tCK; 1000 MT/s = 1 Gbps per pin). JSON/API/generator payloads remain canonical ps.
+LP5 binary stores internal `t_ck = tWCK * wck_ratio`. The GUI uses tWCK units. Always convert when reading LP5 binary values back for display (divide by `wck_ratio`). Customer-facing frequency/data-rate display uses MT/s only: `MT/s = 2,000,000 / period_ps` (period is LP5 tWCK or LP4 tCK). JSON/API/generator payloads remain canonical ps.
 
 ### Wire-Length Unit
 
@@ -109,5 +109,5 @@ Wire-length is in cm (centimeter), not ps/MT/s. It must never be affected by the
 ### Customer Frequency Plan / Firmware Replacement Docs
 
 - Keep `freq_plan.py` supported points, GUI `SUPPORTED_FREQ_POINTS`, SCP `pll_lookup_table` / `ddr_t_ck_rate_map`, and `docs/customer-frequency-plan-guide.md` consistent. Only fixed supported points are accepted; unsupported values in loaded JSON/binary must warn and require re-selection, never silently rewrite.
-- UI Main/DFS/Periods show MT/s / Gbps with internal tCK/tWCK ps reference; threshold unit toggle is `ps ↔ MT/s` (`MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000`). JSON/API/generator payloads are canonical ps.
+- UI Main/DFS/Periods show MT/s only with internal tCK/tWCK ps reference; threshold unit toggle is `ps ↔ MT/s` (`MT/s = 2,000,000 / period_ps`). JSON/API/generator payloads are canonical ps.
 - Firmware replacement auto-detects FIP/FWU_FIP/FWPK/GPU flash by content (no filename or SoC/GPU selector). Current customer guide: `docs/firmware-timing-replace-guide.md`; web deployment/static mode: `docs/web-deployment.md`.

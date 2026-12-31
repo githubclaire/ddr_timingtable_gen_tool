@@ -52,7 +52,7 @@ def base_params(dram_type='lpddr4', **overrides):
         'write-odt-upto': '10000' if is_lp5 else '1249',
         'read-dbi-upto': '10000',
         'write-dbi-upto': '10000',
-        'read-lecc-upto': '0',
+        'read-lecc-upto': '625',
         'write-lecc-upto': '625',
         'min-dram-tck': '314' if is_lp5 else '468',
         'dram-tck': '1256' if is_lp5 else '471',
@@ -123,20 +123,20 @@ def base_params(dram_type='lpddr4', **overrides):
             'wck-1to4-upto': '630',
             'wck-always-on-from': '0',
             'wck-always-on-upto': '630',
-            'nt-odt-upto': '625',
+            'nt-odt-upto': '0',
             'bg-mode-upto': '625',
-            'wck-hf-upto': '625',
-            'wck-pst1-upto': '1250',
-            'wck-pst2-upto': '625',
-            'rdqs-pst1-upto': '1250',
-            'rdqs-pst2-upto': '625',
+            'wck-hf-upto': '624',
+            'wck-pst1-upto': '0',
+            'wck-pst2-upto': '0',
+            'rdqs-pst1-upto': '0',
+            'rdqs-pst2-upto': '0',
         })
     else:
         params.update({
-            'rpste-upto': '625',
-            'wpste-upto': '625',
+            'rpste-upto': '0',
+            'wpste-upto': '0',
             'wdqs-ctrl-mode': '1',
-            'variable-trrd': '0',
+            'variable-trrd': '1',
             'txsr-as-1st-ed': '1',
         })
     params.update(overrides)

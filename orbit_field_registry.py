@@ -162,13 +162,13 @@ FIELDS: List[OrbitField] = [
                          "SoC chip board override may replace table value"),
     OrbitField("otd_ck", "--orbit-otd-ck", "orbit-otd-ck",
                default=1, choices=(0, 1),
-               help="CK ODT termination"),
+               help="LP5 MR17 ODTD_CK: 0=enable, 1=disable (UI ON maps to 0)"),
     OrbitField("otd_cs", "--orbit-otd-cs", "orbit-otd-cs",
                default=1, choices=(0, 1),
-               help="CS ODT termination"),
+               help="LP5 MR17 ODTD_CS: 0=enable, 1=disable (UI ON maps to 0)"),
     OrbitField("otd_ca", "--orbit-otd-ca", "orbit-otd-ca",
                default=1, choices=(0, 1),
-               help="CA ODT termination"),
+               help="LP5 MR17 ODTD_CA: 0=enable, 1=disable (UI ON maps to 0)"),
     OrbitField("zq_bg_mode", "--orbit-zq-bg-mode", "orbit-zq-bg-mode",
                default=1, choices=(0, 1),
                help="LPDDR5 ZQ background mode",
@@ -278,8 +278,9 @@ FIELDS: List[OrbitField] = [
                jedec_ref="bitmask of valid ODT code/enable overrides"),
     OrbitField("odt_dq_code", "--orbit-odt-dq-code", "odt-dq-code",
                default=5, help="MR11 OP[2:0] DQ ODT code 0..7 "
-                               "(LP4 default 3, LP5 default 5; active when "
-                               "write_odt timing flag=1)",
+                               "(0=disable, 1..6=RZQ/N 240/120/80/60/48/40 ohm, "
+                               "7=RFU; LP4 default 3, LP5 default 5; active "
+                               "when write_odt timing flag=1)",
                jedec_min=0, jedec_max=7,
                jedec_ref="MR11 OP[2:0] DQ_ODT, 3-bit code (RZQ/N)"),
     OrbitField("odt_ca_code", "--orbit-odt-ca-code", "odt-ca-code",
@@ -305,7 +306,8 @@ FIELDS: List[OrbitField] = [
                jedec_min=0, jedec_max=7,
                jedec_ref="MR41 OP[7:5] NT_DQ_ODT, 3-bit code (RZQ/N)"),
     OrbitField("odt_cs_code", "--orbit-odt-cs-code", "odt-cs-code",
-               default=0, help="LP5 MR19 OP[7:6] CS termination/ODT code 0..3",
+               default=0, help="LP5 MR19 OP[7:6] CS ODT code: 0=RZQ/3 (80 ohm), "
+                               "1=RZQ/2 (120 ohm), 2=RZQ/1 (240 ohm), 3=RFU",
                jedec_min=0, jedec_max=3,
                jedec_ref="MR19 OP[7:6] CS_ODT, 2-bit value"),
     OrbitField("odt_cs_odt_op", "--orbit-odt-cs-odt-op", "odt-cs-odt-op",
@@ -313,19 +315,19 @@ FIELDS: List[OrbitField] = [
                help="LP5 MR11 OP[7] CS ODT behavior option (default 1)"),
     OrbitField("odt_x8_odtd_lower", "--orbit-odt-x8-odtd-lower",
                "odt-x8-odtd-lower", default=0, choices=(0, 1),
-               help="LP4 MR22 OP[6] / LP5 MR17 OP[6] lower-byte disable select"),
+               help="x8/byte-mode only: lower byte ODTD: 0=follow, 1=disable"),
     OrbitField("odt_x8_odtd_upper", "--orbit-odt-x8-odtd-upper",
                "odt-x8-odtd-upper", default=0, choices=(0, 1),
-               help="LP4 MR22 OP[7] / LP5 MR17 OP[7] upper-byte disable select"),
+               help="x8/byte-mode only: upper byte ODTD: 0=follow, 1=disable"),
     OrbitField("odt_lp4_odte_ck", "--orbit-odt-lp4-odte-ck",
                "odt-lp4-odte-ck", default=0, choices=(0, 1),
-               help="LP4 MR22 OP[3] ODTE_CK (CK ODT enable)"),
+               help="LP4 MR22 OP[3] ODTE_CK: 0=enable, 1=disable"),
     OrbitField("odt_lp4_odte_cs", "--orbit-odt-lp4-odte-cs",
                "odt-lp4-odte-cs", default=0, choices=(0, 1),
-               help="LP4 MR22 OP[4] ODTE_CS (CS ODT enable)"),
+               help="LP4 MR22 OP[4] ODTE_CS: 0=enable, 1=disable"),
     OrbitField("odt_lp4_odtd_ca", "--orbit-odt-lp4-odtd-ca",
                "odt-lp4-odtd-ca", default=0, choices=(0, 1),
-               help="LP4 MR22 OP[5] ODTD_CA (CA ODT termination disable)"),
+               help="LP4 MR22 OP[5] ODTD_CA: 0=enable, 1=disable"),
 ]
 
 

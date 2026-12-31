@@ -86,7 +86,7 @@ Purpose:
 - exercise real HTTP server endpoints (`/api/generate`, `/api/analyze-upload`,
   `/preview-cmd`, docs routes, public-mode 403 behavior, legacy path endpoints)
 
-The UI uses **MT/s / Gbps** display with canonical ps internal/JSON/API values;
+The UI uses **MT/s** display with canonical ps internal/JSON/API values;
 tests assert the MT/s conversion helpers, unit conversion list and canonical
 payload conversion (`convertTimingParamsToPs`). `test_ddr_config_init` /
 `test_gui_validation` also cover the 0..7 PHY ODT range, backend/CLI

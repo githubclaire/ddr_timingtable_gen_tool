@@ -17,7 +17,7 @@ import re
 GUIDE_TITLES = {
     'customer-frequency-plan-guide': {
         'title': '客户频率修改参考',
-        'subtitle': 'Main Frequency (MT/s/Gbps) / Periods / DFS Levels',
+        'subtitle': 'Main Frequency (MT/s) / Periods / DFS Levels',
     },
     'firmware-timing-replace-guide': {
         'title': '固件类型识别与 Timing Table 替换说明',

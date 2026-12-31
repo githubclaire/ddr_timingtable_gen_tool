@@ -20,7 +20,7 @@ Supported variants and workflows:
 - Python orbit-config path and C reference path (byte-identical target)
 - Fixed-point frequency plan validation (`freq_plan.py`) shared by CLI, GUI,
   Web API and JSON flows
-- Customer-facing MT/s / Gbps frequency UI with canonical ps payloads
+- Customer-facing MT/s frequency UI with canonical ps payloads
 - Local HTTP GUI (`gui.py`) and static pure-browser GitHub Pages build
   (`web_browser_api.py` + `web/browser_bridge.js` + Pyodide)
 - Generation, binary analysis, JSON import/export and firmware timing-table
@@ -135,8 +135,7 @@ CLI, GUI or Web API request (canonical ps + internal tCK)
 ```
 
 The GUI/Web API always uses the Python orbit-config path. The browser UI shows
-frequency points in **MT/s / Gbps** (`MT/s = 2,000,000 / period_ps`,
-`Gbps = MT/s / 1000`), derives Periods automatically and converts threshold
+frequency points in **MT/s** (`MT/s = 2,000,000 / period_ps`), derives Periods automatically and converts threshold
 MT/s input back to canonical ps before JSON save or generation requests.
 
 ### 4.2 Local / Server Web Flow

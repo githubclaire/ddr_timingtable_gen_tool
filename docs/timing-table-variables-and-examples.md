@@ -78,10 +78,10 @@
 | `--orbit-reboot-with-mrw {0,1}` | `reboot_with_mrw` | 1 | 重启是否保留 MRW 设置 |
 | `--orbit-rfm-en {0,1}` | `rfm_en` | 1 | LP4/LP5 Refresh Management |
 | `--orbit-dsm-en {0,1}` | `dsm_en` | 0 | LP5 Deep Sleep Mode |
-| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT 使能（MR11 OP[6:4]；code 默认 `mr_config.h` 的 2/RZQ/2=120Ω，可由 `odt_ca_code` mask bit1 覆盖，与 CA ODT Code 输入联动） |
-| `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 3-bit code **0..7**（越界报错）；写入 PHY `zq_con6.DS0/1_TERM`；SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/其他及未知=5），GPU 使用表值（默认 6）；详见 `training-odt-constraints.md` |
-| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | LP5: MR17 OP[3]/[4]/[5]（ODTD CK/CS/CA）；LP4 忽略这三个表字段，使用 `odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca` 覆盖值或 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 常量；LP5 `otd_*` SoC 板级可能覆盖 |
-| `--orbit-odt-override-mask` + `--orbit-odt-*` | `odt_override_mask` (0..0x1FFF) + `odt_dq_code`/`odt_ca_code`/`odt_soc_code`/`odt_wck_code`/`odt_wck_en`/`odt_nt_dq_code`/`odt_cs_code`/`odt_cs_odt_op`/`odt_x8_odtd_lower/upper`/`odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca` | mask=0；UI code 显示 SCP effective 默认（LP4 3/2/4/0...，LP5 5/2/6/5/1/3/0/1） | 仅 mask bit 置位才覆盖 `mr_config.h` 对应 ODT 宏；UI 编辑字段自动置位并与 write-odt/CA ODT/NT-ODT/WCK 联动；默认表/旧表全 0 保持原行为；详见 `training-odt-constraints.md` 3.5 节 |
+| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT 使能（1=enable；MR11 OP[6:4]；code 默认 `mr_config.h` 的 2/RZQ/2=120Ω，可由 `odt_ca_code` mask bit1 覆盖，UI 与 CA ODT Code 开关合并联动） |
+| `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 3-bit code **0..7**（UI 下拉标注 0=Hi-Z/1..6=RZQ/N/7≈34Ω）；写入 PHY `zq_con6.DS0/1_TERM`；SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/其他及未知=5），GPU 使用表值（默认 6）；与 SOC ODT 不同时 UI 仅警告；详见 `training-odt-constraints.md` |
+| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | **0=enable, 1=disable**（默认 1/1/1 为 disabled）；LP5: MR17 OP[3]/[4]/[5]（ODTD CK/CS/CA）；LP4 忽略这三个表字段，使用 `odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca`（同样 0=enable/1=disable）覆盖值或 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 常量；UI 开关 ON 提交 0；LP5 `otd_*` SoC 板级可能覆盖 |
+| `--orbit-odt-override-mask` + `--orbit-odt-*` | `odt_override_mask` (0..0x1FFF) + `odt_dq_code`/`odt_ca_code`/`odt_soc_code`/`odt_wck_code`/`odt_wck_en`/`odt_nt_dq_code`/`odt_cs_code`/`odt_cs_odt_op`/`odt_x8_odtd_lower/upper`/`odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca` | mask=0；UI code 下拉显示 spec 阻抗与 SCP effective 默认（LP4 3/2/4/0...，LP5 5/2/6/5/1/3/0/1），CS code 0=RZQ/3(80Ω)/1=RZQ/2(120Ω)/2=RZQ/1(240Ω)/3=RFU | 仅 mask bit 置位才覆盖 `mr_config.h` 对应 ODT 宏；UI 编辑字段自动置位并与 write-odt/CA ODT/NT-ODT/WCK 联动；`X8 ODTD` 仅 x8/byte_mode=1 显示、x16 隐藏并清 bit8/9；默认表/旧表全 0 保持原行为；详见 `training-odt-constraints.md` 3.5 节 |
 | `--orbit-zq-bg-mode {0,1}` | `zq_bg_mode` | 1 | LP5 ZQ background mode |
 | `--orbit-lpddr4-rpre {-1,0,1}` | `lpddr4_rpre` | -1（自动） | 仅 LP4；-1 时按 `dram_t_ck` 自动推导 |
 

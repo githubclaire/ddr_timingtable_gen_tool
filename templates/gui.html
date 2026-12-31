@@ -254,6 +254,33 @@
             border-color: var(--border);
             font-weight: 500;
         }
+        .odt-warn-badge {
+            display: none;
+            align-items: center;
+            width: fit-content;
+            margin-top: 5px;
+            padding: 1px 6px;
+            border-radius: 9px;
+            border: 1px solid var(--warning);
+            background: var(--warning-bg);
+            color: var(--warning);
+            font-size: 10px;
+            font-weight: 600;
+            line-height: 1.5;
+        }
+        .switch-state {
+            margin-left: auto;
+            font-size: 10px;
+            font-family: var(--font-mono);
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+        .switch-state.switch-on { color: var(--success); }
+        .switch-inline-label {
+            font-size: 11px;
+            color: var(--text-secondary);
+            white-space: nowrap;
+        }
         .field.odt-inline-toggle {
             display: grid;
             grid-template-columns: auto 1fr;
@@ -266,7 +293,8 @@
             margin-bottom: 0;
         }
         .field.odt-inline-toggle > .toggle-switch { grid-column: 1; }
-        .field.odt-inline-toggle > input[type="number"] {
+        .field.odt-inline-toggle > input[type="number"],
+        .field.odt-inline-toggle > select {
             grid-column: 2;
             width: 100%;
             min-width: 0;
@@ -329,8 +357,15 @@
             height: 40px;
             transition: border-color 0.15s, box-shadow 0.15s;
         }
+        .field select { width: 100%; min-width: 0; }
         .field input[type="number"] {
             font-family: var(--font-mono);
+        }
+        .field select.linked-inactive {
+            opacity: 0.55;
+            pointer-events: none;
+            background: var(--surface);
+            color: var(--text-muted);
         }
         .field input:focus, .field select:focus {
             outline: none;
@@ -398,6 +433,7 @@
             flex-direction: row;
             align-items: center;
             gap: 8px;
+            flex-wrap: wrap;
         }
         .field.checkbox label {
             margin-bottom: 0;
@@ -931,7 +967,7 @@
                                 <span class="unit-label" data-fixed-unit="cm">cm</span>
                             </div>
                             <div class="field" style="grid-column: 1 / -1;">
-                                <label title="Main/boot data rate (MT/s; same numeric value as Gbps per pin). Select from the fixed supported points for the target DRAM/firmware. Option labels also show internal tCK/tWCK ps for reference. Changing Freq Level fills this automatically; manual changes switch the plan to Custom.">Main Frequency <span class="param-name">(MT/s / Gbps · fixed supported points)</span></label>
+                                <label title="Main/boot data rate (MT/s). Select from the fixed supported points for the target DRAM/firmware. Option labels also show internal tCK/tWCK ps for reference. Changing Freq Level fills this automatically; manual changes switch the plan to Custom.">Main Frequency <span class="param-name">(MT/s · fixed supported points)</span></label>
                                 <select name="dram-tck" id="dram-tck" onchange="onMainTckChange()"></select>
                                 <span class="field-error-msg" id="dram-tck-error"></span>
                             </div>
@@ -954,10 +990,10 @@
                         <div class="card-body">
                             <div class="unit-toggle" style="grid-column: 1 / -1;">
                                 <label><input type="radio" name="timing-unit" value="ps" checked> ps</label>
-                                <label title="DDR data rate MT/s: MT/s = 2,000,000 / period_ps; 1000 MT/s = 1 Gbps per pin"><input type="radio" name="timing-unit" value="MTs"> MT/s</label>
+                                <label title="DDR data rate MT/s: MT/s = 2,000,000 / period_ps"><input type="radio" name="timing-unit" value="MTs"> MT/s</label>
                             </div>
                             <div class="help-text" style="grid-column: 1 / -1; margin-top: -4px;">
-                                Enter a tWCK/tCK period (ps) to see the equivalent DDR data rate (MT/s, Gbps) below each field, or switch to MT/s to enter the data rate directly. For LP5 the WCK ratio and internal tCK are handled automatically; an <code>upto</code> threshold in MT/s enables the feature at data rates &ge; that value.
+                                Enter a tWCK/tCK period (ps) to see the equivalent DDR data rate (MT/s) below each field, or switch to MT/s to enter the data rate directly. For LP5 the WCK ratio and internal tCK are handled automatically; an <code>upto</code> threshold in MT/s enables the feature at data rates &ge; that value.
                             </div>
                             <div class="field field-unit">
                                 <label title="Per-period write ODT enable threshold (not an impedance code): active when period &lt;= write-odt-upto. Range: LP4 0-1249ps, LP5 0-10000ps. When active, MR11 OP[2:0] DQ_ODT uses the DQ ODT Code override if set, otherwise mr_config.h LP4 code 3 (RZQ/3=80Ω) / LP5 code 5 (RZQ/5=48Ω). Unit toggle ps / MT/s uses 2,000,000 / ps (DDR data rate).">Write ODT <span class="param-name">(write-odt-upto)</span>
@@ -988,14 +1024,14 @@
                             </div>
                             <div class="field field-unit lpddr5-only">
                                 <label title="LP5 only; threshold in ps (0-10000), strict condition period &lt; threshold: sets MR22 OP[6] RECC (read link ECC) and timing entry read_link_parity.">Read LECC <span class="param-name">(read-lecc-upto)</span></label>
-                                <input type="number" name="read-lecc-upto" value="0" step="1" min="0" max="10000">
+                                <input type="number" name="read-lecc-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="read-lecc-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lpddr5-only">
                                 <label title="LP5 only; threshold in ps (0-10000), strict condition period &lt; threshold: sets MR22 OP[4] WECC (write link ECC) and timing entry write_link_parity.">Write LECC <span class="param-name">(write-lecc-upto)</span></label>
-                                <input type="number" name="write-lecc-upto" value="0" step="1" min="0" max="10000">
+                                <input type="number" name="write-lecc-upto" value="625" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="write-lecc-upto-readout"></span>
                                 <span class="field-error-msg"></span>
@@ -1017,7 +1053,7 @@
                                 <span id="freqPlanSummary" style="font-size:12px;color:var(--text-secondary);"></span>
                             </div>
                             <div class="field" style="margin-top:4px;">
-                                <label title="DFS data rates (MT/s / Gbps). Dropdown choices are filtered to fixed supported points slower than Main/previous DFS; 0 = unused. Internal tCK ps is shown in option labels for reference. Active DFS slots must be contiguous from Level 0.">DFS Levels <span class="param-name">(MT/s / Gbps · 0 = unused)</span></label>
+                                <label title="DFS data rates (MT/s). Dropdown choices are filtered to fixed supported points slower than Main/previous DFS; 0 = unused. Internal tCK ps is shown in option labels for reference. Active DFS slots must be contiguous from Level 0.">DFS Levels <span class="param-name">(MT/s · 0 = unused)</span></label>
                                 <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
                                     <div class="field" style="flex:1; min-width:150px;">
                                         <label title="DFS level 0 (slower than Main)">Level 0</label>
@@ -1038,19 +1074,19 @@
                             </div>
                             <div class="freq-viz" id="freqViz"></div>
                             <div class="field" style="margin-top:8px;">
-                                <label title="Periods (tWCK/tCK ps) are auto-derived from the selected MT/s Main/DFS points plus any debug-only extra rows in Advanced. Rows show data rate (MT/s / Gbps) prominently and tWCK/tCK reference in small text.">Periods / Data Rates <span class="param-name">(auto-derived; MT/s / Gbps shown; <span id="periods-unit">tCK</span> ps / max <span id="periods-limit-hint">6</span> shown as reference)</span></label>
+                                <label title="Periods (tWCK/tCK ps) are auto-derived from the selected MT/s Main/DFS points plus any debug-only extra rows in Advanced. Rows show data rate (MT/s) prominently and tWCK/tCK reference in small text.">Periods / Data Rates <span class="param-name">(auto-derived; MT/s shown; <span id="periods-unit">tCK</span> ps / max <span id="periods-limit-hint">6</span> shown as reference)</span></label>
                                 <div id="periods-container" style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
-                                    <!-- auto-derived read-only periods shown in MT/s/Gbps + ps reference -->
+                                    <!-- auto-derived read-only periods shown in MT/s + ps reference -->
                                 </div>
                             </div>
                             <div class="status warning" id="freqPlanWarning" style="display:none;margin-top:8px;"></div>
                             <div class="status warning" id="freqLoadNotice" style="display:none;margin-top:8px;"></div>
                             <div style="margin-top:10px;font-size:12px;color:var(--text-secondary);line-height:1.6;">
                                 <strong>Linked parameters:</strong> choose supported <em>Main Frequency</em> and
-                                <em>DFS Levels</em> by <strong>MT/s / Gbps</strong> (actual DDR data rate) from the
+                                <em>DFS Levels</em> by <strong>MT/s</strong> (actual DDR data rate) from the
                                 dropdowns, or pick a <em>Freq Level</em> preset in Memory Topology (presets overwrite
-                                Main/DFS/Periods). MT/s = 2,000,000 / period_ps (DDR data rate; 1000 MT/s = 1 Gbps
-                                per pin). Periods (LP5 tWCK / LP4 tCK) and internal tCK are derived automatically
+                                Main/DFS/Periods). MT/s = 2,000,000 / period_ps (DDR data rate). Periods (LP5 tWCK /
+                                LP4 tCK) and internal tCK are derived automatically
                                 with the WCK ratio handled by the tool; customers do not need to convert tWCK/tCK/
                                 ratio manually. The SCP PLL lookup + rate map supports LP5: 6400/6000/5600/5500/
                                 4800/3600/3200/800 MT/s; LP4: 4246/2133/1226/800 MT/s; max 4 active points
@@ -1184,7 +1220,7 @@
                     </div>
 
                     <!-- ============================================
-                         MR ODT Codes (left/right pair with Memory Topology)
+                         MR ODT Codes (override codes + direct PHY ODT)
                          ============================================ -->
                     <div class="card" id="odtMrCard">
                         <div class="card-header" onclick="toggleCard(this)">
@@ -1197,39 +1233,86 @@
                                 <button type="button" class="odt-reset-btn" onclick="resetOdtOverrides()" title="Clear all ODT override bits and restore the selected DRAM type's mr_config.h defaults">Reset</button>
                             </div>
                             <div class="field">
-                                <label title="DQ ODT impedance code (MR11 OP[2:0], 0..7, RZQ/N; 0=disable). LP4 default 3 (80Ω), LP5 default 5 (48Ω). Linked to Write ODT threshold in Timing Thresholds: only written per period when timing-entry write_odt=1.">DQ ODT Code <span class="param-name">(odt-dq-code, 0..7)</span></label>
-                                <input type="number" name="odt-dq-code" value="3" min="0" max="7" step="1" oninput="markOdtOverride('odt-dq-code');">
+                                <label title="DQ ODT impedance code: MR11 OP[2:0]. 0=Disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω), 3=RZQ/3 (80Ω), 4=RZQ/4 (60Ω), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω), 7=RFU (reserved). LP4 default 3 (80Ω), LP5 default 5 (48Ω). Linked to Write ODT threshold: only written per period when write_odt=1.">DQ ODT Code <span class="param-name">(odt-dq-code, 0..7)</span></label>
+                                <select name="odt-dq-code" onchange="markOdtOverride('odt-dq-code'); updateOdtLinkage();">
+                                    <option value="0">0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2">2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3" selected>3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4">4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5">5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RFU (reserved)</option>
+                                </select>
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-dq-link"></span>
                             </div>
-                            <div class="field">
-                                <label title="CA ODT impedance code (MR11 OP[6:4], 0..7, RZQ/N; 0=disable; default 2=120Ω). Linked to CA ODT enable in MR Options: only written when CA ODT is enabled.">CA ODT Code <span class="param-name">(odt-ca-code, 0..7)</span></label>
-                                <input type="number" name="odt-ca-code" value="2" min="0" max="7" step="1" oninput="markOdtOverride('odt-ca-code');">
-                                <span class="field-error-msg"></span>
-                                <span class="odt-link-badge" id="odt-ca-link"></span>
-                            </div>
-                            <div class="field">
-                                <label title="SOC ODT code for controller VOH calibration. LP4: MR22 OP[2:0], default 4. LP5: MR17 OP[2:0], default 6 (0..7).">SOC ODT Code <span class="param-name">(odt-soc-code, 0..7)</span></label>
-                                <input type="number" name="odt-soc-code" value="4" min="0" max="7" step="1" oninput="markOdtOverride('odt-soc-code');">
-                                <span class="field-error-msg"></span>
-                            </div>
-                            <div class="field">
-                                <label title="PHY ODT code 0..7 (3-bit SPHY-V9R8 ZQ_CON6 DS0/DS1_TERM); direct orbit_config.phy_odt field (not in odt_override_mask). SoC chip firmware may override by board type; GPU uses table value. LP5 should match MR17 SOC ODT Code.">PHY ODT <span class="param-name">(orbit-phy-odt, 0..7)</span>
-                                    <span class="help-icon" onclick="toggleHelp(event, 'help-phy-odt')">?</span>
-                                </label>
-                                <input type="number" name="orbit-phy-odt" value="5" min="0" max="7" step="1">
-                                <span class="field-error-msg"></span>
-                                <span class="odt-link-badge odt-link-off" title="PHY ODT is a direct orbit_config field, not part of the mr_config.h override mask. SoC board type may override at runtime; GPU uses table value.">Direct field (not mask)</span>
-                            </div>
                             <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 non-target DQ ODT code (MR41 OP[7:5], 0..7, default 3=80Ω). Linked to NT-ODT threshold in LPDDR5 Options: only written when nt_odt=1 (nt-odt-upto &gt;= tWCK). MR41 is skipped in CBT path.">NT DQ ODT Code <span class="param-name">(odt-nt-dq-code, 0..7)</span></label>
-                                <input type="number" name="odt-nt-dq-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-nt-dq-code');">
+                                <label title="LPDDR5 non-target DQ ODT code: MR41 OP[7:5]. 0=Disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω), 3=RZQ/3 (80Ω, default), 4=RZQ/4 (60Ω), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω), 7=RFU. Linked to NT-ODT threshold: only written when nt_odt=1 (nt-odt-upto >= tWCK). MR41 is skipped in CBT path.">NT DQ ODT Code <span class="param-name">(odt-nt-dq-code, 0..7)</span></label>
+                                <select name="odt-nt-dq-code" onchange="markOdtOverride('odt-nt-dq-code'); updateOdtLinkage();">
+                                    <option value="0" selected>0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2">2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3">3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4">4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5">5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RFU (reserved)</option>
+                                </select>
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-nt-link"></span>
                             </div>
-                            <div class="help-text" id="help-phy-odt"><strong>PHY ODT (0..7, 3-bit code):</strong> written to SPHY-V9R8 <code>zq_con6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and the DVFS0/1 copies. RZQ=240Ω; code N = RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec). SoC chip firmware overrides by board type before orbit_init (20A3=6, Laptop=7, PMIC/21A/24A/unknown=5); GPU mode uses the timing-table value (DDR6400 tuned default 6, must match MR17 SOC_ODT=6).</div>
+                            <div class="field">
+                                <label title="SOC ODT code for controller VOH calibration: LP4 MR22 OP[2:0], LP5 MR17 OP[2:0]. 0=Disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω), 3=RZQ/3 (80Ω), 4=RZQ/4 (60Ω, LP4 default), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω, LP5 default), 7=RFU.">SOC ODT Code <span class="param-name">(odt-soc-code, 0..7)</span></label>
+                                <select name="odt-soc-code" onchange="markOdtOverride('odt-soc-code'); updateOdtLinkage();">
+                                    <option value="0">0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2">2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3">3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4" selected>4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5">5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RFU (reserved)</option>
+                                </select>
+                                <span class="field-error-msg"></span>
+                            </div>
+                            <div class="field">
+                                <label title="PHY ODT impedance code 0..7 (SPHY-V9R8 ZQ_CON6 DS0/DS1_TERM); direct orbit_config.phy_odt field (not in odt_override_mask). 0=Disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω), 3=RZQ/3 (80Ω), 4=RZQ/4 (60Ω), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω), 7=RZQ/7 (~34Ω). Per spec PHY ODT should match SOC ODT; mismatch shows a warning (not auto-linked because SoC board firmware may override PHY ODT).">PHY ODT <span class="param-name">(orbit-phy-odt, 0..7)</span>
+                                    <span class="help-icon" onclick="toggleHelp(event, 'help-phy-odt')">?</span>
+                                </label>
+                                <select name="orbit-phy-odt" onchange="updateOdtLinkage();">
+                                    <option value="0">0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2">2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3">3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4">4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5" selected>5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RZQ/7 (~34 Ω)</option>
+                                </select>
+                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge odt-link-off" title="PHY ODT is a direct orbit_config field, not part of the mr_config.h override mask. SoC board type may override at runtime; GPU uses table value.">Direct field (not mask)</span>
+                                <span class="odt-warn-badge" id="odt-phy-soc-warning"></span>
+                            </div>
+                            <div class="field odt-inline-toggle" id="odtCaField">
+                                <label title="CA ODT impedance code: MR11 OP[6:4]. 0=Disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω, default), 3=RZQ/3 (80Ω), 4=RZQ/4 (60Ω), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω), 7=RFU. Toggle enables orbit_config.ca_odt; code is only written when enabled.">CA ODT Enable / Code <span class="param-name">(orbit-ca-odt / odt-ca-code, 0..7)</span></label>
+                                <label class="toggle-switch" title="CA ODT enable (orbit_config.ca_odt, MR11 OP[6:4]): ON writes CA ODT code, OFF disables"><input type="checkbox" name="orbit-ca-odt" id="orbit-ca-odt-cb" onchange="updateOdtLinkage(); updateConfigSummary();" checked><span class="toggle-slider"></span></label>
+                                <select name="odt-ca-code" onchange="markOdtOverride('odt-ca-code'); updateOdtLinkage();">
+                                    <option value="0">0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2" selected>2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3">3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4">4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5">5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RFU (reserved)</option>
+                                </select>
+                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge" id="odt-ca-link"></span>
+                            </div>
+                            <div class="help-text" id="help-phy-odt"><strong>PHY ODT (0..7, 3-bit code):</strong> written to SPHY-V9R8 <code>zq_con6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and the DVFS0/1 copies. RZQ=240Ω; code N = RZQ/N (0=disabled/Hi-Z, 1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω per PHY spec). SoC chip firmware overrides by board type before orbit_init (20A3=6, Laptop=7, PMIC/21A/24A=5); GPU mode uses the timing-table value (DDR6400 tuned default 6, must match MR17 SOC_ODT=6). Per spec PHY ODT should match the SOC ODT impedance code; mismatch is shown as a warning only because SoC board firmware may override PHY ODT at runtime.</div>
                             <div class="odt-note">
-                                SOC ODT Code controls MR22 (LP4) / MR17 (LP5) OP[2:0] with no separate enable. PHY ODT is a direct PHY field (not in the override mask). Unmarked override fields use <code>mr_config.h</code> defaults; editing marks <b>override</b>; DQ/CA/NT stay gated by the linked controls above.
+                                SOC ODT Code controls MR22 (LP4) / MR17 (LP5) OP[2:0] with no separate enable. PHY ODT is a direct PHY field (not in the override mask); it should match SOC ODT (warning only if different). Unmarked override fields use <code>mr_config.h</code> defaults; editing marks <b>override</b>; DQ/CA/NT stay gated by the linked controls.
                             </div>
                             <input type="hidden" name="odt-override-mask" id="odt-override-mask" value="0">
                         </div>
@@ -1244,61 +1327,90 @@
                             <span class="arrow open">&#9654;</span>
                         </div>
                         <div class="card-body two-col">
-                            <div class="field">
-                                <label title="X8 ODTD byte select lower/upper. LP4 MR22 OP[6]/OP[7] (LPDDR4_X8ODTD_LB/UB); LP5 MR17 OP[6]/OP[7] (LPDDR5_X8_ODTD_LOWER/UPPER). Default 0.">X8 ODTD Lower / Upper <span class="param-name">(odt-x8-odtd-lower / upper)</span></label>
-                                <div style="display:flex;gap:14px;align-items:center;">
-                                    <label class="toggle-switch" title="LP4 MR22 OP[6] / LP5 MR17 OP[6] lower byte select"><input type="checkbox" name="odt-x8-odtd-lower" onchange="markOdtOverride('odt-x8-odtd-lower'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                    <label class="toggle-switch" title="LP4 MR22 OP[7] / LP5 MR17 OP[7] upper byte select"><input type="checkbox" name="odt-x8-odtd-upper" onchange="markOdtOverride('odt-x8-odtd-upper'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                            <div class="field x8-odtd-field" id="odtX8OdtdField" style="display:none;">
+                                <label title="X8 ODTD byte disable bits: LP4 MR22 OP[6]/OP[7] (LPDDR4_X8ODTD_LB/UB); LP5 MR17 OP[6]/OP[7] (LPDDR5_X8_ODTD_LOWER/UPPER). Only applicable in x8/byte-mode (byte_mode=1). 0=follow MR ODTD, 1=disable CA/CS/CK ODTD for that byte.">X8 ODTD Byte Disable <span class="param-name">(x8 only; odt-x8-odtd-lower / upper)</span></label>
+                                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                                    <span class="switch-inline-label">Lower</span>
+                                    <label class="toggle-switch" title="LP4 MR22 OP[6] / LP5 MR17 OP[6] lower byte: 0=follow, 1=disable ODTD"><input type="checkbox" name="odt-x8-odtd-lower" onchange="markOdtOverride('odt-x8-odtd-lower'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                                    <span class="switch-inline-label">Upper</span>
+                                    <label class="toggle-switch" title="LP4 MR22 OP[7] / LP5 MR17 OP[7] upper byte: 0=follow, 1=disable ODTD"><input type="checkbox" name="odt-x8-odtd-upper" onchange="markOdtOverride('odt-x8-odtd-upper'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
                                 </div>
+                                <span class="switch-state" id="odt-x8-state"></span>
                             </div>
-                            <div class="field checkbox">
-                                <label class="toggle-switch"><input type="checkbox" name="orbit-ca-odt" id="orbit-ca-odt-cb" onchange="updateOdtLinkage(); updateConfigSummary();" checked><span class="toggle-slider"></span></label>
-                                <label title="0/1. Target-rank DRAM CA receiver ODT enable (orbit_config.ca_odt, MR11 OP[6:4]). When 1, writes MR11 CA_ODT using CA ODT Code (odt-ca-code, default 2=RZQ/2=120Ω); 0 disables. Direct orbit field (not in override mask); linked to CA ODT Code.">CA ODT</label>
+                            <div class="field checkbox lp5-field" style="display:none;">
+                                <label class="toggle-switch" title="LPDDR5 only: MR17 OP[3] ODTD_CK. Hardware definition 0=enable, 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Direct orbit_config field; SoC board type may override at runtime."><input type="checkbox" name="orbit-otd-ck" onchange="updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                                <label title="LPDDR5 only: MR17 OP[3] ODTD_CK (CK ODT termination disable for non-target rank). 0=enable, 1=disable. Direct orbit_config field; SoC board type may override at runtime (not in override mask).">OTD CK Enable</label>
+                                <span class="switch-state" id="orbit-otd-ck-state"></span>
                             </div>
-                            <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ck" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[3] ODTD_CK (CK ODT termination disable for non-target rank). Direct orbit_config field; SoC chip board type may override at runtime (not in override mask).">OTD CK</label></div>
-                            <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[4] ODTD_CS (CS ODT termination disable for non-target rank). Direct orbit_config field; SoC board type may override at runtime. Not CS ODT Code (MR19 OP[7:6]) / CS ODT OP (MR11 OP[7]).">OTD CS</label></div>
-                            <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ca" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[5] ODTD_CA (CA ODT termination disable for non-target rank). Direct orbit_config field; SoC chip board type may override at runtime (not in override mask).">OTD CA <span class="param-name">(orbit-otd-ca)</span></label></div>
+                            <div class="field checkbox lp5-field" style="display:none;">
+                                <label class="toggle-switch" title="LPDDR5 only: MR17 OP[4] ODTD_CS. Hardware definition 0=enable, 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Direct orbit_config field; SoC board type may override at runtime."><input type="checkbox" name="orbit-otd-cs" onchange="updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                                <label title="LPDDR5 only: MR17 OP[4] ODTD_CS (CS ODT termination disable for non-target rank). 0=enable, 1=disable. Direct orbit_config field; SoC board type may override at runtime. Not CS ODT Code (MR19 OP[7:6]) / CS ODT OP (MR11 OP[7]).">OTD CS Enable</label>
+                                <span class="switch-state" id="orbit-otd-cs-state"></span>
+                            </div>
+                            <div class="field checkbox lp5-field" style="display:none;">
+                                <label class="toggle-switch" title="LPDDR5 only: MR17 OP[5] ODTD_CA. Hardware definition 0=enable, 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Direct orbit_config field; SoC board type may override at runtime."><input type="checkbox" name="orbit-otd-ca" onchange="updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                                <label title="LPDDR5 only: MR17 OP[5] ODTD_CA (CA ODT termination disable for non-target rank). 0=enable, 1=disable. Direct orbit_config field; SoC board type may override at runtime (not in override mask).">OTD CA Enable <span class="param-name">(orbit-otd-ca)</span></label>
+                                <span class="switch-state" id="orbit-otd-ca-state"></span>
+                            </div>
                             <div class="field checkbox lp4-field">
-                                <label class="toggle-switch"><input type="checkbox" name="odt-lp4-odtd-ca" onchange="markOdtOverride('odt-lp4-odtd-ca'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                <label title="LPDDR4 only: 0/1 MR22 OP[5] ODTD_CA (CA ODT termination disable for non-target rank). Stored in MR ODT override tail (mask bit12, default 0 = compile-time LPDDR4_ODTD_CA).">OTD CA <span class="param-name">(odt-lp4-odtd-ca, LP4)</span></label>
+                                <label class="toggle-switch" title="LPDDR4 only: MR22 OP[5] ODTD_CA. Hardware definition 0=enable (obey ODT_CA), 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Stored in MR ODT override tail (mask bit12)."><input type="checkbox" name="odt-lp4-odtd-ca" onchange="markOdtOverride('odt-lp4-odtd-ca'); updateOdtLinkage();" checked><span class="toggle-slider"></span></label>
+                                <label title="LPDDR4 only: MR22 OP[5] ODTD_CA (CA ODT termination disable). 0=enable, 1=disable. Stored in MR ODT override tail (mask bit12, default 0 = compile-time LPDDR4_ODTD_CA).">OTD CA Enable <span class="param-name">(odt-lp4-odtd-ca, LP4)</span></label>
+                                <span class="switch-state" id="odt-lp4-odtd-ca-state"></span>
                             </div>
-                            <!-- LPDDR5-only ODT controls -->
                             <div class="field lp5-field odt-inline-toggle" style="display:none;">
-                                <label title="LPDDR5 WCK ODT enable + code. Toggle on writes MR18 OP[2:0] WCK_ODT using the code value (0..7, default 5); toggle off forces WCK ODT disabled regardless of code.">WCK ODT Enable / Code <span class="param-name">(odt-wck-en / odt-wck-code, 0..7)</span></label>
+                                <label title="LPDDR5 WCK ODT enable + code. Toggle ON writes MR18 OP[2:0] WCK_ODT using the code value (0..7); toggle OFF forces WCK ODT disabled regardless of code.">WCK ODT Enable / Code <span class="param-name">(odt-wck-en / odt-wck-code, 0..7)</span></label>
                                 <label class="toggle-switch" title="WCK ODT Enable: ON writes MR18 OP[2:0] WCK_ODT; OFF disables WCK ODT"><input type="checkbox" name="odt-wck-en" id="odt-wck-en-cb" onchange="markOdtOverride('odt-wck-en'); updateOdtLinkage()"><span class="toggle-slider"></span></label>
-                                <input type="number" name="odt-wck-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-wck-code');">
+                                <select name="odt-wck-code" onchange="markOdtOverride('odt-wck-code'); updateOdtLinkage();">
+                                    <option value="0" selected>0 — Disabled (Hi-Z)</option>
+                                    <option value="1">1 — RZQ/1 (240 Ω)</option>
+                                    <option value="2">2 — RZQ/2 (120 Ω)</option>
+                                    <option value="3">3 — RZQ/3 (80 Ω)</option>
+                                    <option value="4">4 — RZQ/4 (60 Ω)</option>
+                                    <option value="5">5 — RZQ/5 (48 Ω)</option>
+                                    <option value="6">6 — RZQ/6 (40 Ω)</option>
+                                    <option value="7">7 — RFU (reserved)</option>
+                                </select>
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-wck-link"></span>
                             </div>
                             <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 CS termination/ODT code (MR19 OP[7:6], 2-bit 0..3, default 0). Independent from OTD CS (orbit-otd-cs, MR17 OP[4] non-target rank disable) and CS ODT OP (MR11 OP[7]); no enable coupling.">CS ODT Code <span class="param-name">(odt-cs-code, 0..3)</span></label>
-                                <input type="number" name="odt-cs-code" value="0" min="0" max="3" step="1" oninput="markOdtOverride('odt-cs-code');">
+                                <label title="LPDDR5/LPDDR5X CS ODT code: MR19 OP[7:6]. 00=RZQ/3 (80Ω, default; LPDDR5 fixed value), 01=RZQ/2 (120Ω), 10=RZQ/1 (240Ω), 11=RFU. Independent from OTD CS (orbit-otd-cs, MR17 OP[4]) and CS ODT OP (MR11 OP[7]); no enable coupling.">CS ODT Code <span class="param-name">(odt-cs-code, 0..3)</span></label>
+                                <select name="odt-cs-code" onchange="markOdtOverride('odt-cs-code'); updateOdtLinkage();">
+                                    <option value="0" selected>0 — RZQ/3 (80 Ω, default)</option>
+                                    <option value="1">1 — RZQ/2 (120 Ω)</option>
+                                    <option value="2">2 — RZQ/1 (240 Ω)</option>
+                                    <option value="3">3 — RFU (reserved)</option>
+                                </select>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field checkbox lp5-field" style="display:none;">
-                                <label class="toggle-switch"><input type="checkbox" name="odt-cs-odt-op" onchange="markOdtOverride('odt-cs-odt-op'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                <label title="LPDDR5 MR11 OP[7] CS ODT behavior option (default 1). Independent from OTD CS (MR17 OP[4]) and CS ODT Code (MR19 OP[7:6]).">CS ODT OP</label>
+                                <label class="toggle-switch" title="LPDDR5 MR11 OP[7] CS ODT behavior option: 0=Basic CS ODT behavior (default), 1=CS ODT behavior option"><input type="checkbox" name="odt-cs-odt-op" onchange="markOdtOverride('odt-cs-odt-op'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
+                                <label title="LPDDR5 MR11 OP[7] CS ODT behavior option (0=Basic, 1=Option). Independent from OTD CS (MR17 OP[4]) and CS ODT Code (MR19 OP[7:6]).">CS ODT OP</label>
+                                <span class="switch-state" id="odt-cs-odt-op-state"></span>
                             </div>
                             <div class="field lp5-field" style="display:none;">
                                 <label title="LPDDR5 MR28 ZQ mode: 1=background ZQ calibration (default), 0=normal ZQ mode. Also selects periodic ZQ type when ZQ Calibration is enabled.">ZQ Background Mode <span class="param-name">(orbit-zq-bg-mode, LP5)</span></label>
-                                <div style="display:flex;align-items:center;gap:8px;">
-                                    <label class="toggle-switch" title="LPDDR5 MR28 background ZQ mode"><input type="checkbox" name="orbit-zq-bg-mode" id="orbit-zq-bg-mode-cb" onchange="updateZqLinkage(); updateConfigSummary();" checked><span class="toggle-slider"></span></label>
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                    <label class="toggle-switch" title="LPDDR5 MR28 background ZQ mode: ON configures field value 1 (background, default); OFF configures 0 (normal)"><input type="checkbox" name="orbit-zq-bg-mode" id="orbit-zq-bg-mode-cb" onchange="updateZqLinkage(); updateConfigSummary();" checked><span class="toggle-slider"></span></label>
                                     <span style="font-size:12px;color:var(--text-secondary);">MR28 background ZQ</span>
+                                    <span class="switch-state" id="orbit-zq-bg-mode-state"></span>
                                 </div>
                                 <span class="odt-link-badge" id="zq-bg-link"></span>
                             </div>
                             <!-- LPDDR4-only ODT controls -->
                             <div class="field checkbox lp4-field">
-                                <label class="toggle-switch"><input type="checkbox" name="odt-lp4-odte-ck" onchange="markOdtOverride('odt-lp4-odte-ck'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                <label title="LPDDR4 MR22 OP[3] CK ODT enable for non-terminating rank (ODTE_CK, default 0).">ODTE CK (LP4)</label>
+                                <label class="toggle-switch" title="LPDDR4 only: MR22 OP[3] ODTE_CK. Hardware definition 0=enable, 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Override-tail mask bit10."><input type="checkbox" name="odt-lp4-odte-ck" onchange="markOdtOverride('odt-lp4-odte-ck'); updateOdtLinkage();" checked><span class="toggle-slider"></span></label>
+                                <label title="LPDDR4 MR22 OP[3] ODTE_CK (CK ODT enable for non-terminating rank). 0=enable (default), 1=disable. Override-tail mask bit10.">ODTE CK Enable <span class="param-name">(LP4)</span></label>
+                                <span class="switch-state" id="odt-lp4-odte-ck-state"></span>
                             </div>
                             <div class="field checkbox lp4-field">
-                                <label class="toggle-switch"><input type="checkbox" name="odt-lp4-odte-cs" onchange="markOdtOverride('odt-lp4-odte-cs'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                <label title="LPDDR4 MR22 OP[4] CS ODT enable for non-terminating rank (ODTE_CS, default 0).">ODTE CS (LP4)</label>
+                                <label class="toggle-switch" title="LPDDR4 only: MR22 OP[4] ODTE_CS. Hardware definition 0=enable, 1=disable. UI ON maps to field value 0 (enable); OFF maps to 1 (disable). Override-tail mask bit11."><input type="checkbox" name="odt-lp4-odte-cs" onchange="markOdtOverride('odt-lp4-odte-cs'); updateOdtLinkage();" checked><span class="toggle-slider"></span></label>
+                                <label title="LPDDR4 MR22 OP[4] ODTE_CS (CS ODT enable for non-terminating rank). 0=enable (default), 1=disable. Override-tail mask bit11.">ODTE CS Enable <span class="param-name">(LP4)</span></label>
+                                <span class="switch-state" id="odt-lp4-odte-cs-state"></span>
                             </div>
                             <div class="odt-note">
                                 <span id="odtTypeNote"></span>
-                                WCK enable/code stay paired. <b>CA ODT</b> is a direct orbit field; <b>OTD CA</b> is type-specific (LP5 direct orbit field vs LP4 override-tail bit12), while LP5 <b>OTD CK/CS/CA</b> may be overridden by board type. <b>CS ODT Code</b> (MR19) and <b>CS ODT OP</b> (MR11) are independent of <b>OTD CS</b> (MR17). Direct fields are not changed by <b>Reset</b>; default mask 0 keeps compile-time defaults (GPU LP5: DQ=4, CA=1, CS_OP=0).
+                                WCK enable/code stay paired. <b>CA ODT</b> toggle/enable and code are paired in MR ODT Codes. <b>OTD CK/CS/CA Enable</b> switches represent hardware 0=enable / 1=disable (ON maps to 0, OFF maps to 1) and show the raw value in the status badge. <b>CS ODT Code</b> (MR19) and <b>CS ODT OP</b> (MR11) are independent of <b>OTD CS</b> (MR17). <b>X8 ODTD</b> is x8/byte-mode only (hidden for x16). Direct fields are not changed by <b>Reset</b>; default mask 0 keeps compile-time defaults (GPU LP5: DQ=4, CA=1, CS_OP=0).
                                 <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">ODT / MR reference &rarr;</a>
                             </div>
                         </div>
@@ -1467,20 +1579,20 @@
                             </div>
                             <div class="field field-unit lp4-field">
                                 <label title="LP4 threshold in ps (0-10000): sets timing entry rpste and MR1 OP[7] RPST (read post-amble type) when period &lt;= threshold.">RPSTE <span class="param-name">(rpste-upto)</span></label>
-                                <input type="number" name="rpste-upto" value="625" step="1" min="0" max="10000">
+                                <input type="number" name="rpste-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rpste-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp4-field">
                                 <label title="LP4 threshold in ps (0-10000): sets timing entry wpste when period &lt;= threshold. MR3 WPST is compile-time LPDDR4_WPST=0, not a variable MR code.">WPSTE <span class="param-name">(wpste-upto)</span></label>
-                                <input type="number" name="wpste-upto" value="625" step="1" min="0" max="10000">
+                                <input type="number" name="wpste-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wpste-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field checkbox lp4-field">
-                                <label class="toggle-switch"><input type="checkbox" name="variable-trrd"><span class="toggle-slider"></span></label>
+                                <label class="toggle-switch"><input type="checkbox" name="variable-trrd" checked><span class="toggle-slider"></span></label>
                                 <label>variable-trrd</label>
                             </div>
                             <div class="field checkbox lp4-field">
@@ -1505,7 +1617,7 @@
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000); no separate NT-ODT enable checkbox: threshold > 0 enables NT-ODT when tWCK &lt;= threshold (0 disables). Per-period timing entry nt_odt=1 sets MR11 OP[3] NT_ODT_EN=1; MR41 OP[7:5] NT_DQ_ODT uses the NT DQ ODT Code override if set, otherwise 3 (RZQ/3=80Ω). Enhanced NT-ODT below is a separate MR0 capability/timing option.">NT-ODT <span class="param-name">(nt-odt-upto)</span></label>
-                                <input type="number" name="nt-odt-upto" value="625" step="1" min="0" max="10000" oninput="updateOdtLinkage()">
+                                <input type="number" name="nt-odt-upto" value="0" step="1" min="0" max="10000" oninput="updateOdtLinkage()">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="nt-odt-upto-readout"></span>
                                 <span class="field-error-msg"></span>
@@ -1519,35 +1631,35 @@
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000): sets timing entry wck_fm, written to MR18 OP[3] WCK_FM per period.">WCK HF <span class="param-name">(wck-hf-upto)</span></label>
-                                <input type="number" name="wck-hf-upto" value="625" step="1" min="0" max="10000">
+                                <input type="number" name="wck-hf-upto" value="624" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-hf-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000): selects WCK postamble mode 4.5*tWCK (MR10 WCK_PST field via timing entry wck_pst); must be &gt;= wck-pst2-upto.">WCK PST1 <span class="param-name">(wck-pst1-upto)</span></label>
-                                <input type="number" name="wck-pst1-upto" value="1250" step="1" min="0" max="10000">
+                                <input type="number" name="wck-pst1-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-pst1-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000): selects WCK postamble mode 6.5*tWCK; must be &lt;= wck-pst1-upto.">WCK PST2 <span class="param-name">(wck-pst2-upto)</span></label>
-                                <input type="number" name="wck-pst2-upto" value="625" step="1" min="0" max="10000">
+                                <input type="number" name="wck-pst2-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-pst2-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000): sets RDQS postamble/preamble mode fields in MR10 via timing entry rdqs_pst/rdqs_pre; must be &gt;= rdqs-pst2-upto.">RDQS PST1 <span class="param-name">(rdqs-pst1-upto)</span></label>
-                                <input type="number" name="rdqs-pst1-upto" value="1250" step="1" min="0" max="10000">
+                                <input type="number" name="rdqs-pst1-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rdqs-pst1-upto-readout"></span>
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="LP5 threshold in ps (0-10000): sets RDQS postamble 4.5*tWCK; must be &lt;= rdqs-pst1-upto.">RDQS PST2 <span class="param-name">(rdqs-pst2-upto)</span></label>
-                                <input type="number" name="rdqs-pst2-upto" value="625" step="1" min="0" max="10000">
+                                <input type="number" name="rdqs-pst2-upto" value="0" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="rdqs-pst2-upto-readout"></span>
                                 <span class="field-error-msg"></span>
@@ -1744,18 +1856,18 @@
             </div>
             <div class="guide-section" id="mrOdtGuide">
                 <h3>Training, ODT &amp; MR Register Definitions</h3>
-                <p>ODT values are not all the same kind of parameter: <code>phy_odt</code> is a 3-bit PHY impedance code; <code>otd_ck/cs/ca</code> and <code>ca_odt</code> enable switches; timing thresholds such as <code>write-odt-upto</code> enable a per-period timing flag and the firmware then uses a compile-time MR code from <code>mr_config.h</code>.</p>
+                <p>ODT values are not all the same kind of parameter: <code>phy_odt</code> and the MR ODT code fields use 3-bit impedance codes (0=disabled/Hi-Z, 1..6=RZQ/1..6 = 240/120/80/60/48/40 Ω; 7=RFU for DRAM MR codes, ≈34 Ω on PHY); they are shown as dropdowns with the impedance values. <code>otd_ck/cs/ca</code>, LP4 <code>odte_*</code>/<code>odtd_*</code> are hardware-disable bits where <b>0=enable and 1=disable</b>; the UI switch is ON for enabled and maps to field value 0, with an Enabled (0)/Disabled (1) status badge. <code>ca_odt</code> and WCK enable are normal 1=enable switches.</p>
                 <table class="constraint-table">
                     <thead><tr><th>GUI field / orbit field</th><th>Range</th><th>Definition / MR register</th><th>Firmware constraints</th></tr></thead>
                     <tbody>
-                        <tr><td>PHY ODT (<code>orbit-phy-odt</code> / <code>phy_odt</code>, MR ODT Codes card)</td><td>0..7 (3-bit code)</td><td>SPHY-V9R8 <code>ZQ_CON6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and DVFS0/1 copies. RZQ=240Ω; code N=RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec).</td><td>SoC chip firmware overrides by board type before <code>orbit_init</code>: 20A3=6, Laptop=7, PMIC/21A/24A/unknown=5 (unknown currently falls back to 5); GPU mode uses timing-table value (DDR6400 tuned default 6; LP5 must match MR17 SOC_ODT=6).</td></tr>
-                        <tr><td>OTD CK/CS/CA (<code>orbit-otd-ck/cs/ca</code>, MR Options; LP5 only)</td><td>0 or 1 each</td><td>LP5: MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA (non-target rank termination-disable controls). LP4 ignores these table fields and uses MR22 OP[3]/[4]/[5] from compile-time <code>LPDDR4_ODTE_CK/CS</code>, <code>LPDDR4_ODTD_CA</code>, or the MR ODT overrides <code>odt-lp4-odte-ck/cs</code>, <code>odt-lp4-odtd-ca</code>.</td><td>SoC chip board type may override <code>otd_*</code> together with <code>phy_odt</code>; GPU uses table values.</td></tr>
-                        <tr><td>CA ODT (<code>orbit-ca-odt</code> / <code>ca_odt</code>, MR Options)</td><td>0 or 1</td><td>1 enables target-rank DRAM CA receiver ODT: writes MR11 OP[6:4] using <code>odt-ca-code</code> if overridden, otherwise <code>LPDDR4/5_CA_ODT=2</code> (120Ω); 0 disables (no MR11 CA_ODT code written).</td><td>Linked to the CA ODT Code input; not a training enable. Distinct from LP5 <code>otd_ca</code> (MR17 OP[5]).</td></tr>
+                        <tr><td>PHY ODT (<code>orbit-phy-odt</code> / <code>phy_odt</code>, MR ODT Codes card)</td><td>0..7 dropdown (3-bit code)</td><td>SPHY-V9R8 <code>ZQ_CON6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and DVFS0/1 copies. RZQ=240Ω; 0=disabled/Hi-Z, 1=RZQ/1 (240Ω), 2=RZQ/2 (120Ω), 3=RZQ/3 (80Ω), 4=RZQ/4 (60Ω), 5=RZQ/5 (48Ω), 6=RZQ/6 (40Ω), 7=RZQ/7 (~34Ω per PHY spec).</td><td>Spec expects PHY ODT = SOC ODT impedance code; mismatch shows a non-blocking warning (SoC board type may override PHY ODT at runtime before <code>orbit_init</code>: 20A3=6, Laptop=7, PMIC/21A/24A/unknown=5; GPU uses table value, DDR6400 tuned default 6, LP5 should match MR17 SOC_ODT=6).</td></tr>
+                        <tr><td>OTD CK/CS/CA Enable (<code>orbit-otd-ck/cs/ca</code>, MR Options; LP5 only)</td><td>0=enable, 1=disable</td><td>LP5: MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA (non-target rank termination disable). LP4 ignores these table fields and uses MR22 OP[3]/[4]/[5] from compile-time <code>LPDDR4_ODTE_CK/CS</code>, <code>LPDDR4_ODTD_CA</code>, or overrides <code>odt-lp4-odte-ck/cs</code>, <code>odt-lp4-odtd-ca</code> (also 0=enable, 1=disable).</td><td>UI switch ON means Enabled -> field 0; OFF means Disabled -> field 1; status badge shows raw value. SoC board type may override <code>otd_*</code> together with <code>phy_odt</code>; GPU uses table values.</td></tr>
+                        <tr><td>CA ODT Enable / Code (<code>orbit-ca-odt</code> / <code>ca_odt</code> + <code>odt-ca-code</code>, MR ODT Codes)</td><td>0/1; code 0..7 dropdown</td><td>1 enables target-rank DRAM CA receiver ODT: writes MR11 OP[6:4] using selected code (0=Disabled, 1=RZQ/1 240Ω, 2=RZQ/2 120Ω default, 3=RZQ/3 80Ω, 4=RZQ/4 60Ω, 5=RZQ/5 48Ω, 6=RZQ/6 40Ω, 7=RFU); 0 disables (no CA_ODT code written).</td><td>Toggle sits beside CA ODT Code and gates the code field; not a training enable. Distinct from LP5 <code>otd_ca</code> (MR17 OP[5], 0=enable/1=disable).</td></tr>
                         <tr><td>ZQ Background Mode (<code>orbit-zq-bg-mode</code>, MR Options; LP5 only)</td><td>0 or 1</td><td>LPDDR5 MR28 ZQ mode: 1=background ZQ calibration (default), 0=normal. Also selects <code>PER_ZQCAL_TYPE</code> when periodic ZQ Calibration is on.</td><td>Linked by status to <code>zq-calibration</code>; MR28 mode still applies when periodic ZQ is off. LP4 has no MR28.</td></tr>
-                        <tr><td>CS ODT / OTD CS distinction</td><td>0..3 / 0..1 / 0..1</td><td><code>CS ODT Code</code> = MR19 OP[7:6] (CS termination code); <code>CS ODT OP</code> = MR11 OP[7] behavior option; <code>OTD CS</code> = LP5 MR17 OP[4] ODTD_CS (non-target rank disable, direct orbit field).</td><td>They are different MR bits/registers with no enable coupling; <code>OTD CS</code> is LP5-only and hidden on LP4.</td></tr>
-                        <tr><td>Write ODT (<code>write-odt-upto</code>)</td><td>LP4 0..1249 ps; LP5 0..10000 ps</td><td>Per-period threshold: <code>write_odt = threshold &gt;= period</code>. When active: MR11 OP[2:0] DQ_ODT uses <code>odt-dq-code</code> if overridden, otherwise LP4 <code>LPDDR4_DQ_ODT=3</code> (80Ω) / LP5 <code>LPDDR5_DQ_ODT=5</code> (48Ω).</td><td>Value is a period threshold (ps or MT/s in UI), not an impedance code. LP4 backend clamps values &gt;1249 ps to 1249 ps (UI rejects out-of-range input).</td></tr>
-                        <tr><td>NT-ODT (<code>nt-odt-upto</code>)</td><td>LP5 0..10000 ps</td><td>Per-period threshold <code>nt_odt = threshold &gt;= tWCK</code>. No standalone enable checkbox: threshold &gt; 0 acts as enable, 0 disables. When active: MR11 OP[3] NT_ODT_EN=1 and MR41 OP[7:5] uses <code>odt-nt-dq-code</code> if overridden, otherwise <code>LPDDR5_NT_DQ_ODT=3</code> (80Ω).</td><td>LP5 only. MR41 code write is skipped in the CBT (<code>proc_cbt</code>) path; Enhanced NT-ODT must match DRAM capability.</td></tr>
-                        <tr><td>MR ODT Codes (<code>odt-override-mask</code> + <code>odt-*-code</code>/enables)</td><td>mask 0..0x1FFF; codes 0..7 (CS 0..3); enables 0/1</td><td>Appended timing-table tail overriding selected <code>mr_config.h</code> ODT macros: DQ/CA/SOC/WCK/NT DQ/CS codes + LP4 MR22 ODTE/ODTD/X8 bits + LP5 MR18 WCK enable + MR11 CS_ODT_OP. Mask bit clear = compile-time <code>mr_config.h</code> default (legacy tables and default mask 0); editing a field sets its bit. GPU LP5 tuned defaults remain DQ=4/CA=1/CS_OP=0 when untouched.</td><td>Linked enable controls: <code>write-odt-upto</code>→DQ code, <code>CA ODT</code>→CA code, <code>nt-odt-upto</code>→NT DQ code, WCK Enable→WCK code. Fields are validated in UI/CLI/JSON/Python/C; replacement tool reports ODT changes as allowed customer changes requiring board validation.</td></tr>
+                        <tr><td>CS ODT / OTD CS distinction</td><td>0..3 / 0..1 / 0..1</td><td><code>CS ODT Code</code> = MR19 OP[7:6] dropdown: 0=RZQ/3 (80Ω, default), 1=RZQ/2 (120Ω), 2=RZQ/1 (240Ω), 3=RFU; <code>CS ODT OP</code> = MR11 OP[7] behavior option (0=Basic, 1=Option); <code>OTD CS</code> = LP5 MR17 OP[4] ODTD_CS (0=enable, 1=disable, direct orbit field).</td><td>They are different MR bits/registers with no enable coupling; <code>OTD CS</code> is LP5-only and hidden on LP4. CS ODT Code/OP show their raw state.</td></tr>
+                        <tr><td>Write ODT (<code>write-odt-upto</code>)</td><td>LP4 0..1249 ps (default 1249); LP5 0..10000 ps (default 10000)</td><td>Per-period threshold: <code>write_odt = threshold &gt;= period</code>. When active: MR11 OP[2:0] DQ_ODT uses dropdown <code>odt-dq-code</code> if overridden, otherwise LP4 <code>LPDDR4_DQ_ODT=3</code> (80Ω) / LP5 <code>LPDDR5_DQ_ODT=5</code> (48Ω).</td><td>Value is a period threshold (ps or MT/s in UI), not an impedance code. LP4 backend clamps values &gt;1249 ps to 1249 ps (UI rejects out-of-range input).</td></tr>
+                        <tr><td>NT-ODT (<code>nt-odt-upto</code>)</td><td>LP5 0..10000 ps (default 0 = disabled)</td><td>Per-period threshold <code>nt_odt = threshold &gt;= tWCK</code>. No standalone enable checkbox: threshold &gt; 0 acts as enable, 0 disables. When active: MR11 OP[3] NT_ODT_EN=1 and MR41 OP[7:5] uses <code>odt-nt-dq-code</code> if overridden, otherwise <code>LPDDR5_NT_DQ_ODT=3</code> (80Ω).</td><td>LP5 only. MR41 code write is skipped in the CBT (<code>proc_cbt</code>) path; Enhanced NT-ODT must match DRAM capability.</td></tr>
+                        <tr><td>MR ODT Codes (<code>odt-override-mask</code> + <code>odt-*-code</code>/enables)</td><td>mask 0..0x1FFF; codes 0..7 (CS 0..3); enables 0/1</td><td>Appended timing-table tail overriding selected <code>mr_config.h</code> ODT macros: DQ/CA/SOC/WCK/NT DQ/CS codes + LP4 MR22 ODTE/ODTD/X8 bits + LP5 MR18 WCK enable + MR11 CS_ODT_OP. Mask bit clear = compile-time <code>mr_config.h</code> default (legacy tables and default mask 0); editing a field sets its bit. GPU LP5 tuned defaults remain DQ=4/CA=1/CS_OP=0 when untouched. <b>X8 ODTD</b> is x8/byte-mode only and hidden for x16; selecting x16 interactively clears mask bits 8/9.</td><td>Linked enable controls: <code>write-odt-upto</code>→DQ code, <code>CA ODT</code>→CA code, <code>nt-odt-upto</code>→NT DQ code, WCK Enable→WCK code. Fields are validated in UI/CLI/JSON/Python/C; replacement tool reports ODT changes as allowed customer changes requiring board validation.</td></tr>
                         <tr><td>Enhanced NT-ODT (<code>enhanced-nt-odt</code>)</td><td>0 or 1</td><td>Timing parameter <code>LPDDR5_ENHANCED_NT_ODT</code>; device capability corresponds to MR0 OP[0].</td><td>LP5 only; runtime MR0 capability check in <code>orbit_init.c</code> is currently commented out, so mismatches are not rejected in firmware.</td></tr>
                         <tr><td>Read/Write DBI (<code>read-dbi-upto</code> / <code>write-dbi-upto</code>)</td><td>0..10000 ps</td><td>Per-period threshold; sets MR3 OP[6] read DBI / OP[7] write DBI and timing-entry flags.</td><td>Threshold semantics are <code>threshold &gt;= period</code>.</td></tr>
                         <tr><td>Read/Write LECC (<code>read-lecc-upto</code> / <code>write-lecc-upto</code>)</td><td>LP5 0..10000 ps</td><td>Strict <code>period &lt; threshold</code>; sets MR22 OP[6] RECC / OP[4] WECC and timing-entry link-parity flags; also selects LP5 memcfg table.</td><td>LP5 only; read and write link parity can also be cleared on slow/wck-off DFS points by firmware.</td></tr>
@@ -1775,17 +1887,13 @@
 // ============================================================
 // Utility
 // ============================================================
-// DDR data-rate conversion: 1 MT/s = 1 Mbps per pin = 0.001 Gbps per pin.
+// DDR data-rate conversion: MT/s = 2,000,000 / period_ps.
 // Period input is LP5 tWCK or LP4 tCK (ps), so data rate = 2,000,000 / period_ps.
 function psToMTs(ps) { return ps > 0 ? Math.round(2000000 / ps) : 0; }
 function MTsToPs(mts) { return mts > 0 ? Math.round(2000000 / mts) : 0; }
-function formatGbps(rateMTs) {
-    if (!rateMTs || rateMTs <= 0) return '0';
-    return String(Number((rateMTs / 1000).toFixed(3)));
-}
 function formatDataRate(rateMTs, approx) {
     if (!rateMTs || rateMTs <= 0) return '? MT/s';
-    return (approx ? '≈ ' : '') + rateMTs + ' MT/s (' + formatGbps(rateMTs) + ' Gbps)';
+    return (approx ? '≈ ' : '') + rateMTs + ' MT/s';
 }
 
 // ============================================================
@@ -1886,7 +1994,10 @@ function applyDramTypeSwitch(dramType) {
     updateSpeedBin();
     updateMinDramTck();
     updateDfsLevelDefaults();
+    const writeOdtField = document.querySelector('[name="write-odt-upto"]');
+    if (writeOdtField) writeOdtField.value = dramType === 'lpddr5' ? '10000' : '1249';
     applyOdtDefaultsForDramType(dramType);
+    updateX8OdtdVisibility(false);
     updateFieldRanges();
     updateConfigSummary();
     updateAllDualReadouts();
@@ -2020,11 +2131,13 @@ function onDqWidthChange() {
     const bm = document.querySelector('select[name="orbit-byte-mode"]');
     if (bm) bm.value = getRequiredByteMode(dqWidth);
     validateDqByteMode();
+    updateX8OdtdVisibility(true);
     updateConfigSummary();
 }
 
 function onByteModeChange() {
     validateDqByteMode();
+    updateX8OdtdVisibility(true);
     updateConfigSummary();
 }
 
@@ -2032,11 +2145,33 @@ function onByteModeChange() {
 // MR ODT code override controls (mr_config.h partial overrides)
 // ============================================================
 const ODT_DEFAULTS = {
-    lpddr4: {dq:3, ca:2, soc:4, wck:0, wckEn:false, nt:0, cs:0, csOp:false,
-             x8lo:false, x8hi:false, lp4ck:false, lp4cs:false, lp4ca:false},
-    lpddr5: {dq:5, ca:2, soc:6, wck:5, wckEn:true, nt:3, cs:0, csOp:true,
-             x8lo:false, x8hi:false, lp4ck:false, lp4cs:false, lp4ca:false}
+    lpddr4: {dq:3, ca:2, soc:4, wck:0, wckEn:0, nt:0, cs:0, csOp:0,
+             x8lo:0, x8hi:0, lp4ck:0, lp4cs:0, lp4ca:0},
+    lpddr5: {dq:5, ca:2, soc:6, wck:5, wckEn:1, nt:3, cs:0, csOp:1,
+             x8lo:0, x8hi:0, lp4ck:0, lp4cs:0, lp4ca:0}
 };
+// Hardware fields whose 0/1 meaning is inverted versus normal UI switches:
+// 0 = enable, 1 = disable. Checkbox checked (ON) represents enable -> field 0.
+const ACTIVE_LOW_SWITCHES = new Set([
+    'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
+    'odt-lp4-odte-ck', 'odt-lp4-odte-cs', 'odt-lp4-odtd-ca'
+]);
+const ODT_CODE_SELECTS = new Set([
+    'odt-dq-code', 'odt-ca-code', 'odt-soc-code', 'odt-nt-dq-code',
+    'odt-wck-code', 'odt-cs-code', 'orbit-phy-odt'
+]);
+function isOneValue(value) {
+    return value === 1 || value === true || value === '1' || value === 'true';
+}
+function checkboxValueForField(name, checked) {
+    return ACTIVE_LOW_SWITCHES.has(name)
+        ? (checked ? '0' : '1')
+        : (checked ? '1' : '0');
+}
+function checkedForFieldValue(name, value) {
+    const one = isOneValue(value);
+    return ACTIVE_LOW_SWITCHES.has(name) ? !one : one;
+}
 const ODT_MASK_BITS = {
     'odt-dq-code': 0, 'odt-ca-code': 1, 'odt-soc-code': 2,
     'odt-wck-code': 3, 'odt-wck-en': 4, 'odt-nt-dq-code': 5,
@@ -2061,7 +2196,7 @@ function markOdtOverride(name) {
 function setOdtField(name, value) {
     const f = document.querySelector(`[name="${name}"]`);
     if (!f) return;
-    if (f.type === 'checkbox') f.checked = !!value;
+    if (f.type === 'checkbox') f.checked = checkedForFieldValue(name, value);
     else f.value = String(value);
 }
 function setLinkedReadonly(name, readonly) {
@@ -2069,6 +2204,78 @@ function setLinkedReadonly(name, readonly) {
     if (!f) return;
     f.readOnly = !!readonly;
     f.classList.toggle('linked-inactive', !!readonly);
+    if (f.tagName === 'SELECT') {
+        f.setAttribute('aria-disabled', readonly ? 'true' : 'false');
+        f.tabIndex = readonly ? -1 : 0;
+    }
+}
+function updateSwitchStates() {
+    const activeLowStates = {
+        'orbit-otd-ck': 'orbit-otd-ck-state',
+        'orbit-otd-cs': 'orbit-otd-cs-state',
+        'orbit-otd-ca': 'orbit-otd-ca-state',
+        'odt-lp4-odte-ck': 'odt-lp4-odte-ck-state',
+        'odt-lp4-odte-cs': 'odt-lp4-odte-cs-state',
+        'odt-lp4-odtd-ca': 'odt-lp4-odtd-ca-state'
+    };
+    Object.keys(activeLowStates).forEach(name => {
+        const cb = document.querySelector(`[name="${name}"]`);
+        const el = document.getElementById(activeLowStates[name]);
+        if (!cb || !el) return;
+        const raw = checkboxValueForField(name, cb.checked);
+        const enabled = raw === '0';
+        el.textContent = enabled ? 'Enabled (0)' : 'Disabled (1)';
+        el.classList.toggle('switch-on', enabled);
+    });
+    const csOp = document.querySelector('[name="odt-cs-odt-op"]');
+    const csOpEl = document.getElementById('odt-cs-odt-op-state');
+    if (csOp && csOpEl) csOpEl.textContent = csOp.checked ? 'Option (1)' : 'Basic (0)';
+    const zqBg = document.querySelector('[name="orbit-zq-bg-mode"]');
+    const zqEl = document.getElementById('orbit-zq-bg-mode-state');
+    if (zqBg && zqEl) zqEl.textContent = zqBg.checked ? 'Background (1)' : 'Normal (0)';
+    const lo = document.querySelector('[name="odt-x8-odtd-lower"]');
+    const hi = document.querySelector('[name="odt-x8-odtd-upper"]');
+    const x8El = document.getElementById('odt-x8-state');
+    if (lo && hi && x8El) {
+        x8El.textContent = `Lower: ${lo.checked ? 'Disable (1)' : 'Follow (0)'} · Upper: ${hi.checked ? 'Disable (1)' : 'Follow (0)'}`;
+    }
+}
+function updatePhyOdtWarning() {
+    const phyEl = document.querySelector('[name="orbit-phy-odt"]');
+    const socEl = document.querySelector('[name="odt-soc-code"]');
+    const warn = document.getElementById('odt-phy-soc-warning');
+    if (!phyEl || !socEl || !warn) return;
+    const phy = parseInt(phyEl.value, 10);
+    const soc = parseInt(socEl.value, 10);
+    const mismatch = !isNaN(phy) && !isNaN(soc) && phy !== soc;
+    warn.style.display = mismatch ? 'inline-flex' : 'none';
+    warn.textContent = mismatch
+        ? `⚠ PHY ODT ${phy} ≠ SOC ODT ${soc}: spec expects equal impedance`
+        : '';
+    warn.title = mismatch
+        ? 'PHY ODT and SOC ODT normally use the same impedance code. Warning only: SoC board-type firmware may override PHY ODT at runtime; verify board/SI.'
+        : '';
+}
+function isX8ByteMode() {
+    const bm = document.querySelector('select[name="orbit-byte-mode"]');
+    if (bm) return String(bm.value) === '1';
+    const dq = document.querySelector('select[name="dq-width"]');
+    return !!(dq && parseInt(dq.value, 10) === 8);
+}
+function updateX8OdtdVisibility(clearIfDisabled) {
+    const x8 = isX8ByteMode();
+    const field = document.getElementById('odtX8OdtdField');
+    if (field) field.style.display = x8 ? '' : 'none';
+    if (!x8 && clearIfDisabled) {
+        ['odt-x8-odtd-lower', 'odt-x8-odtd-upper'].forEach(name => {
+            const cb = document.querySelector(`[name="${name}"]`);
+            if (cb) cb.checked = false;
+        });
+        const mf = document.getElementById('odt-override-mask');
+        if (mf) mf.value = String(getOdtOverrideMask() & ~(1 << 8) & ~(1 << 9));
+        updateOdtOverrideIndicators();
+    }
+    updateSwitchStates();
 }
 function setOdtLinkStatus(id, text, active) {
     const el = document.getElementById(id);
@@ -2145,6 +2352,8 @@ function updateOdtLinkage() {
             ? 'LP5 CA ODT code (MR11 OP[6:4], 0..7; default 2=120Ω); active when CA ODT enabled.'
             : 'LP4 CA ODT code (MR11 OP[6:4], 0..7; default 2=120Ω); active when CA ODT enabled.';
     }
+    updateSwitchStates();
+    updatePhyOdtWarning();
     updateOdtOverrideIndicators();
 }
 function applyOdtDefaultsForDramType(dramType) {
@@ -2494,7 +2703,7 @@ function renderDerivedPeriods() {
             const role = isActive
                 ? (idx === 0 ? 'Main' : 'DFS ' + (idx - 1))
                 : 'Extra';
-            // Keep the ps value in a hidden form field; customer-facing text is MT/s/Gbps.
+            // Keep the ps value in a hidden form field; customer-facing text is MT/s.
             const input = document.createElement('input');
             input.type = 'hidden';
             input.name = `periods-${idx}`;
@@ -2520,7 +2729,7 @@ function renderDerivedPeriods() {
             rateSpan.className = 'period-rate';
             rateSpan.style.fontWeight = '600';
             rateSpan.textContent = formatDataRate(rateMTs, !isActive);
-            rateSpan.title = 'DDR data rate (MT/s; Gbps per pin). Supported points use nominal rate-map label.';
+            rateSpan.title = 'DDR data rate (MT/s). Supported points use nominal rate-map label.';
             div.appendChild(rateSpan);
 
             const roleSpan = document.createElement('span');
@@ -2928,7 +3137,7 @@ function updateDualReadout(fieldName) {
         readout.textContent = `= ${MTsToPs(val)} ps`;
     } else {
         const rate = psToMTs(val);
-        readout.textContent = `= ${rate} MT/s (${formatGbps(rate)} Gbps)`;
+        readout.textContent = `= ${rate} MT/s`;
     }
 }
 
@@ -3229,6 +3438,7 @@ function updateZqLinkage() {
             : 'ZQ Calibration: off — periodic ZQ disabled; MR28 normal mode still set';
     }
     setOdtLinkStatus('zq-bg-link', text, zqOn);
+    updateSwitchStates();
 }
 function toggleZqCalibration() {
     const cb = document.getElementById('zq-calibration-cb');
@@ -3775,6 +3985,7 @@ function fillGuiFromAnalysis(data) {
         updateDfsLevelDefaults();
     }
     validateDqByteMode();
+    updateX8OdtdVisibility(false);
     validateSwapMaskField(document.querySelector('input[name="mrr-byte-lane"]'));
     validateSwapMaskField(document.querySelector('input[name="byte-lane-inversion"]'));
     updateFieldRanges();
@@ -3791,7 +4002,7 @@ function setFieldValue(name, value) {
 
 function setCheckboxValue(name, value) {
     const field = document.querySelector(`[name="${name}"]`);
-    if (field) field.checked = value === 1 || value === true || value === 'true';
+    if (field) field.checked = checkedForFieldValue(name, value);
 }
 
 // ============================================================
@@ -3831,7 +4042,7 @@ function showInspectorResults(data) {
             } else if (e.t_ck > 0) {
                 rate = Math.round(2000000 / e.t_ck);
             }
-            html += `<th>Entry ${i}<br>${rate} MT/s (${formatGbps(rate)} Gbps)<br>t_ck=${e.t_ck} ps</th>`;
+            html += `<th>Entry ${i}<br>${rate} MT/s<br>t_ck=${e.t_ck} ps</th>`;
         });
         html += '</tr>';
 
@@ -3993,15 +4204,24 @@ function validateTimingRanges() {
     // --- Per-field individual range checks ---
     for (const [fieldName, range] of Object.entries(FIELD_RANGES)) {
         const field = document.querySelector(`[name="${fieldName}"]`);
-        if (!field || !field.value) continue;
-        if (field.tagName === 'SELECT' || field.readOnly) continue;
+        if (!field) continue;
+        const isSelect = field.tagName === 'SELECT';
+        if (isSelect && !ODT_CODE_SELECTS.has(fieldName)) continue;
+        if (field.readOnly) continue;
+        if (!field.value) {
+            if (isSelect) {
+                errors.push(`${fieldName}: invalid selection (valid: ${range.min}-${range.max} ${range.unit || 'code'})`);
+                field.classList.add('field-error');
+            }
+            continue;
+        }
         // Validate fields in collapsed cards too, but skip controls disabled
         // by DRAM type or hidden feature sections.
         const hiddenWrap = field.closest('.hidden, .lp4-field, .lp5-field, .lpddr5-only');
         if (hiddenWrap && getComputedStyle(hiddenWrap).display === 'none') continue;
         let val = parseInt(field.value);
         if (isNaN(val)) continue;
-        if (isMTs && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
+        if (!isSelect && isMTs && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
             val = Math.round(2000000 / val);
         }
         if (val < range.min || val > range.max) {
@@ -4317,7 +4537,7 @@ function collectFormParams() {
     // Add dram-type from header select
     params['dram-type'] = getDramType();
     const checkboxes = form.querySelectorAll('input[type="checkbox"]');
-    checkboxes.forEach(cb => params[cb.name] = cb.checked ? '1' : '0');
+    checkboxes.forEach(cb => params[cb.name] = checkboxValueForField(cb.name, cb.checked));
     const periodInputs = document.querySelectorAll('#periods-container input[name^="periods-"]');
     if (periodInputs.length > 0) {
         params['periods'] = Array.from(periodInputs).map(input => input.value).join(' ');
@@ -4429,7 +4649,7 @@ function applyLoadedParams(params) {
         const field = document.querySelector(`[name="${key}"]`);
         if (field) {
             if (field.type === 'checkbox') {
-                field.checked = (params[key] === '1' || params[key] === 'true' || params[key] === true);
+                field.checked = checkedForFieldValue(key, params[key]);
             } else {
                 field.value = params[key];
             }
@@ -4490,6 +4710,7 @@ function applyLoadedParams(params) {
         if (dqField && bmField) bmField.value = getRequiredByteMode(parseInt(dqField.value, 10));
     }
     validateDqByteMode();
+    updateX8OdtdVisibility(false);
     validateSwapMaskField(document.querySelector('input[name="mrr-byte-lane"]'));
     validateSwapMaskField(document.querySelector('input[name="byte-lane-inversion"]'));
     togglePeriodicTraining();
@@ -4818,6 +5039,7 @@ setupTimingUnitToggle();
 setupBlurValidation();
 setupTrainingControls();
 updateOdtLinkage();
+updateX8OdtdVisibility(false);
 updateFieldRanges();
 togglePeriodicTraining();
 toggleTempSensing();

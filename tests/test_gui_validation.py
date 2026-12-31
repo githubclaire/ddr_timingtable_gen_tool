@@ -272,12 +272,12 @@ class TestGuiHtmlValidation(unittest.TestCase):
         # Advance/debug controls live in a collapsed card by default.
         self.assertIn('id="advanced-freq-body"', self.html)
         self.assertIn('class="card-body collapsed" id="advanced-freq-body"', self.html)
-        # Customer-facing data rate units are MT/s / Gbps (not raw tWCK/tCK/MHz only).
+        # Customer-facing data rate units are MT/s only (no bps conversion).
         self.assertIn('value="MTs"', self.html)
         self.assertIn('MT/s', self.html)
-        self.assertIn('Gbps', self.html)
+        self.assertNotIn('Gbps', self.html)
+        self.assertNotIn('formatGbps', self.html)
         self.assertIn('function formatDataRate', self.html)
-        self.assertIn('function formatGbps', self.html)
         self.assertIn('function psToMTs', self.html)
         self.assertIn('function MTsToPs', self.html)
         self.assertIn('2000000 / ps', self.html)
@@ -289,8 +289,8 @@ class TestGuiHtmlValidation(unittest.TestCase):
         # Training/ODT constraints, MR definitions and PHY ODT 0..7 validation.
         self.assertIn('training-odt-constraints.html', self.html)
         self.assertIn('customer-frequency-plan-guide.html', self.html)
-        self.assertIn('max="7"', self.html)
         self.assertIn("'orbit-phy-odt': { min: 0, max: 7, unit: 'code' }", self.html)
+        self.assertIn('<select name="orbit-phy-odt"', self.html)
         self.assertIn('function applyTrainingConstraints', self.html)
         self.assertIn('function getTrainingGateState', self.html)
         self.assertIn('id="trainingGateNotice"', self.html)
@@ -318,13 +318,25 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('id="odtTypeNote"', self.html)
         self.assertIn('id="zq-bg-link"', self.html)
         self.assertIn('function updateZqLinkage', self.html)
-        self.assertIn('OTD CA <span class="param-name">(odt-lp4-odtd-ca, LP4)</span>', self.html)
-        self.assertIn('OTD CA <span class="param-name">(orbit-otd-ca)</span>', self.html)
+        self.assertIn('OTD CA Enable <span class="param-name">(odt-lp4-odtd-ca, LP4)</span>', self.html)
+        self.assertIn('OTD CA Enable <span class="param-name">(orbit-otd-ca)</span>', self.html)
         # PHY ODT moved into MR ODT Codes card; SOC ODT Code remains there.
         codes_card = self.html.split('id="odtMrCard"', 1)[1].split('id="odtMrOptionsCard"', 1)[0]
         self.assertIn('name="orbit-phy-odt"', codes_card)
         self.assertIn('name="odt-soc-code"', codes_card)
-        self.assertNotIn('name="orbit-phy-odt"', self.html.split('Training Options', 1)[1].split('id="odtMrCard"', 1)[0])
+        # CA ODT code/toggle live together in MR ODT Codes; CA/NT code fields swapped.
+        self.assertIn('name="orbit-ca-odt"', codes_card)
+        self.assertIn('name="odt-ca-code"', codes_card)
+        self.assertIn('id="odtCaField"', codes_card)
+        self.assertIn('name="odt-nt-dq-code"', codes_card)
+        self.assertLess(codes_card.index('name="odt-dq-code"'), codes_card.index('name="odt-nt-dq-code"'))
+        self.assertLess(codes_card.index('name="odt-nt-dq-code"'), codes_card.index('name="odt-soc-code"'))
+        self.assertLess(codes_card.index('name="odt-soc-code"'), codes_card.index('name="odt-ca-code"'))
+        self.assertNotIn('name="orbit-ca-odt"', self.html.split('id="odtMrOptionsCard"', 1)[1])
+        # PHY ODT vs SOC ODT mismatch warning (not auto-linked).
+        self.assertIn('id="odt-phy-soc-warning"', codes_card)
+        self.assertIn('function updatePhyOdtWarning', self.html)
+        self.assertIn('spec expects equal impedance', self.html)
         # WCK enable toggle and code value live in the same field.
         options_card = self.html.split('id="odtMrOptionsCard"', 1)[1]
         wck_field = options_card.split('odt-inline-toggle', 1)[1].split('</div>', 1)[0]
@@ -332,11 +344,12 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('name="odt-wck-code"', wck_field)
         # Wire Length is before Main Frequency in PHY & Clock ordering.
         self.assertLess(self.html.index('name="wire-length"'), self.html.index('name="dram-tck"'))
-        # CA ODT and OTD CK/CS/CA moved into MR Options; ZQ background mode is MR28-related.
-        for name in ('orbit-ca-odt', 'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
+        # OTD CK/CS/CA and ZQ background mode live in MR Options.
+        for name in ('orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
                      'orbit-zq-bg-mode'):
             self.assertIn('name="%s"' % name, options_card)
         training_card = self.html.split('Training Options', 1)[1].split('Calibration &amp; Refresh', 1)[0]
+        self.assertNotIn('name="orbit-phy-odt"', training_card)
         for name in ('orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
                      'orbit-zq-bg-mode'):
             self.assertNotIn('name="%s"' % name, training_card)
@@ -347,6 +360,47 @@ class TestGuiHtmlValidation(unittest.TestCase):
         # Calibration card appears after Options; split against LP4/LP5 section safely.
         calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('LP4/LP5-Specific Options', 1)[0]
         self.assertNotIn('name="orbit-ca-odt"', calibration_card)
+
+    def test_odt_switches_polarity_states_and_x8_linkage(self):
+        # Active-low switches map ON -> field 0 and show raw state badges.
+        for marker in ('ACTIVE_LOW_SWITCHES', 'checkboxValueForField',
+                       'checkedForFieldValue', 'updateSwitchStates',
+                       'Enabled (0)', 'Disabled (1)'):
+            self.assertIn(marker, self.html)
+        for state_id in ('orbit-otd-ck-state', 'orbit-otd-cs-state',
+                         'orbit-otd-ca-state', 'odt-lp4-odte-ck-state',
+                         'odt-lp4-odte-cs-state', 'odt-lp4-odtd-ca-state',
+                         'odt-cs-odt-op-state', 'orbit-zq-bg-mode-state',
+                         'odt-x8-state'):
+            self.assertIn('id="%s"' % state_id, self.html)
+        self.assertIn('X8 ODTD Byte Disable', self.html)
+        self.assertIn('function updateX8OdtdVisibility', self.html)
+        self.assertIn('function isX8ByteMode', self.html)
+        self.assertIn('updateX8OdtdVisibility(true)', self.html)
+        # x16 initially hides X8 ODTD field.
+        self.assertIn('id="odtX8OdtdField" style="display:none;"', self.html)
+
+    def test_write_lecc_default_and_thresholds(self):
+        self.assertIn('name="write-lecc-upto" value="625"', self.html)
+        self.assertIn("writeOdtField.value = dramType === 'lpddr5' ? '10000' : '1249'", self.html)
+
+    def test_odt_code_dropdowns_show_spec_impedance(self):
+        for name in ('odt-dq-code', 'odt-ca-code', 'odt-soc-code',
+                     'odt-nt-dq-code', 'odt-wck-code', 'odt-cs-code',
+                     'orbit-phy-odt'):
+            self.assertIn('<select name="%s"' % name, self.html)
+        for label in ('0 — Disabled (Hi-Z)', '1 — RZQ/1 (240 Ω)',
+                      '2 — RZQ/2 (120 Ω)', '3 — RZQ/3 (80 Ω)',
+                      '4 — RZQ/4 (60 Ω)', '5 — RZQ/5 (48 Ω)',
+                      '6 — RZQ/6 (40 Ω)', '7 — RFU (reserved)'):
+            self.assertIn(label, self.html)
+        self.assertIn('7 — RZQ/7 (~34 Ω)', self.html)
+        self.assertIn('0 — RZQ/3 (80 Ω, default)', self.html)
+        self.assertIn('1 — RZQ/2 (120 Ω)', self.html)
+        self.assertIn('2 — RZQ/1 (240 Ω)', self.html)
+        self.assertIn('3 — RFU (reserved)', self.html)
+        self.assertIn('function updatePhyOdtWarning', self.html)
+        self.assertIn('id="odt-phy-soc-warning"', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

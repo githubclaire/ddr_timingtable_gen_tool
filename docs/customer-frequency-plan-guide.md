@@ -1,4 +1,4 @@
-# 客户频率修改参考：Main Frequency (MT/s/Gbps) / Periods / DFS Levels
+# 客户频率修改参考：Main Frequency (MT/s) / Periods / DFS Levels
 
 > 适用范围：使用 DDR Timing Table Generator（Web GUI / GitHub Pages 静态页面 / CLI / JSON / API）生成或修改 Arise2 DDR timing table 的客户。
 >
@@ -10,14 +10,14 @@
 
 | 界面字段 | 含义 | 客户界面单位 | 作用 |
 |---|---|---|---|
-| **Main Frequency (`dram-tck`)** | `orbit_config.dram_t_ck`，主频/启动频率 | **MT/s（同时显示 Gbps，1 MT/s = 1 Mbps/pin）** | 最高有效频率；下拉选项以 MT/s/Gbps 为主，并附内部 tCK/tWCK ps 方便核对 |
-| **DFS Levels 0..2** | `orbit_config.dfs_lvl_t_ck[0..2]` | **MT/s / Gbps**（`0` = 未使用） | 主频以下的 DVFS 档位；下拉按支持点自动过滤顺序，选项附带 tCK/tWCK ps 参考 |
-| **Periods / Data Rates** | 生成 timing table 的周期列表（只读自动派生） | **MT/s / Gbps 为主**，小字显示 LP5 tWCK / LP4 tCK ps 参考 | 根据所选 Main/DFS 自动派生并换算成实际 DDR 数据速率；客户无需手算 WCK ratio |
+| **Main Frequency (`dram-tck`)** | `orbit_config.dram_t_ck`，主频/启动频率 | **MT/s** | 最高有效频率；下拉选项以 MT/s 为主，并附内部 tCK/tWCK ps 方便核对 |
+| **DFS Levels 0..2** | `orbit_config.dfs_lvl_t_ck[0..2]` | **MT/s**（`0` = 未使用） | 主频以下的 DVFS 档位；下拉按支持点自动过滤顺序，选项附带 tCK/tWCK ps 参考 |
+| **Periods / Data Rates** | 生成 timing table 的周期列表（只读自动派生） | **MT/s**，小字显示 LP5 tWCK / LP4 tCK ps 参考 | 根据所选 Main/DFS 自动派生并换算成实际 DDR 数据速率；客户无需手算 WCK ratio |
 | **Freq Level** | `DDR_FREQ_LEVEL` 预设（0..4） | 无 | 一键套用预设 Main + DFS + `timingtable_size` + Periods；选择后会覆盖手工修改 |
 
 关键规则：
 
-1. **最高速率只看 `Main Frequency`（界面以 MT/s/Gbps 显示，对应 orbit 内部 `dram_t_ck`）**；`Freq Level` 是主频/DFS 的预设选择器，不是独立运行期字段。
+1. **最高速率只看 `Main Frequency`（界面以 MT/s 显示，对应 orbit 内部 `dram_t_ck`）**；`Freq Level` 是主频/DFS 的预设选择器，不是独立运行期字段。
 2. **修改 `Freq Level` 会整套重置 Main / DFS / Periods 预设**；需要自定义频率时，先选好 Freq Level，再手工修改 Main / DFS / Periods。
 3. 手工修改三者后不会自动互相改写，必须自行保持一致；点击 **Generate Binary** 时工具会强制校验，不一致会拒绝生成并提示原因。
 4. **不能任意填写频率**：当前预编译固件只支持第 2 节列出的有限频点；其他频率会被工具拒绝，需要固件侧扩展 PLL/rate-map 或启用 PLL solver 后才能支持。
@@ -51,9 +51,9 @@
 | 1631 | 1226 | 1631 | 2:1 | 内置 Level 3 主频 |
 | 2500 | 800 | 2500 | 2:1 | 内置 Level 4 主频/最低频 |
 
-> **MT/s 与 Gbps**：DDR 数据速率 `MT/s` 与每 pin `Mbps` 数值相同；`1000 MT/s = 1 Gbps`。例如 LPDDR5-6400 对应 `6400 MT/s` = `6.4 Gbps`；LPDDR4-4266 对应 `4246 MT/s` ≈ `4.246 Gbps`。
+> **MT/s**：DDR 数据速率以 `MT/s` 表示（例如 LPDDR5-6400 = `6400 MT/s`，LPDDR4-4266 = `4246 MT/s`）。
 >
-> 说明：LP5 产品速率名 6400/5500 对应 PLL 实际约 6368/5496 MHz（约 6.37/5.50 Gbps）；上表为软件内部 tCK 与对外命名约定。LP4 的 `Periods` 直接使用内部 tCK，不再乘 ratio。
+> 说明：LP5 产品速率名 6400/5500 对应 PLL 实际约 6368/5496 MHz；上表为软件内部 tCK 与对外命名约定。LP4 的 `Periods` 直接使用内部 tCK，不再乘 ratio。
 
 ---
 
@@ -95,12 +95,12 @@
 7. `timingtable_size` 自动 = 1 + 有效 DFS 非零数量，不需要也不能单独填写；把某 DFS 选为 0 即减少有效档位。
 
 > **GUI 固定选项交互（2026-12-31 更新）**：
-> - `Main Frequency` 和 `DFS Levels 0..2` 都是**受约束下拉框**，以 **MT/s / Gbps** 显示，
+> - `Main Frequency` 和 `DFS Levels 0..2` 都是**受约束下拉框**，以 **MT/s** 显示，
 >   只列出当前 DRAM 支持的固定频点（选项后附内部 tCK/tWCK ps 参考）；
 >   DFS 下拉会根据当前 Main / 前一个 DFS 自动过滤，只允许选择 `0 — unused` 或比前一个点更慢的
 >   支持频点，从 UI 上避免填出不支持频率、重复、乱序或中间空洞。
 > - `Periods / Data Rates` 不再是可编辑输入框：由 Main + 有效 DFS 自动派生并以只读方式显示
->   **MT/s (Gbps)**，小字显示 LP5 tWCK / LP4 tCK ps 与 LP5 内部 tCK/ratio 参考；每个 DFS 槽
+>   **MT/s**，小字显示 LP5 tWCK / LP4 tCK ps 与 LP5 内部 tCK/ratio 参考；每个 DFS 槽
 >   只有在前一个槽非 0 时才可继续选择（选 0 会停止后续 DFS）。
 > - 选择 `Freq Level` 预设仍会一次性套用整套 Main / DFS / Periods；手工修改任一频率下拉框后，
 >   界面标记切换为 **Custom (supported points)**。
@@ -137,23 +137,22 @@
 3. 自定义频率示例：LP5 可以使用 1428（5600 档）或 2224（3600 档）作为 Main/DFS，只要严格满足顺序/Periods 精确匹配/支持列表；LP4 只能使用 471/938/1631/2500。
 4. 超过支持列表的新频率 **不能只靠修改表格或替换 timing table 启用**，必须同步修改 SCP 固件的 `pll_lookup_table`、`ddr_t_ck_rate_map`（或启用并验证 PLL solver）、生成器 memcfg/PHY 支持范围，并重新做生成测试与实板验证。
 
-### 4.4 单位与显示（MT/s / Gbps 换算）
+### 4.4 单位与显示（MT/s）
 
-客户界面以实际 DDR 数据速率为主要单位，**无需手算 tWCK/tCK 与 WCK ratio**：
+客户界面以实际 DDR 数据速率 **MT/s** 表示，仅使用 MT/s，不再显示或换算其他速率单位，**无需手算 tWCK/tCK 与 WCK ratio**：
 
-- **Main Frequency / DFS Levels** 下拉选项以 `MT/s (Gbps)` 为主显示，例如：
-  - LP5：`6400 MT/s (6.4 Gbps) — tCK 1256 ps / tWCK 314 ps`
-  - LP4：`4246 MT/s (4.246 Gbps) — tCK 471 ps`
+- **Main Frequency / DFS Levels** 下拉选项以 `MT/s` 显示，例如：
+  - LP5：`6400 MT/s — tCK 1256 ps / tWCK 314 ps`
+  - LP4：`4246 MT/s — tCK 471 ps`
   附带的 ps 仅作核对参考；实际提交给生成器的仍是内部 tCK。
-- **Periods / Data Rates** 每行显示数据速率 `MT/s (Gbps)`，小字显示自动派生出的 `tWCK/tCK ps`（以及 LP5 的内部 tCK/ratio），例如：
-  - Main `6400 MT/s (6.4 Gbps) · tWCK 314 ps → tCK 1256 ps (ratio 4)`
-  - DFS `4800 MT/s (4.8 Gbps) · tWCK 418 ps → tCK 1672 ps (ratio 4)`
+- **Periods / Data Rates** 每行显示数据速率 `MT/s`，小字显示自动派生出的 `tWCK/tCK ps`（以及 LP5 的内部 tCK/ratio），例如：
+  - Main `6400 MT/s · tWCK 314 ps → tCK 1256 ps (ratio 4)`
+  - DFS `4800 MT/s · tWCK 418 ps → tCK 1672 ps (ratio 4)`
 - **换算公式**：
   - DDR 数据速率 `MT/s = 2,000,000 / period_ps`（LP5 `period_ps` 为 tWCK；LP4 为 tCK）；
-  - `Gbps = MT/s / 1000`；
   - LP5 内部 tCK = `tWCK × WCK ratio`（默认阈值 630 下 314/333/357/364/418/556/628 采用 ratio 4，2500 采用 ratio 2 → 内部 tCK 5000）；
   - 以上换算由工具自动完成，客户只需选择/确认 MT/s 档位。
-- **单位切换与双向读数**：Timing Thresholds 卡片的单位切换由 `ps / MHz` 改为 **`ps / MT/s`**。在 ps 模式下，每个可编辑阈值输入框下方会自动显示等效数据速率读数（`= 6369 MT/s (6.369 Gbps)` 形式）；切换到 MT/s 时，输入框及其单位标签切为 MT/s / Gbps 等效值，并显示对应的 ps 读数。换算统一使用 `MT/s = 2,000,000 / ps`（字段为 tWCK 或 tCK 周期，DDR 每周期 2 bit；LP5 内部 tCK 与 WCK ratio 由工具自动处理）。固定 MT/s 下拉和自动 Periods 保持内部 ps 提交，不受单位切换影响。加载 JSON 或分析二进制时字段值为规范 ps，界面会自动切回 ps 模式显示，避免把 ps 值误当 MT/s。Advanced 中的 `min-dram-tck` / `wck-1to4-upto` 仍以 ps 为基准语义，切换 MT/s 时也会按同一公式换算显示。
+- **单位切换与双向读数**：Timing Thresholds 卡片的单位切换为 **`ps / MT/s`**。在 ps 模式下，每个可编辑阈值输入框下方会自动显示等效数据速率读数（`= 6369 MT/s` 形式）；切换到 MT/s 时，输入框及其单位标签切为 MT/s，并显示对应的 ps 读数。换算统一使用 `MT/s = 2,000,000 / ps`（字段为 tWCK 或 tCK 周期；LP5 内部 tCK 与 WCK ratio 由工具自动处理）。固定 MT/s 下拉和自动 Periods 保持内部 ps 提交，不受单位切换影响。加载 JSON 或分析二进制时字段值为规范 ps，界面会自动切回 ps 模式显示，避免把 ps 值误当 MT/s。Advanced 中的 `min-dram-tck` / `wck-1to4-upto` 仍以 ps 为基准语义，切换 MT/s 时也会按同一公式换算显示。
 - **阈值方向**：`*-upto` 字段的语义是“周期 ≤ 阈值时启用”，换算成 MT/s 后等价于“数据速率 ≥ 显示值（MT/s）时启用”；阈值越大表示功能覆盖到越慢的频点（在 MT/s 模式下数值越小）。`wck-always-on-from/upto` 仍是周期窗口语义，填入 MT/s 时仅作为等效数据速率显示，后台始终按换算后的 ps 窗口判断。
 - 受支持档位使用软件 `rate map` 的标称 MT/s（与 `SwInfo`/`DdrFreqIdx` 及客户 datasheet 对标）；恰好位于 6400/5500 等边界的产品名与 PLL 实际频率可能有约 0.5% 差异（如 6400→实际约 6368 MT/s），这是原有 PLL/命名约定。Advanced 中添加的额外未使用 Period 行的 MT/s 为按公式计算的近似值（界面显示 `≈`）。
 
@@ -164,11 +163,11 @@
 1. 打开工具页面（客户固定网址：`https://githubclaire.github.io/ddr_timingtable_gen_tool/`，或本地服务 `http://127.0.0.1:5010/`）。
 2. 在页面顶部选择正确 DRAM 类型：**LPDDR4 或 LPDDR5**（必须与目标固件一致）。
 3. 在 **Memory Topology → Freq Level** 选择最接近的预设（选择后会一次性套用 Main / DFS / Periods）。
-4. 如需自定义，只操作受约束下拉框（界面以 **MT/s / Gbps** 显示）：
-   - **Main Frequency**：从支持列表中选择主频数据速率（如 `6400 MT/s (6.4 Gbps)`，选项后附内部 tCK/tWCK ps 参考）；
+4. 如需自定义，只操作受约束下拉框（界面以 **MT/s** 显示）：
+   - **Main Frequency**：从支持列表中选择主频数据速率（如 `6400 MT/s`，选项后附内部 tCK/tWCK ps 参考）；
    - **DFS Levels 0..2**：下拉只列出 `0 — unused` 和比前一个频点更慢的支持 MT/s 档位；
      不用某档选 `0`，后续槽位会自动清零并禁用；
-   - **Periods / Data Rates**：无需填写，随 Main/DFS 自动派生并以只读方式显示 MT/s/Gbps（小字附 LP5 tWCK / LP4 tCK 及内部 tCK/ratio 参考）；
+   - **Periods / Data Rates**：无需填写，随 Main/DFS 自动派生并以只读方式显示 MT/s（小字附 LP5 tWCK / LP4 tCK 及内部 tCK/ratio 参考）；
    - 界面顶部会显示 `Preset Level N` 或 `Custom (supported points)`；如果选择/高级阈值组合不合法，
      Frequency Plan 卡片内会显示 `Frequency plan error`，Generate 前校验会拒绝。
 5. **Advanced / Debug Frequency Options（默认折叠）**：
@@ -202,7 +201,7 @@ DFS      = 1672, 2512, 5000
 Periods  = 364, 418, 628, 2500   # 364×4 = 1456；其余保持匹配
 ```
 
-GUI 操作：`Main Frequency` 下拉选 `5500 MT/s (5.5 Gbps)`（对应内部 tCK 1456；DFS 保持 4800/3200/800 MT/s），Periods/Data Rates 自动显示 `5500 / 4800 / 3200 / 800 MT/s`（小字参考 tWCK 364/418/628/2500 ps）。
+GUI 操作：`Main Frequency` 下拉选 `5500 MT/s`（对应内部 tCK 1456；DFS 保持 4800/3200/800 MT/s），Periods/Data Rates 自动显示 `5500 / 4800 / 3200 / 800 MT/s`（小字参考 tWCK 364/418/628/2500 ps）。
 校验结果：通过；内部点 `[1456, 1672, 2512, 5000]`，全部在支持列表内，`timingtable_size=4`。
 
 ### 示例 B：LPDDR5 使用支持列表中的额外 DFS 1428 / 2224
@@ -287,14 +286,14 @@ Web 界面字段与命令行/JSON 字段对应关系：
 
 | Web 界面 | CLI / JSON | 说明 |
 |---|---|---|
-| `Main Frequency (dram-tck)` | CLI `--dram-tck`（ps）；JSON `dram_t_ck`（ps） | 界面显示 MT/s/Gbps，提交内部 tCK；覆盖 orbit 主频；与 Freq Level 预设不同值需 `--orbit-config-use-python`（GUI/Web 默认使用 Python 路径） |
+| `Main Frequency (dram-tck)` | CLI `--dram-tck`（ps）；JSON `dram_t_ck`（ps） | 界面显示 MT/s，提交内部 tCK；覆盖 orbit 主频；与 Freq Level 预设不同值需 `--orbit-config-use-python`（GUI/Web 默认使用 Python 路径） |
 | `Periods` | 位置参数 `periods`（空格分隔整数） | LP5 是 tWCK，LP4 是内部 tCK |
 | `DFS Levels 0..2` | JSON `dfs_lvl_t_ck: [d0, d1, d2]` | 内部 tCK；未用槽 0；有效项连续；`timingtable_size` 自动推导 |
 | `Freq Level` | `--orbit-freq-level {0..4}` | 预设选择器；显式传参时工具执行频率联动校验 |
 | `wck-1to4-upto` | `--wck-1to4-upto` | LP5 WCK 4:1/2:1 换算阈值；默认 630 |
 | `min-dram-tck` | `--min-dram-tck` | 每个 period 必须大于等于该值 |
 
-> 单位约定：界面阈值字段可在 `ps` 和 `MT/s` 之间切换（`MT/s = 2,000,000 / period_ps`，`Gbps = MT/s / 1000`）；保存的 JSON、发送到 `/api/generate` 的参数以及 CLI 仍统一使用 **ps**（`dram_t_ck`/`dfs_lvl_t_ck[]` 为内部 tCK ps，`periods` 为 LP5 tWCK / LP4 tCK ps）。加载旧 JSON/二进制时不会静默改写不支持的频率选择。
+> 单位约定：界面阈值字段可在 `ps` 和 `MT/s` 之间切换（`MT/s = 2,000,000 / period_ps`）；保存的 JSON、发送到 `/api/generate` 的参数以及 CLI 仍统一使用 **ps**（`dram_t_ck`/`dfs_lvl_t_ck[]` 为内部 tCK ps，`periods` 为 LP5 tWCK / LP4 tCK ps）。加载旧 JSON/二进制时不会静默改写不支持的频率选择。
 
 JSON 覆盖示例（`override.json`，配合 `--orbit-config-use-python --orbit-config-json override.json`）：
 

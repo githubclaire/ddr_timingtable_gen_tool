@@ -19,7 +19,7 @@
 > 说明：GitHub Pages 已启用并验证（2026-12-31）；公开地址为
 > `https://githubclaire.github.io/ddr_timingtable_gen_tool/`。历史上旧 `gh-pages` 只发布过
 > 旧版静态 HTML（旧 `/analyze`、`/generate` 路径 API），现在由 Actions 发布完整 UI + 浏览器端
-> 后端 + `docs/` 客户文档，SoC/GPU 替换、MT/s/Gbps 频率界面和离线生成在静态页面同样可用。
+> 后端 + `docs/` 客户文档，SoC/GPU 替换、MT/s 频率界面和离线生成在静态页面同样可用。
 
 ## 1. GitHub Pages 纯浏览器部署（方案 1，推荐公网固定网址）
 

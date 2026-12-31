@@ -102,15 +102,15 @@ Main sections/cards:
 ### 4.1 Units and Conversion
 
 - **Main Frequency** and **DFS Levels** are constrained `<select>` dropdowns
-  showing fixed supported points in **MT/s (Gbps)** plus internal tCK/tWCK ps
+  showing fixed supported points in **MT/s** plus internal tCK/tWCK ps
   reference in the option label.
 - **Periods / Data Rates** is auto-derived read-only from Main + active DFS
-  (plus optional debug-only extra rows); it displays MT/s/Gbps prominently and
+  (plus optional debug-only extra rows); it displays MT/s prominently and
   LP5 `tWCK → tCK (ratio)` / LP4 `tCK` ps in small text.
 - Timing Thresholds has a `ps ↔ MT/s` radio toggle. The conversion formula is
-  `MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000` (period is LP5 tWCK or
+  `MT/s = 2,000,000 / period_ps` (period is LP5 tWCK or
   LP4 tCK; LP5 WCK ratio/internal tCK are handled by the tool).
-  - In ps mode, each editable threshold field shows a dual readout in MT/s/Gbps.
+  - In ps mode, each editable threshold field shows a dual readout in MT/s.
   - In MT/s mode, fields and unit labels switch to MT/s and show the ps readout.
   - Fixed dropdowns and auto-derived Periods always keep ps values internally.
 - JSON/API/generator payloads are always canonical **ps**:
@@ -156,7 +156,7 @@ Main sections/cards:
 
 - `Load / Analyze Image...` reads the selected file as base64/binary, calls
   `/api/analyze-upload`, fills form fields, renders source info and displays
-  timing entries (heading shows MT/s/Gbps and t_ck) and orbit fields.
+  timing entries (heading shows MT/s and t_ck) and orbit fields.
 - `Replace Timing in Firmware...` opens a modal with firmware input, new timing
   table input, optional target table (`Auto / default`, `lpddr4`, `lpddr5`),
   output filename, diagnostic `allow_incompatible` and `force` checkboxes.

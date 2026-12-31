@@ -219,8 +219,8 @@ else:
 - **GUI 固定点下拉与 MT/s 显示（2026-12-31）**：`Main Frequency` 与
   `DFS Levels 0..2` 是只列出当前 DRAM 支持频点的 `<select>`（DFS 只允许 0 或
   严格慢于 Main/前一个 DFS 的支持点，选 0 自动清零/禁用后续槽）；界面以
-  **MT/s / Gbps** 为主显示，并在选项标签中附内部 tCK/tWCK ps 参考。
-  `Periods / Data Rates` 由 Main+DFS 自动派生只读显示（MT/s/Gbps 为主，小字显示
+  **MT/s** 为主显示，并在选项标签中附内部 tCK/tWCK ps 参考。
+  `Periods / Data Rates` 由 Main+DFS 自动派生只读显示（MT/s 为主，小字显示
   LP5 tWCK / LP4 tCK ps 和 LP5 内部 tCK/ratio），不再手工填写。手工改变选择后状态
   标记为 `Custom (supported points)`。`min-dram-tck`、`wck-1to4-upto` 与额外未使用
   Period 调试行保留在折叠的 **Advanced / Debug Frequency Options**。加载旧 JSON/
@@ -229,7 +229,7 @@ else:
   [customer-frequency-plan-guide.md](customer-frequency-plan-guide.md)。
 - **单位换算**：界面 `Main Frequency`/`DFS`/`Periods` 的 MT/s 使用软件 rate-map
   标称值（或 `MT/s = 2,000,000 / period_ps` 近似）；Timing Thresholds 单位切换为
-  `ps ↔ MT/s`，公式 `MT/s = 2,000,000 / period_ps`、`Gbps = MT/s / 1000`
+  `ps ↔ MT/s`，公式 `MT/s = 2,000,000 / period_ps`
   （period 对 LP5 是 tWCK、对 LP4 是 tCK；LP5 内部 tCK 与 WCK ratio 自动处理）。
   JSON/API/生成器参数始终以 **ps** 为规范单位；GUI 保存 JSON 或发送生成请求前
   会将 MT/s 显示值转回 ps。
@@ -326,9 +326,9 @@ else:
 
 | GUI 参数 | CLI / JSON | 影响 | 约束 |
 |---|---|---|---|
-| Main Frequency（界面 MT/s/Gbps；内部 tCK `dram-tck`） | CLI `--dram-tck`（ps）/ JSON `dram_t_ck`（ps） | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
-| Periods / Data Rates（界面 MT/s/Gbps；内部 tCK/tWCK） | 位置参数 `periods`（ps；GUI 自动派生只读；Advanced 可加调试用额外行） | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
-| DFS Levels 0..2（界面 MT/s/Gbps；内部 tCK） | JSON `dfs_lvl_t_ck[]`（ps） | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
+| Main Frequency（界面 MT/s；内部 tCK `dram-tck`） | CLI `--dram-tck`（ps）/ JSON `dram_t_ck`（ps） | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
+| Periods / Data Rates（界面 MT/s；内部 tCK/tWCK） | 位置参数 `periods`（ps；GUI 自动派生只读；Advanced 可加调试用额外行） | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
+| DFS Levels 0..2（界面 MT/s；内部 tCK） | JSON `dfs_lvl_t_ck[]`（ps） | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
 
 #### Periods 与 Feature 阈值的关系（逐 period 判定）
 

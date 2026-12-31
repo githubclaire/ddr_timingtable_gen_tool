@@ -1,6 +1,6 @@
 ---
 name: ddr-timingtable-maintenance
-description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI/static GitHub Pages round-trip, fixed-point frequency plan (MT/s/Gbps), firmware image replacement (SoC FIP/FWU_FIP/FWPK + GPU flash), build-vs-UI parity, DDR capacity/topology derivation and orbit region layout.
+description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI/static GitHub Pages round-trip, fixed-point frequency plan (MT/s), firmware image replacement (SoC FIP/FWU_FIP/FWPK + GPU flash), build-vs-UI parity, DDR capacity/topology derivation and orbit region layout.
 ---
 
 # DDR Timing Table Maintenance
@@ -143,7 +143,7 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   32768) MB, MB-aligned; region layout checked against capacity/geometry) are in
   `docs/timing-table-variables-and-examples.md` and `docs/runtime-ddr-config-changes.md`.
 
-## Fixed-point frequency plan and MT/s/Gbps UI (2026-12-31)
+## Fixed-point frequency plan and MT/s UI (2026-12-31)
 
 - `freq_plan.py` is the single source of truth for fixed supported points,
   `Freq Level` presets and cross-field validation shared by CLI, GUI and
@@ -164,19 +164,19 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   rewrite).
 - Customer UI:
   - `Main Frequency` and `DFS Levels` are constrained `<select>` dropdowns
-    displaying fixed points in **MT/s (Gbps)** with internal tCK/tWCK ps
+    displaying fixed points in **MT/s** with internal tCK/tWCK ps
     reference in option labels.
-  - `Periods / Data Rates` is auto-derived/read-only, showing MT/s/Gbps plus
+  - `Periods / Data Rates` is auto-derived/read-only, showing MT/s plus
     LP5 `tWCK → tCK (ratio)` / LP4 `tCK` ps reference.
   - Timing Thresholds toggles `ps ↔ MT/s` with dual readout; conversion is
-    `MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000` (period is LP5 tWCK or
+    `MT/s = 2,000,000 / period_ps` (period is LP5 tWCK or
     LP4 tCK; WCK ratio/internal tCK handled automatically). `*-upto` semantics
     remain period-based; JSON/API/generator payloads are canonical **ps**
     (`convertTimingParamsToPs`).
   - `Advanced / Debug Frequency Options` (collapsed) holds `min-dram-tck`,
     `wck-1to4-upto` and extra unused Period rows.
 - Docs/customer guides: `docs/customer-frequency-plan-guide.md` (frequency plan +
-  MT/s/Gbps conversion), `docs/firmware-timing-replace-guide.md` (SoC/GPU
+  MT/s conversion), `docs/firmware-timing-replace-guide.md` (SoC/GPU
   replacement), `docs/training-odt-constraints.md`. `docs_render.py` renders all
   three into standalone styled HTML (font sizes/colors, nav, TOC, tables, code)
   for `gui.py` (`/docs/*.html`, legacy `.md` also rendered HTML) and for
@@ -511,7 +511,7 @@ python3 tools/refresh_golden_refs.py
   `freq_level`, `lp5_freq_set`, `chip`, and full per-entry density arrays.
 - Timing-only 4 KiB images (zero config area) must parse entries and report
   `orbit.available = false` instead of failing.
-- Customer UI must show fixed MT/s/Gbps dropdowns/derived Periods and keep
+- Customer UI must show fixed MT/s dropdowns/derived Periods and keep
   internal/JSON/API values canonical ps (`ensureTimingUnitPs()` resets the unit
   display to ps before loading JSON/analyzed binaries); unsupported loaded
   values must warn and require re-selection, not silently rewrite.
