@@ -337,7 +337,7 @@ class FormCoverage(unittest.TestCase):
                       'RZQ/4 (60 Ω)', 'RZQ/5 (48 Ω)', 'RZQ/6 (40 Ω)'):
             self.assertIn(label, raw)
         # CS ODT 2-bit code has its own JEDEC mapping.
-        self.assertIn('0 — RZQ/3 (80 Ω, default)', raw)
+        self.assertIn('0 — RZQ/3 (80 Ω)', raw)
         self.assertIn('1 — RZQ/2 (120 Ω)', raw)
         self.assertIn('2 — RZQ/1 (240 Ω)', raw)
         self.assertIn('3 — RFU (reserved)', raw)

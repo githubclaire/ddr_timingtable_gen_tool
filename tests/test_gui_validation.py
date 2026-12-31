@@ -318,10 +318,21 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('id="odtTypeNote"', self.html)
         self.assertIn('id="zq-bg-link"', self.html)
         self.assertIn('function updateZqLinkage', self.html)
-        self.assertIn('OTD CA Enable <span class="param-name">(odt-lp4-odtd-ca, LP4)</span>', self.html)
-        self.assertIn('OTD CA Enable <span class="param-name">(orbit-otd-ca)</span>', self.html)
-        # PHY ODT moved into MR ODT Codes card; SOC ODT Code remains there.
+        # Switch rows use dedicated switch-label markup; toggle and label stay on one row.
+        self.assertIn('class="switch-label"', self.html)
+        self.assertIn('class="switch-meta"', self.html)
+        self.assertIn('OTD CA Enable', self.html)
+        self.assertIn('.field.switch-field', self.html)
+        self.assertIn('.field.odt-pair-field', self.html)
+        self.assertIn('.odt-pair-controls', self.html)
+        self.assertIn('.field.zq-field', self.html)
+        self.assertIn('.x8-control-row', self.html)
+        self.assertIn('<span class="param-name">odt-lp4-odtd-ca</span>', self.html)
+        self.assertIn('<span class="param-name">orbit-otd-ca</span>', self.html)
+        self.assertIn('.field.odt-overridden > .switch-meta::before', self.html)
+        # MR ODT Codes holds DQ/NT/SOC/PHY/CA/WCK code controls; MR Options holds switches, CS ODT Code/OP, and ZQ mode.
         codes_card = self.html.split('id="odtMrCard"', 1)[1].split('id="odtMrOptionsCard"', 1)[0]
+        options_card = self.html.split('id="odtMrOptionsCard"', 1)[1]
         self.assertIn('name="orbit-phy-odt"', codes_card)
         self.assertIn('name="odt-soc-code"', codes_card)
         # CA ODT code/toggle live together in MR ODT Codes; CA/NT code fields swapped.
@@ -332,15 +343,20 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertLess(codes_card.index('name="odt-dq-code"'), codes_card.index('name="odt-nt-dq-code"'))
         self.assertLess(codes_card.index('name="odt-nt-dq-code"'), codes_card.index('name="odt-soc-code"'))
         self.assertLess(codes_card.index('name="odt-soc-code"'), codes_card.index('name="odt-ca-code"'))
-        self.assertNotIn('name="orbit-ca-odt"', self.html.split('id="odtMrOptionsCard"', 1)[1])
+        self.assertNotIn('name="orbit-ca-odt"', options_card)
         # PHY ODT vs SOC ODT mismatch warning (not auto-linked).
         self.assertIn('id="odt-phy-soc-warning"', codes_card)
         self.assertIn('function updatePhyOdtWarning', self.html)
         self.assertIn('spec expects equal impedance', self.html)
-        # WCK enable toggle and code value live in the same field.
-        options_card = self.html.split('id="odtMrOptionsCard"', 1)[1]
-        wck_field = options_card.split('odt-inline-toggle', 1)[1].split('</div>', 1)[0]
-        self.assertIn('name="odt-wck-en"', wck_field)
+        # WCK enable toggle and code value stay paired in MR ODT Codes.
+        self.assertNotIn('name="odt-cs-code"', codes_card)
+        self.assertIn('name="odt-wck-en"', codes_card)
+        self.assertIn('name="odt-wck-code"', codes_card)
+        ca_pos = codes_card.index('id="odtCaField"')
+        wck_pos = codes_card.index('name="odt-wck-en"')
+        self.assertGreater(wck_pos, ca_pos)
+        wck_field = codes_card.split('WCK ODT Enable / Code', 1)[1].split('</div>\n                            <div class="help-text"', 1)[0]
+        self.assertIn('odt-pair-controls', wck_field)
         self.assertIn('name="odt-wck-code"', wck_field)
         # Wire Length is before Main Frequency in PHY & Clock ordering.
         self.assertLess(self.html.index('name="wire-length"'), self.html.index('name="dram-tck"'))
@@ -354,7 +370,8 @@ class TestGuiHtmlValidation(unittest.TestCase):
                      'orbit-zq-bg-mode'):
             self.assertNotIn('name="%s"' % name, training_card)
         # CS ODT code/OP are distinct MR19/MR11 fields; not coupled to OTD CS (MR17).
-        self.assertIn('CS ODT Code', options_card)
+        self.assertIn('name="odt-cs-code"', options_card)
+        self.assertIn('CS ODT OP', options_card)
         self.assertIn('Independent from OTD CS', self.html)
         calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('Power Management', 1)[0] if 'Calibration &amp; Refresh' in self.html else ''
         # Calibration card appears after Options; split against LP4/LP5 section safely.
@@ -395,7 +412,7 @@ class TestGuiHtmlValidation(unittest.TestCase):
                       '6 — RZQ/6 (40 Ω)', '7 — RFU (reserved)'):
             self.assertIn(label, self.html)
         self.assertIn('7 — RZQ/7 (~34 Ω)', self.html)
-        self.assertIn('0 — RZQ/3 (80 Ω, default)', self.html)
+        self.assertIn('0 — RZQ/3 (80 Ω)', self.html)
         self.assertIn('1 — RZQ/2 (120 Ω)', self.html)
         self.assertIn('2 — RZQ/1 (240 Ω)', self.html)
         self.assertIn('3 — RFU (reserved)', self.html)
