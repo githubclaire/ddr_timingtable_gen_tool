@@ -2,7 +2,7 @@
 
 Covers:
   Bug 1: Binary parsing offsets for write-odt-upto / read-dbi-upto / write-dbi-upto
-  Bug 2: Wire-length unit label not affected by ps/MHz toggle
+  Bug 2: Wire-length unit label not affected by ps/MT/s toggle
   Bug 3: Valid ranges and tooltips (HTML min/max attributes)
   Bug 4: Max periods limit (LP4: 6, LP5: 5)
   Bug 5: JS validation ranges blocking valid inputs
@@ -272,6 +272,18 @@ class TestGuiHtmlValidation(unittest.TestCase):
         # Advance/debug controls live in a collapsed card by default.
         self.assertIn('id="advanced-freq-body"', self.html)
         self.assertIn('class="card-body collapsed" id="advanced-freq-body"', self.html)
+        # Customer-facing data rate units are MT/s / Gbps (not raw tWCK/tCK/MHz only).
+        self.assertIn('value="MTs"', self.html)
+        self.assertIn('MT/s', self.html)
+        self.assertIn('Gbps', self.html)
+        self.assertIn('function formatDataRate', self.html)
+        self.assertIn('function formatGbps', self.html)
+        self.assertIn('function psToMTs', self.html)
+        self.assertIn('function MTsToPs', self.html)
+        self.assertIn('2000000 / ps', self.html)
+        self.assertIn('function convertTimingParamsToPs', self.html)
+        self.assertIn("key !== 'timing-unit'", self.html)
+        self.assertIn('firmware-timing-replace-guide.md', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

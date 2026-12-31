@@ -826,7 +826,7 @@
                                 <input type="text" name="speed-bin" value="4266" onchange="updateMinDramTck(); updateConfigSummary();">
                             </div>
                             <div class="field">
-                                <label title="Orbit main/boot internal tCK (dram_t_ck). Select from the fixed frequency points supported by the target DRAM/firmware. Changing Freq Level fills this automatically; manual changes are allowed only from the supported list and switch the plan to Custom.">Main tCK <span class="param-name">(dram-tck / orbit dram_t_ck, ps)</span></label>
+                                <label title="Main/boot data rate (MT/s; same numeric value as Gbps per pin). Select from the fixed supported points for the target DRAM/firmware. Option labels also show internal tCK/tWCK ps for reference. Changing Freq Level fills this automatically; manual changes switch the plan to Custom.">Main Frequency <span class="param-name">(MT/s / Gbps · fixed supported points)</span></label>
                                 <select name="dram-tck" id="dram-tck" onchange="onMainTckChange()"></select>
                                 <span class="field-error-msg" id="dram-tck-error"></span>
                             </div>
@@ -854,10 +854,13 @@
                         <div class="card-body">
                             <div class="unit-toggle" style="grid-column: 1 / -1;">
                                 <label><input type="radio" name="timing-unit" value="ps" checked> ps</label>
-                                <label><input type="radio" name="timing-unit" value="MHz"> MHz</label>
+                                <label title="DDR data rate MT/s: MT/s = 2,000,000 / period_ps; 1000 MT/s = 1 Gbps per pin"><input type="radio" name="timing-unit" value="MTs"> MT/s</label>
+                            </div>
+                            <div class="help-text" style="grid-column: 1 / -1; margin-top: -4px;">
+                                Enter a tWCK/tCK period (ps) to see the equivalent DDR data rate (MT/s, Gbps) below each field, or switch to MT/s to enter the data rate directly. For LP5 the WCK ratio and internal tCK are handled automatically; an <code>upto</code> threshold in MT/s enables the feature at data rates &ge; that value.
                             </div>
                             <div class="field field-unit">
-                                <label title="Max tCK/tWCK (ps) to enable write ODT. LP4: capped at 1249ps. Range: LP4 0-1249, LP5 0-10000">Write ODT <span class="param-name">(write-odt-upto)</span>
+                                <label title="Max tCK/tWCK period to enable write ODT. Unit toggle ps / MT/s uses 2,000,000 / ps conversion (DDR data rate). LP4 capped at 1249ps. Range: LP4 0-1249, LP5 0-10000ps">Write ODT <span class="param-name">(write-odt-upto)</span>
                                     <span class="help-icon" onclick="toggleHelp(event, 'help-write-odt')">?</span>
                                 </label>
                                 <input type="number" name="write-odt-upto" value="1249" step="1" min="0" max="1249">
@@ -914,7 +917,7 @@
                                 <span id="freqPlanSummary" style="font-size:12px;color:var(--text-secondary);"></span>
                             </div>
                             <div class="field" style="margin-top:4px;">
-                                <label title="DFS timing levels in internal tCK (ps). Always internal tCK, even for LP5. Dropdown choices are filtered to supported points slower than Main/previous DFS; 0 = unused. Active DFS slots must be contiguous from Level 0.">DFS Levels <span class="param-name">(internal tCK ps; 0 = unused)</span></label>
+                                <label title="DFS data rates (MT/s / Gbps). Dropdown choices are filtered to fixed supported points slower than Main/previous DFS; 0 = unused. Internal tCK ps is shown in option labels for reference. Active DFS slots must be contiguous from Level 0.">DFS Levels <span class="param-name">(MT/s / Gbps · 0 = unused)</span></label>
                                 <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
                                     <div class="field" style="flex:1; min-width:150px;">
                                         <label title="DFS level 0 (slower than Main)">Level 0</label>
@@ -935,23 +938,25 @@
                             </div>
                             <div class="freq-viz" id="freqViz"></div>
                             <div class="field" style="margin-top:8px;">
-                                <label title="Timing table Periods are auto-derived from the selected Main/DFS points (plus any debug-only extra rows in Advanced). Not freely editable.">Periods <span class="param-name">(auto-derived <span id="periods-unit">tCK</span>, ps; max <span id="periods-limit-hint">6</span>)</span></label>
-                                <div id="periods-container" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
-                                    <!-- auto-derived read-only periods -->
+                                <label title="Periods (tWCK/tCK ps) are auto-derived from the selected MT/s Main/DFS points plus any debug-only extra rows in Advanced. Rows show data rate (MT/s / Gbps) prominently and tWCK/tCK reference in small text.">Periods / Data Rates <span class="param-name">(auto-derived; MT/s / Gbps shown; <span id="periods-unit">tCK</span> ps / max <span id="periods-limit-hint">6</span> shown as reference)</span></label>
+                                <div id="periods-container" style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
+                                    <!-- auto-derived read-only periods shown in MT/s/Gbps + ps reference -->
                                 </div>
                             </div>
                             <div class="status warning" id="freqPlanWarning" style="display:none;margin-top:8px;"></div>
                             <div class="status warning" id="freqLoadNotice" style="display:none;margin-top:8px;"></div>
                             <div style="margin-top:10px;font-size:12px;color:var(--text-secondary);line-height:1.6;">
-                                <strong>Linked parameters:</strong> choose supported <em>Main tCK</em> and
-                                <em>DFS Levels</em> from the dropdowns (or pick a <em>Freq Level</em> preset in
-                                Memory Topology; presets overwrite Main/DFS/Periods). Periods are derived
-                                automatically from Main + active DFS (LP5: tCK / 4 → tWCK; 5000 → 2500 tWCK).
-                                Changing any frequency switches the plan to <strong>Custom</strong>. The SCP PLL
-                                lookup + rate map currently supports LP5: 1256/1332/1428/1456/1672/2224/2512/5000;
-                                LP4: 471/938/1631/2500; max 4 active points (1 Main + up to 3 DFS). Advanced/debug
-                                options (min-dram-tck, wck-1to4-upto, extra unused Period rows) are in the collapsed
-                                card below.
+                                <strong>Linked parameters:</strong> choose supported <em>Main Frequency</em> and
+                                <em>DFS Levels</em> by <strong>MT/s / Gbps</strong> (actual DDR data rate) from the
+                                dropdowns, or pick a <em>Freq Level</em> preset in Memory Topology (presets overwrite
+                                Main/DFS/Periods). MT/s = 2,000,000 / period_ps (DDR data rate; 1000 MT/s = 1 Gbps
+                                per pin). Periods (LP5 tWCK / LP4 tCK) and internal tCK are derived automatically
+                                with the WCK ratio handled by the tool; customers do not need to convert tWCK/tCK/
+                                ratio manually. The SCP PLL lookup + rate map supports LP5: 6400/6000/5600/5500/
+                                4800/3600/3200/800 MT/s; LP4: 4246/2133/1226/800 MT/s; max 4 active points
+                                (1 Main + up to 3 DFS). Changing any frequency switches the plan to
+                                <strong>Custom</strong>. Advanced/debug options (min-dram-tck, wck-1to4-upto,
+                                extra unused Period rows) are in the collapsed card below.
                                 <a href="./docs/customer-frequency-plan-guide.md" target="_blank" rel="noopener">Frequency modification guide / 频率修改约束参考 &rarr;</a>
                             </div>
                         </div>
@@ -1416,6 +1421,7 @@
             <code>0x12000</code> 4 KiB timing slot).<br>
             Only the 4 KiB timing table is modified; ROM/signed RAM and all other bytes are verified
             byte-for-byte unchanged. The result is downloaded by the browser and never overwrites the input.
+            <br><a href="./docs/firmware-timing-replace-guide.md" target="_blank" rel="noopener">SoC/GPU detection &amp; replacement guide / 固件类型识别与替换说明 &rarr;</a>
         </div>
         <div style="margin-bottom:12px;">
             <label for="replFirmwareFile" style="display:block;font-weight:600;margin-bottom:5px;">
@@ -1518,8 +1524,18 @@
 // ============================================================
 // Utility
 // ============================================================
-function psToMHz(ps) { return ps > 0 ? Math.round(1000000 / ps) : 0; }
-function MHzToPs(mhz) { return mhz > 0 ? Math.round(1000000 / mhz) : 0; }
+// DDR data-rate conversion: 1 MT/s = 1 Mbps per pin = 0.001 Gbps per pin.
+// Period input is LP5 tWCK or LP4 tCK (ps), so data rate = 2,000,000 / period_ps.
+function psToMTs(ps) { return ps > 0 ? Math.round(2000000 / ps) : 0; }
+function MTsToPs(mts) { return mts > 0 ? Math.round(2000000 / mts) : 0; }
+function formatGbps(rateMTs) {
+    if (!rateMTs || rateMTs <= 0) return '0';
+    return String(Number((rateMTs / 1000).toFixed(3)));
+}
+function formatDataRate(rateMTs, approx) {
+    if (!rateMTs || rateMTs <= 0) return '? MT/s';
+    return (approx ? '≈ ' : '') + rateMTs + ' MT/s (' + formatGbps(rateMTs) + ' Gbps)';
+}
 
 // ============================================================
 // Tab Switching (Phase 3)
@@ -1765,10 +1781,11 @@ function getFreqPointMap(dramType) {
 }
 
 function getFreqPointLabel(point, dramType) {
+    const rate = formatDataRate(point.rate, false);
     if (dramType === 'lpddr5') {
-        return `${point.tck} ps — ${point.rate} MT/s (tWCK ${point.period})`;
+        return `${rate} — tCK ${point.tck} ps / tWCK ${point.period} ps`;
     }
-    return `${point.tck} ps — ${point.rate} MT/s`;
+    return `${rate} — tCK ${point.tck} ps`;
 }
 
 function getMainTckSelect() { return document.getElementById('dram-tck'); }
@@ -1792,7 +1809,8 @@ function setSelectFromOptions(sel, options, selectedValue) {
 function appendUnsupportedFrequencyOption(sel, rawValue, text) {
     const o = document.createElement('option');
     o.value = String(rawValue);
-    o.textContent = `${rawValue} ps — ${text || 'UNSUPPORTED / not in fixed list — please re-select'}`;
+    const rate = psToMTs(rawValue);
+    o.textContent = `${rawValue} ps (${rate} MT/s) — ${text || 'UNSUPPORTED / not in fixed list — please re-select'}`;
     o.style.color = 'var(--error)';
     sel.appendChild(o);
     sel.value = String(rawValue);
@@ -1997,37 +2015,55 @@ function renderDerivedPeriods() {
     const badgeEl = document.getElementById('freqPlanModeBadge');
     if (!container) return;
     const state = deriveFrequencyPlanState();
+    const dramType = getDramType();
+    const map = getFreqPointMap(dramType);
     container.innerHTML = '';
     if (state.activePeriods.length > 0) {
         state.periods.forEach((val, idx) => {
             const div = document.createElement('div');
             div.style.display = 'flex';
-            div.style.alignItems = 'center';
-            div.style.gap = '4px';
+            div.style.alignItems = 'baseline';
+            div.style.gap = '8px';
+            div.style.flexWrap = 'wrap';
             div.dataset.index = idx;
-            const role = idx < state.activePeriods.length
-                ? (idx === 0 ? 'Main' : 'DFS' + (idx - 1))
+            const isActive = idx < state.activePeriods.length;
+            const role = isActive
+                ? (idx === 0 ? 'Main' : 'DFS ' + (idx - 1))
                 : 'Extra';
+            // Keep the ps value in a hidden form field; customer-facing text is MT/s/Gbps.
             const input = document.createElement('input');
-            input.type = 'text';
+            input.type = 'hidden';
             input.name = `periods-${idx}`;
             input.value = String(val);
-            input.readOnly = true;
-            input.tabIndex = -1;
-            input.style.width = '90px';
-            input.style.fontFamily = 'var(--font-mono)';
-            input.style.background = 'var(--surface)';
-            input.title = role + ' period (auto-derived, ps)';
+            input.title = `${role} period (auto-derived, ps)`;
             div.appendChild(input);
-            const unit = document.createElement('span');
-            unit.className = 'unit-label';
-            unit.style.cssText = 'position:static;transform:none;';
-            unit.textContent = 'ps';
-            div.appendChild(unit);
-            const tag = document.createElement('span');
-            tag.style.cssText = 'font-size:11px;color:var(--text-secondary);';
-            tag.textContent = role;
-            div.appendChild(tag);
+
+            let rateMTs;
+            let psRef;
+            if (isActive) {
+                const pt = map[state.activeTcks[idx]];
+                rateMTs = pt ? pt.rate : psToMTs(val);
+                if (dramType === 'lpddr5') {
+                    psRef = `tWCK ${val} ps → tCK ${pt ? pt.tck : '?'} ps (ratio ${pt ? pt.ratio : '?'})`;
+                } else {
+                    psRef = `tCK ${val} ps`;
+                }
+            } else {
+                rateMTs = psToMTs(val);
+                psRef = (dramType === 'lpddr5' ? 'extra tWCK ' : 'extra tCK ') + val + ' ps';
+            }
+            const rateSpan = document.createElement('span');
+            rateSpan.className = 'period-rate';
+            rateSpan.style.fontWeight = '600';
+            rateSpan.textContent = formatDataRate(rateMTs, !isActive);
+            rateSpan.title = 'DDR data rate (MT/s; Gbps per pin). Supported points use nominal rate-map label.';
+            div.appendChild(rateSpan);
+
+            const roleSpan = document.createElement('span');
+            roleSpan.style.fontSize = '12px';
+            roleSpan.style.color = 'var(--text-secondary)';
+            roleSpan.textContent = role + ' · ' + psRef;
+            div.appendChild(roleSpan);
             container.appendChild(div);
         });
     }
@@ -2044,15 +2080,14 @@ function renderDerivedPeriods() {
         if (state.errors.length > 0) {
             summaryEl.textContent = 'Invalid selection — fix the marked dropdown/advanced values';
         } else {
-            const dt = getDramType();
-            const map = getFreqPointMap(dt);
             const mainPoint = state.main !== null ? map[state.main] : null;
             const activeDfs = state.dfs.filter(v => v > 0);
+            const dfsRates = activeDfs.map(v => (map[v] ? map[v].rate : psToMTs(v)) + ' MT/s');
             const count = state.activeTcks.length;
-            summaryEl.textContent = `Main ${state.main} ps (${mainPoint ? mainPoint.rate : '?'} MT/s)` +
-                ` · DFS ${activeDfs.length ? activeDfs.join(', ') : 'none'}` +
-                ` · active=${count} / timingtable_size=${count}` +
-                ` · Periods ${state.periods.join(' ')}`;
+            summaryEl.textContent =
+                `Main ${formatDataRate(mainPoint ? mainPoint.rate : 0, false)}` +
+                ` · DFS ${dfsRates.length ? dfsRates.join(' / ') : 'none'}` +
+                ` · active=${count} / timingtable_size=${count}`;
         }
     }
     if (badgeEl) {
@@ -2266,7 +2301,7 @@ function setupTimingUnitToggle() {
 }
 
 function handleTimingUnitChange(e) {
-    const isMHz = e.target.value === 'MHz';
+    const isMTs = e.target.value === 'MTs';
     const fieldsToConvert = [
         'write-odt-upto', 'read-dbi-upto', 'write-dbi-upto',
         'read-lecc-upto', 'write-lecc-upto',
@@ -2281,15 +2316,15 @@ function handleTimingUnitChange(e) {
     fieldsToConvert.forEach(name => {
         const field = document.querySelector(`[name="${name}"]`);
         // Fixed dropdowns and auto-derived read-only Periods always stay in ps;
-        // only editable numeric threshold fields follow the ps/MHz toggle.
+        // only editable numeric threshold fields follow the ps/MT/s toggle.
         if (!field || field.tagName === 'SELECT' || field.readOnly) return;
         const unitLabel = field.parentElement.querySelector('.unit-label');
         if (unitLabel && !unitLabel.hasAttribute('data-fixed-unit'))
-            unitLabel.textContent = isMHz ? 'MHz' : 'ps';
+            unitLabel.textContent = isMTs ? 'MT/s' : 'ps';
         if (field.value) {
             const val = parseFloat(field.value);
             if (!isNaN(val) && val > 0) {
-                field.value = isMHz ? psToMHz(val) : MHzToPs(val);
+                field.value = isMTs ? psToMTs(val) : MTsToPs(val);
             }
         }
     });
@@ -2305,11 +2340,12 @@ function updateDualReadout(fieldName) {
     if (field.tagName === 'SELECT' || field.readOnly) { readout.textContent = ''; return; }
     const val = parseFloat(field.value);
     if (isNaN(val) || val <= 0) { readout.textContent = ''; return; }
-    const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
-    if (isMHz) {
-        readout.textContent = `= ${MHzToPs(val)} ps`;
+    const isMTs = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MTs';
+    if (isMTs) {
+        readout.textContent = `= ${MTsToPs(val)} ps`;
     } else {
-        readout.textContent = `= ${psToMHz(val)} MHz`;
+        const rate = psToMTs(val);
+        readout.textContent = `= ${rate} MT/s (${formatGbps(rate)} Gbps)`;
     }
 }
 
@@ -2334,7 +2370,14 @@ function updateRangeBar(field) {
     if (!bar) return;
     const min = parseFloat(field.min) || 0;
     const max = parseFloat(field.max) || 10000;
-    const val = parseFloat(field.value) || 0;
+    let val = parseFloat(field.value) || 0;
+    // Range limits are stored in ps; convert an MT/s display value back to ps
+    // so the bar still reflects the real threshold position.
+    const isMTs = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MTs';
+    if (isMTs && val > 0 && (field.name.includes('-upto') ||
+        field.name.includes('-from') || field.name === 'min-dram-tck')) {
+        val = Math.round(2000000 / val);
+    }
     const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
     bar.style.width = pct + '%';
 }
@@ -2392,15 +2435,15 @@ function validateFieldOnBlur(field) {
     const errMsg = field.parentElement.querySelector('.field-error-msg');
 
     // Get value in ps
-    const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
+    const isMTs = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MTs';
     let val = parseInt(field.value);
     if (isNaN(val)) {
         field.classList.remove('field-error', 'field-valid');
         if (errMsg) { errMsg.textContent = ''; errMsg.style.display = 'none'; }
         return;
     }
-    if (isMHz && val > 0 && (name.includes('-upto') || name.includes('-from') || name === 'dram-tck' || name === 'min-dram-tck')) {
-        val = Math.round(1000000 / val);
+    if (isMTs && val > 0 && (name.includes('-upto') || name.includes('-from') || name === 'dram-tck' || name === 'min-dram-tck')) {
+        val = Math.round(2000000 / val);
     }
 
     // Check named ranges
@@ -2510,19 +2553,31 @@ function getPeriodsValues() {
 // ============================================================
 function updateFreqViz() {
     const container = document.getElementById('freqViz');
-    const periods = getPeriodsValues().map(Number).filter(v => v > 0).sort((a, b) => a - b);
-    if (periods.length === 0) { container.innerHTML = ''; return; }
-
-    const maxFreq = 1000000 / periods[0];
+    if (!container) return;
+    const dramType = getDramType();
+    const state = deriveFrequencyPlanState();
+    const map = getFreqPointMap(dramType);
+    const rows = [];
+    state.activeTcks.forEach(tck => {
+        const pt = map[tck];
+        if (pt) rows.push({period: pt.period, rate: pt.rate, active: true});
+    });
+    state.extraPeriods.forEach(p => {
+        rows.push({period: p, rate: psToMTs(p), active: false});
+    });
+    if (rows.length === 0) { container.innerHTML = ''; return; }
+    rows.sort((a, b) => a.period - b.period);
+    const maxRate = Math.max.apply(null, rows.map(r => r.rate || 1));
     container.innerHTML = '';
     container.style.paddingBottom = '20px';
-    periods.forEach(p => {
-        const freq = 1000000 / p;
-        const pct = (freq / maxFreq) * 100;
+    rows.forEach(r => {
+        const rate = r.rate || 0;
+        const pct = (rate / maxRate) * 100;
         const bar = document.createElement('div');
         bar.className = 'freq-viz-bar';
         bar.style.height = Math.max(4, pct * 0.35) + 'px';
-        bar.innerHTML = `<span class="freq-label">${Math.round(freq)} MHz</span>`;
+        const label = (r.active ? '' : '≈ ') + rate + ' MT/s';
+        bar.innerHTML = `<span class="freq-label" title="${formatDataRate(rate, !r.active)}">${label}</span>`;
         container.appendChild(bar);
     });
 }
@@ -3112,7 +3167,13 @@ function showInspectorResults(data) {
         html += '<div class="analysis-table-wrap"><table class="analysis-table">';
         html += '<tr><th>Parameter</th>';
         entries.forEach((e, i) => {
-            html += `<th>Entry ${i}<br>t_ck=${e.t_ck}<br>${e.freq} MHz</th>`;
+            let rate = 0;
+            if (data.dram_type === 'lpddr5' && e.t_ck > 0) {
+                rate = Math.round((2 * (e.wck_ratio || 4) * 1000000) / e.t_ck);
+            } else if (e.t_ck > 0) {
+                rate = Math.round(2000000 / e.t_ck);
+            }
+            html += `<th>Entry ${i}<br>${rate} MT/s (${formatGbps(rate)} Gbps)<br>t_ck=${e.t_ck} ps</th>`;
         });
         html += '</tr>';
 
@@ -3254,9 +3315,9 @@ function getFieldPs(fieldName) {
     if (!field || !field.value) return null;
     let val = parseInt(field.value);
     if (isNaN(val)) return null;
-    const isMhz = document.querySelector('input[name="timing-unit"]:checked').value === 'MHz';
-    if (isMhz && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from'))) {
-        val = Math.round(1000000 / val);
+    const isMTs = document.querySelector('input[name="timing-unit"]:checked').value === 'MTs';
+    if (isMTs && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from'))) {
+        val = Math.round(2000000 / val);
     }
     return val;
 }
@@ -3264,7 +3325,7 @@ function getFieldPs(fieldName) {
 function validateTimingRanges() {
     const dramType = getDramType();
     const timingUnit = document.querySelector('input[name="timing-unit"]:checked').value;
-    const isMhz = timingUnit === 'MHz';
+    const isMTs = timingUnit === 'MTs';
     const errors = [];
     const isLp5 = (dramType === 'lpddr5');
     const periodMax = 5000;
@@ -3278,11 +3339,11 @@ function validateTimingRanges() {
         if (field.tagName === 'SELECT' || field.readOnly) continue;
         let val = parseInt(field.value);
         if (isNaN(val)) continue;
-        if (isMhz && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
-            val = Math.round(1000000 / val);
+        if (isMTs && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
+            val = Math.round(2000000 / val);
         }
         if (val < range.min || val > range.max) {
-            const display = isMhz ? `${field.value}MHz = ${val}ps` : `${val}ps`;
+            const display = isMTs ? `${field.value}MT/s = ${val}ps` : `${val}ps`;
             errors.push(`${fieldName}: ${display} (valid: ${range.min}-${range.max}ps)`);
             field.classList.add('field-error');
         } else {
@@ -3344,18 +3405,17 @@ function validateTimingRanges() {
         errors.push(`At least one period is required and max ${getMaxPeriods()} periods allowed for ${dramType.toUpperCase()}`);
     }
     periodFields.forEach(field => {
-        if (!field.value || field.offsetParent === null) return;
+        if (!field.value) return;
         let val = parseInt(field.value);
         if (isNaN(val)) return;
-        // Periods are auto-derived read-only ps values; never apply the
-        // ps/MHz threshold-unit conversion to them.
-        if (isMhz && val > 0 && !field.readOnly) val = Math.round(1000000 / val);
+        // Periods are auto-derived hidden ps values; never apply the
+        // ps/MT/s threshold-unit conversion to them.
 
         if (isLp5) {
             const bounds = lp5PeriodBounds(val);
             if (bounds) {
                 if (val < bounds.min || val > bounds.max) {
-                    const display = isMhz ? `${field.value}MHz = ${val}ps` : `${val}ps`;
+                    const display = `${val}ps`;
                     const wck1to4 = wck1to4Upto >= val;
                     const readLecc = readLeccUpto > val;
                     const mode = (readLecc ? 'LECC+' : '') + (wck1to4 ? 'WCK 1:4' : 'WCK 1:2');
@@ -3395,10 +3455,9 @@ function validateTimingRanges() {
         //    WCK always-on must be enabled when t_ck >= 1250 (wck_1to4) or t_ck >= 1836 (no wck_1to4)
         if (wck1to4Upto !== null && wckAoFrom !== null && wckAoUpto !== null) {
             periodFields.forEach(field => {
-                if (!field.value || field.offsetParent === null) return;
+                if (!field.value) return;
                 let tck = parseInt(field.value);
                 if (isNaN(tck)) return;
-                if (isMhz && tck > 0) tck = Math.round(1000000 / tck);
                 const wck1to4 = wck1to4Upto >= tck;
                 const threshold = wck1to4 ? 1250 : 1836;
                 if (tck >= threshold) {
@@ -3457,7 +3516,7 @@ function validateTimingRanges() {
         const minField = document.querySelector('[name="min-dram-tck"]');
         let minPeriod = minField && minField.value ? parseInt(minField.value) : null;
         if (minPeriod !== null && isNaN(minPeriod)) minPeriod = null;
-        if (minPeriod !== null && isMhz && minPeriod > 0) minPeriod = Math.round(1000000 / minPeriod);
+        if (minPeriod !== null && isMTs && minPeriod > 0) minPeriod = Math.round(2000000 / minPeriod);
         if (minPeriod !== null) {
             entrySpecs.forEach(e => {
                 if (e.input < minPeriod) {
@@ -3538,12 +3597,40 @@ function validateTimingRanges() {
 // ============================================================
 // Collect Form Params
 // ============================================================
+function convertTimingParamsToPs(params) {
+    // Canonical API/JSON representation always uses ps for period thresholds,
+    // even when the UI currently displays/edit them in MT/s.
+    const mtFieldNames = [
+        'write-odt-upto', 'read-dbi-upto', 'write-dbi-upto',
+        'read-lecc-upto', 'write-lecc-upto', 'wck-1to4-upto',
+        'wck-always-on-from', 'wck-always-on-upto',
+        'min-dram-tck', 'rpste-upto', 'wpste-upto',
+        'nt-odt-upto', 'bg-mode-upto', 'wck-hf-upto',
+        'wck-pst1-upto', 'wck-pst2-upto', 'rdqs-pst1-upto', 'rdqs-pst2-upto'
+    ];
+    const isMTs = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MTs';
+    if (isMTs) {
+        mtFieldNames.forEach(name => {
+            const field = document.querySelector(`[name="${name}"]`);
+            // Fixed frequency dropdowns and auto-derived Periods are always ps.
+            if (!field || field.tagName === 'SELECT' || field.readOnly) return;
+            if (params[name]) {
+                const mts = parseFloat(params[name]);
+                if (!isNaN(mts) && mts > 0) params[name] = String(Math.round(2000000 / mts));
+            }
+        });
+    }
+    // Auto-derived periods are always sent in ps (no MT/s conversion).
+    params['periods'] = getPeriodsValues().join(' ');
+    return params;
+}
+
 function collectFormParams() {
     const form = document.getElementById('paramsForm');
     const formData = new FormData(form);
     const params = {};
     for (let [key, value] of formData.entries()) {
-        if (!key.startsWith('periods-')) params[key] = value;
+        if (!key.startsWith('periods-') && key !== 'timing-unit') params[key] = value;
     }
     // Add dram-type from header select
     params['dram-type'] = getDramType();
@@ -3553,7 +3640,7 @@ function collectFormParams() {
     if (periodInputs.length > 0) {
         params['periods'] = Array.from(periodInputs).map(input => input.value).join(' ');
     }
-    return params;
+    return convertTimingParamsToPs(params);
 }
 
 // ============================================================
@@ -3570,33 +3657,7 @@ async function generate() {
     params['dram-type'] = getDramType();
     const checkboxes = form.querySelectorAll('input[type="checkbox"]');
     checkboxes.forEach(cb => params[cb.name] = cb.checked ? '1' : '0');
-    params['periods'] = getPeriodsValues().join(' ');
-
-    // Convert MHz values to ps before sending
-    const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
-    if (isMHz) {
-        const fieldsToConvert = [
-            'write-odt-upto', 'read-dbi-upto', 'write-dbi-upto',
-            'read-lecc-upto', 'write-lecc-upto', 'wck-1to4-upto',
-            'wck-always-on-from', 'wck-always-on-upto',
-            'dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1', 'dfs-lvl-t-ck-2',
-            'dram-tck', 'min-dram-tck',
-            'rpste-upto', 'wpste-upto',
-            'nt-odt-upto', 'bg-mode-upto', 'wck-hf-upto',
-            'wck-pst1-upto', 'wck-pst2-upto', 'rdqs-pst1-upto', 'rdqs-pst2-upto'
-        ];
-        fieldsToConvert.forEach(name => {
-            const field = document.querySelector(`[name="${name}"]`);
-            // Fixed dropdowns and auto-derived Periods are always ps.
-            if (!field || field.tagName === 'SELECT' || field.readOnly) return;
-            if (params[name]) {
-                const mhz = parseFloat(params[name]);
-                if (!isNaN(mhz) && mhz > 0) params[name] = String(Math.round(1000000 / mhz));
-            }
-        });
-        // Auto-derived periods are always sent in ps (no MHz conversion).
-        params['periods'] = getPeriodsValues().join(' ');
-    }
+    convertTimingParamsToPs(params);
 
     // Disable form during generation (Phase 4)
     const genBtn = document.getElementById('generateBtn');
@@ -3688,7 +3749,7 @@ function applyLoadedParams(params) {
         'periods': true,
     };
     for (let key in params) {
-        if (freqKeys[key]) continue;
+        if (freqKeys[key] || key === 'timing-unit') continue;
         const field = document.querySelector(`[name="${key}"]`);
         if (field) {
             if (field.type === 'checkbox') {

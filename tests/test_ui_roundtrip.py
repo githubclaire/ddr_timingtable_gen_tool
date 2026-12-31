@@ -133,7 +133,7 @@ NON_ROUNDTRIP = {
     'dram-tck': 'timing calculation input; orbit stores freq-level dram_t_ck',
     'min-dram-tck': 'timing calculation input; not stored',
     'wire-length': 'timing calculation input; not stored',
-    'timing-unit': 'ps/MHz presentation toggle only',
+    'timing-unit': 'ps/MT/s presentation toggle only',
     'wdqs-ctrl-mode': 'affects generated MR values; not exposed as a field',
     'variable-trrd': 'timing calculation input; not stored',
     'txsr-as-1st-ed': 'timing calculation input; not stored',

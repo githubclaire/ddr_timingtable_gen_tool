@@ -100,8 +100,8 @@ make coverage                          # optional (needs coverage.py)
 
 ### LP5 Unit Conversion
 
-LP5 binary stores internal `t_ck = tWCK * wck_ratio`. The GUI uses tWCK units. Always convert when reading LP5 binary values back for display (divide by `wck_ratio`).
+LP5 binary stores internal `t_ck = tWCK * wck_ratio`. The GUI uses tWCK units. Always convert when reading LP5 binary values back for display (divide by `wck_ratio`). Customer-facing frequency/data-rate display uses MT/s / Gbps: `MT/s = 2,000,000 / period_ps` (period is LP5 tWCK or LP4 tCK; 1000 MT/s = 1 Gbps per pin). JSON/API/generator payloads remain canonical ps.
 
 ### Wire-Length Unit
 
-Wire-length is in cm (centimeter), not ps/MHz. It must never be affected by the timing unit toggle. The unit label has `data-fixed-unit="cm"` to prevent accidental conversion.
+Wire-length is in cm (centimeter), not ps/MT/s. It must never be affected by the timing unit toggle. The unit label has `data-fixed-unit="cm"` to prevent accidental conversion.

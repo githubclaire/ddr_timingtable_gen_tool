@@ -108,7 +108,7 @@ ALT = {
     'rdqs-pst2-upto': '800',
     'enhanced-nt-odt': '1',
     'mrr-byte-lane': '0x11',
-    'timing-unit': 'MHz',
+    'timing-unit': 'MTs',
 }
 
 DYN_PERIODS = ['periods-0', 'periods-1', 'periods-2', 'periods-3',

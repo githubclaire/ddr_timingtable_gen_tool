@@ -135,8 +135,8 @@ Then open http://localhost:5010 in your browser.
 
 Features:
 - All CLI parameters exposed in categorized sections
-- Fixed-point frequency plan UI: Main tCK and DFS Levels dropdowns (supported points only, constrained order/continuity), auto-derived read-only Periods, Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
-- ps/MHz unit toggle for editable timing thresholds (fixed frequency dropdowns/auto Periods stay in ps)
+- Fixed-point frequency plan UI in customer-friendly **MT/s / Gbps** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s/Gbps prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
+- ps / **MT/s** unit toggle for editable timing thresholds (MT/s = 2,000,000 / period_ps; fixed frequency dropdowns/auto Periods stay in ps internally)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
@@ -175,9 +175,12 @@ Public/external mode:
   `docs/web-deployment.md` for enabling Pages, updating, and migrating to a server later.
 - The UI `Replace Timing in Firmware...` modal supports SoC FIP/FWU_FIP/FWPK and GPU full flash
   images (auto-selected `scp-timing` / 4 KiB slot) with byte-preservation validation and download.
-- Customer frequency-edit guide (Main tCK / Periods / DFS Levels constraints,
-  supported frequency points, valid/invalid examples): `docs/customer-frequency-plan-guide.md`
+- Customer frequency-edit guide (MT/s / Gbps UI, supported frequency points,
+  constraints, valid/invalid examples): `docs/customer-frequency-plan-guide.md`
   (also served on the web UI as `docs/customer-frequency-plan-guide.md`).
+- Customer firmware replacement guide (SoC FIP/FWU_FIP/FWPK vs GPU full flash
+  auto-detection, target slots, compatibility/safety reports): `docs/firmware-timing-replace-guide.md`
+  (also served on the web UI as `docs/firmware-timing-replace-guide.md`).
 - See `docs/web-deployment.md` for the deployed systemd user services,
   external tunnel/URL, update flow, and permanent-domain/server options.
 
@@ -336,7 +339,7 @@ python3 -m unittest tests.test_timing_lpddr4 tests.test_timing_lpddr5 -v
   completeness gate fails if a new control has no case.
 - Added `tests/test_ui_param_coverage.py`: executes every UI parameter,
   every select option, every timing threshold, each period slot, and the
-  ps/MHz conversion list.
+  ps/MT/s conversion list.
 - Added `tests/test_gui_server.py`: HTTP-level tests for the real server
   endpoints (`/preview-cmd`, `/generate`, `/analyze`, `/save-json`,
   `/load-json-path`, `/browse`).

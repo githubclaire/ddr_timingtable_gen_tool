@@ -177,6 +177,11 @@ class BuildPagesTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(guide))
             with open(guide, encoding='utf-8') as f:
                 self.assertIn('客户频率修改参考', f.read())
+            replace_guide = os.path.join(
+                out, 'docs', 'firmware-timing-replace-guide.md')
+            self.assertTrue(os.path.isfile(replace_guide))
+            with open(replace_guide, encoding='utf-8') as f:
+                self.assertIn('固件类型识别', f.read())
             with open(os.path.join(out, 'py', 'manifest.json')) as f:
                 manifest = json.load(f)
             for required in ('web_browser_api.py', 'gui.py', 'firmware_image.py',

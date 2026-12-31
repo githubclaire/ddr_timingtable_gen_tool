@@ -58,6 +58,8 @@ class GuiServerTest(unittest.TestCase):
         self.assertIn('orbit-freq-level', html)
         guide = self._get('/docs/customer-frequency-plan-guide.md')
         self.assertIn('客户频率修改参考', guide)
+        replace_guide = self._get('/docs/firmware-timing-replace-guide.md')
+        self.assertIn('固件类型识别', replace_guide)
 
     def test_preview_generate_analyze(self):
         params = base_params('lpddr4')
