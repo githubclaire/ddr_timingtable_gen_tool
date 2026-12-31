@@ -95,10 +95,10 @@
 | `--orbit-dram-vref-trn-mode` / `--orbit-dram-duty-trn-mode` | `dram_vref_trn_mode` / `dram_duty_trn_mode` | 1 / 1 | DRAM Vref（MR14/15）/ DRAM duty（LP5 only，MR30）；wck_on 档临时屏蔽 |
 | `--orbit-init-zq-calibration` / `--orbit-zq-calibration` | `init_zq_calibration` / `zq_calibration` | 1 / 1 | 初始化/周期 ZQ 校准 |
 | `--orbit-zq-calibration-period` | `zq_calibration_period` | 160000 | 单位 us（uint32；硬件上限约 160000） |
-| `--orbit-periodic-training` / `--orbit-periodic-training-period` | `periodic_training` / `periodic_training_period` | 1 / 164000 | 周期训练；PHY 侧受频率门控（LP5 tWCK<938/dvfs>=2、LP4 tCK<938/dvfs>=3），OMC/DFI 侧需 `use_dfi_train_if=1`（默认0/未暴露）；字段为 **uint16**，164000 写入二进制截断为 32928 |
-| `--orbit-temp-sensing` / `--orbit-temp-sensing-period` | `temp_sensing` / `temp_sensing_period` | 1 / 32000 | 温度传感周期 |
-| `--orbit-dynamic-power-down` / `--orbit-dynamic-power-down-threshold` | `dynamic_power_down` / `dynamic_power_down_threshold` | 1 / 65535 | 动态掉电阈值（ACLK 周期） |
-| `--orbit-dynamic-self-refresh` / `--orbit-dynamic-self-refresh-threshold` | `dynamic_self_refresh` / `dynamic_self_refresh_threshold` | 1 / 32768 | 动态自刷新阈值（16-bit 范围） |
+| `--orbit-periodic-training` / `--orbit-periodic-training-period` | `periodic_training` / `periodic_training_period` | 1 / 32928 | 周期训练；PHY 侧受频率门控（LP5 tWCK<938/dvfs>=2、LP4 tCK<938/dvfs>=3），OMC/DFI 侧需 `use_dfi_train_if=1`（默认0/未暴露）；字段为 **uint16**：SCP 源码 164000 实际存为 32928，当前 UI/registry/CLI 默认即有效值 32928，范围 1000..65535（>65535 报错） |
+| `--orbit-temp-sensing` / `--orbit-temp-sensing-period` | `temp_sensing` / `temp_sensing_period` | 1 / 32000 | 温度传感周期（us，1000..10000000） |
+| `--orbit-dynamic-power-down` / `--orbit-dynamic-power-down-threshold` | `dynamic_power_down` / `dynamic_power_down_threshold` | 1 / 65535 | 动态掉电阈值（ACLK 周期；写入 TIMING_CONFIGURE 16-bit 字段，0..65535，>65535 报错） |
+| `--orbit-dynamic-self-refresh` / `--orbit-dynamic-self-refresh-threshold` | `dynamic_self_refresh` / `dynamic_self_refresh_threshold` | 1 / 32768 | 动态自刷新阈值（ACLK 周期；写入 TIMING_CONFIGURE 16-bit 字段，0..65535，>65535 报错） |
 | `--orbit-phy-idle-cnt-th` / `--orbit-phy-low-power` | `phy_idle_cnt_th` / `phy_low_power` | 128 / 0 | PHY 空闲阈值/低功耗 |
 | `--orbit-regional-clock-gating` / `--orbit-dram-clock-gating` / `--orbit-phy-clock-gating` | `regional_clock_gating` / `dram_clock_gating` / `phy_clock_gating` | 0 / 0 / 0 | 时钟门控（当前默认禁用） |
 | `--orbit-t-refiab` / `--orbit-t-refipb` / `--orbit-t-zqcal` | `t_refiab` / `t_refipb` / `t_zqcal` | 3904000 / 488000 / 1000000 | 刷新/ZQ 周期参数（ps 量级，按结构定义） |
@@ -138,7 +138,7 @@ cd /home/se/git/ddr_timingtable_gen_tool
 cat > /tmp/custom_orbit.json <<'EOF'
 {
   "dynamic_power_down_threshold": 60000,
-  "periodic_training_period": 100000
+  "periodic_training_period": 60000
 }
 EOF
 
@@ -154,7 +154,7 @@ EOF
   333 418 628 2500
 ```
 
-注意：`periodic_training_period` 结构体字段为 uint16，100000 写入后读回为 `100000 & 0xFFFF = 34464`；这是字段宽度截断，不是解析错误。需要保持原始 ns/us 值时请确认字段位宽或改选可容纳的值/其他字段。
+注意：`periodic_training_period` 结构体字段为 uint16（有效范围 1000..65535）；当前工具对 >65535 的值会报错拒绝，不再静默截断。SCP `ddr_config.h` 的源码字面量 `164000` 赋给 uint16 时实际存储为 `32928`，因此 UI/registry/CLI 默认使用有效值 `32928`。`dynamic_self_refresh_threshold` / `dynamic_power_down_threshold` 写入 TIMING_CONFIGURE 的 16-bit 字段，同样限制 0..65535。
 
 ### 3.3 SCP 构建路径（复现固件内默认表）
 
@@ -302,7 +302,7 @@ python3 ddr_image_tool.py parse ddr_timing_table.bin --json
 
 ```text
 dynamic_power_down_threshold: 60000
-periodic_training_period: 34464   # 100000 写入 uint16 后的截断值
+periodic_training_period: 60000   # uint16 有效值（>65535 会被工具拒绝）
 ```
 
 若只需修改 CLI 已暴露的字段，可直接加参数，例如 `--orbit-phy-odt 4 --orbit-rfm-en 0`，不必写 JSON。

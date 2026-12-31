@@ -41,6 +41,7 @@ python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 
 - `gen_timing_params`: Main unified UI (modified original + orbit config integration)
 - `gui.py`: Web-based GUI (runs in browser at http://localhost:5010; public HTTPS/server deployment see `docs/web-deployment.md`)
 - `web_browser_api.py` + `web/browser_bridge.js` + `deploy/build_pages.py`: static GitHub Pages pure-browser (Pyodide) build; files stay in the browser
+- `docs_render.py`: dependency-free Markdown renderer producing styled HTML docs (font sizes/colors/tables/nav/TOC) for both the HTTP server and static GitHub Pages build
 - `orbit_config.py`: Python ctypes implementation of orbit_config struct
 - `ddr_config_init.py`: Python implementation of ddr_config_init() 
 - `gen_ddr_config`: Original C compiler wrapper
@@ -183,13 +184,13 @@ Public/external mode:
   images (auto-selected `scp-timing` / 4 KiB slot) with byte-preservation validation and download.
 - Customer frequency-edit guide (MT/s / Gbps UI, supported frequency points,
   constraints, valid/invalid examples): `docs/customer-frequency-plan-guide.md`
-  (also served on the web UI as `docs/customer-frequency-plan-guide.md`).
+  (also served on the web UI as a styled page: `docs/customer-frequency-plan-guide.html`).
 - Customer firmware replacement guide (SoC FIP/FWU_FIP/FWPK vs GPU full flash
   auto-detection, target slots, compatibility/safety reports): `docs/firmware-timing-replace-guide.md`
-  (also served on the web UI as `docs/firmware-timing-replace-guide.md`).
+  (also served on the web UI as a styled page: `docs/firmware-timing-replace-guide.html`).
 - Training / ODT / MR constraints guide (training gates, PHY ODT 0..7 + board
-  overrides, ODT/CA ODT/MR definitions, unknown-board debug notes): `docs/training-odt-constraints.md`
-  (also served on the web UI as `docs/training-odt-constraints.md`).
+  overrides, ODT/CA ODT/MR definitions, unknown-board debug notes, default-value sync): `docs/training-odt-constraints.md`
+  (also served on the web UI as a styled page: `docs/training-odt-constraints.html`).
 - See `docs/web-deployment.md` for the deployed systemd user services,
   external tunnel/URL, update flow, and permanent-domain/server options.
 

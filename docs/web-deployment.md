@@ -32,15 +32,17 @@ _site/
 ├── index.html              # templates/gui.html + 注入 DDR_STATIC_MODE 和 browser-bridge.js
 ├── browser-bridge.js       # 拦截 /api/* 与 /preview-cmd，改为调用浏览器内 Python
 ├── py/                     # 根目录 Python 模块 + gen_timing_params + manifest.json
-├── docs/                   # 客户频率指南 + SoC/GPU 替换指南 + Training/ODT/MR 约束（markdown）
+├── docs/                   # 客户频率指南 + SoC/GPU 替换指南 + Training/ODT/MR 约束（styled .html + 原始 .md）
 └── vendor/pyodide/         # 固定版本 Pyodide 0.26.4（来自 jsDelivr，构建时校验 sha256）
 ```
 
 站点内的客户文档入口：
 
-- `/docs/customer-frequency-plan-guide.md`
-- `/docs/firmware-timing-replace-guide.md`
-- `/docs/training-odt-constraints.md`
+- `/docs/customer-frequency-plan-guide.html`
+- `/docs/firmware-timing-replace-guide.html`
+- `/docs/training-odt-constraints.html`
+
+> 文档由 `docs_render.py` 在构建/服务端渲染为带字体大小、颜色、目录、表格和代码块的独立 HTML 页面；原始 `.md` 同时保留用于下载/差异对比。页面上的链接均指向 `.html`；本地服务对旧的 `.md` 路径也返回渲染后的 HTML。
 
 浏览器打开页面后：
 
@@ -149,7 +151,7 @@ systemctl --user enable --now ddr-timing-web.service ddr-timing-tunnel.service
 - `POST /api/analyze-upload`：上传 raw timing / FWPK / FIP / FWU_FIP / GPU flash 解析
 - `POST /api/generate`：按页面参数在临时工作目录生成 timing table 返回 base64
 - `POST /api/replace-upload`：上传输入固件 + 新 timing table，返回替换后的完整 bin base64 和报告
-- `GET /docs/customer-frequency-plan-guide.md`、`GET /docs/firmware-timing-replace-guide.md`、`GET /docs/training-odt-constraints.md`：客户文档
+- `GET /docs/customer-frequency-plan-guide.html`、`GET /docs/firmware-timing-replace-guide.html`、`GET /docs/training-odt-constraints.html`：客户文档（styled HTML；本地服务对 `.md` 路径也渲染为 HTML）
 
 安全限制：
 

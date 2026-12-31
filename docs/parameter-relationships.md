@@ -409,9 +409,10 @@ bounds:
 | 字段 | 默认值 | 来源/约束 |
 |---|---:|---|
 | `zq_calibration_period` | 160000 us | 固件注释：硬件计数上限约 160000 us（虽结构为 uint32） |
-| `periodic_training_period` | 164000 us | **结构为 uint16**，写入二进制时截断为 `164000 & 0xffff = 32928` |
-| `dynamic_self_refresh_threshold` | 32768 | 16-bit 硬件阈值，最大 65535；进入 SR 的 ACLK 周期阈值 |
-| `dynamic_power_down_threshold` | 65535 | 16-bit 硬件阈值；`>= self_refresh_threshold` 时强制组合模式（PD from SR） |
+| `periodic_training_period` | 32928 us（有效值） | **结构为 uint16**；SCP 源码字面量 `164000` 写入二进制实际为 `164000 & 0xffff = 32928`，当前 UI/registry/CLI 默认统一为有效值 32928，范围 1000..65535（>65535 报错） |
+| `temp_sensing_period` | 32000 us | uint32；范围 1000..10000000（UI 与 SCP 默认一致） |
+| `dynamic_self_refresh_threshold` | 32768 | 写入 TIMING_CONFIGURE 的 16-bit 硬件阈值，最大 65535；进入 SR 的 ACLK 周期阈值 |
+| `dynamic_power_down_threshold` | 65535 | 写入 TIMING_CONFIGURE 的 16-bit 硬件阈值，最大 65535；`>= self_refresh_threshold` 时强制组合模式（PD from SR） |
 | `regional_clock_gating` / `dram_clock_gating` / `phy_clock_gating` | 0 / 0 / 0 | 新默认均为禁用 |
 | LP5 `bg_intr_size` | `PAGE_SIZE_16` (2) | LP4 为 `BG_NOINT` (0) |
 | `default_ch` vs `two_channel` | 单通道时生效 | 双通道分支优先，忽略 default_ch |
@@ -440,7 +441,7 @@ bounds:
 6. **拓扑一致性**：`Ranks=1` 时 Mixed 无效；Dual Channel 打开时 Default OMC 选择被忽略；`orbit-byte-mode` 应与 `dq-width` 的 x8/x16 语义一致；`TARGET_DDRSIZE` 默认由 topology 推导并经 `--target-ddr-size` 与 `gen_ddr_config -DTARGET_DDRSIZE` 传入，需与整机内存布局一致。
 7. **容量/Region**：`>2GB` 为双 region（高区=`TARGET_DDRSIZE-2GB`），`<=2GB` 为单 region0（region1=0）；2ch 时启用 region 地址 `/2`。完整 `<2GB` 启动链需额外低容量内存布局改造，当前只完成生成侧/`system_mmap.h` 适配。
 8. **镜像拼接**：`gen_ddr_config` 写入的 orbit prefix 位于 `0x800`，长度 360/408 B；`timing_table.bin` 超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
-9. **字段宽度**：`periodic_training_period` 存 uint16，输入 164000 在二进制中读回为 32928；这不是解析错误，而是结构体宽度决定的截断。
+9. **字段宽度**：`periodic_training_period` 存 uint16，SCP 源码字面量 164000 在二进制中实际为 32928；当前 UI/工具默认直接显示有效值 32928，并拒绝 >65535 的输入。`dynamic_*_threshold` 写入硬件 16-bit 字段，同样限制 0..65535。
 
 ---
 

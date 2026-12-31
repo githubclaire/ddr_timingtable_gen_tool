@@ -961,7 +961,7 @@
                                 (1 Main + up to 3 DFS). Changing any frequency switches the plan to
                                 <strong>Custom</strong>. Advanced/debug options (min-dram-tck, wck-1to4-upto,
                                 extra unused Period rows) are in the collapsed card below.
-                                <a href="./docs/customer-frequency-plan-guide.md" target="_blank" rel="noopener">Frequency modification guide / 频率修改约束参考 &rarr;</a>
+                                <a href="./docs/customer-frequency-plan-guide.html" target="_blank" rel="noopener">Frequency modification guide / 频率修改约束参考 &rarr;</a>
                             </div>
                         </div>
                     </div>
@@ -1126,7 +1126,7 @@
                             </div>
                             <div class="field" id="dynamic-power-down-threshold-field">
                                 <label>Power Down Threshold</label>
-                                <input type="number" name="dynamic-power-down-threshold" value="65535" min="0" max="1000000">
+                                <input type="number" name="dynamic-power-down-threshold" value="65535" min="0" max="65535">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch">
@@ -1137,7 +1137,7 @@
                             </div>
                             <div class="field" id="dynamic-self-refresh-threshold-field">
                                 <label>Self-Refresh Threshold</label>
-                                <input type="number" name="dynamic-self-refresh-threshold" value="32768" min="0" max="1000000">
+                                <input type="number" name="dynamic-self-refresh-threshold" value="32768" min="0" max="65535">
                             </div>
                         </div>
                     </div>
@@ -1175,7 +1175,7 @@
                             <div class="status warning" id="trainingGateNotice" style="display:none;grid-column:1/-1;"></div>
                             <div style="grid-column:1/-1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
                                 <strong>Training / ODT notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). PHY ODT is range-limited to 0..7 and may be overridden by SoC board type at runtime; GPU uses the table value.
-                                <a href="./docs/training-odt-constraints.md" target="_blank" rel="noopener">Training/ODT &amp; MR definitions &rarr;</a>
+                                <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">Training/ODT &amp; MR definitions &rarr;</a>
                             </div>
                         </div>
                     </div>
@@ -1222,8 +1222,8 @@
                                 <label title="Periodic training enable. PHY scheduler path is frequency-gated (LP5 tWCK<938/dvfs>=2; LP4 tCK<938/dvfs>=3); OMC/DFI path requires use_dfi_train_if=1 (default 0, not exposed).">Periodic Training</label>
                             </div>
                             <div class="field" id="periodic-training-period-field">
-                                <label title="Periodic training interval in us. Stored as uint16 in orbit_config: values above 65535 truncate. Source default 164000 is stored as 32928. Range 1000..10000000 in the form; actual register uses the low 16 bits.">Periodic Training Period</label>
-                                <input type="number" name="periodic-training-period" value="164000" min="1000" max="10000000">
+                                <label title="Periodic training interval in us. Stored as uint16 in orbit_config (range 1000..65535). SCP source literal 164000 wraps to the effective value 32928, which is the UI default.">Periodic Training Period</label>
+                                <input type="number" name="periodic-training-period" value="32928" min="1000" max="65535">
                             </div>
                             <div class="field checkbox">
                                 <label class="toggle-switch"><input type="checkbox" name="temp-sensing" id="temp-sensing-cb" onchange="toggleTempSensing()" checked><span class="toggle-slider"></span></label>
@@ -1437,7 +1437,7 @@
             <code>0x12000</code> 4 KiB timing slot).<br>
             Only the 4 KiB timing table is modified; ROM/signed RAM and all other bytes are verified
             byte-for-byte unchanged. The result is downloaded by the browser and never overwrites the input.
-            <br><a href="./docs/firmware-timing-replace-guide.md" target="_blank" rel="noopener">SoC/GPU detection &amp; replacement guide / 固件类型识别与替换说明 &rarr;</a>
+            <br><a href="./docs/firmware-timing-replace-guide.html" target="_blank" rel="noopener">SoC/GPU detection &amp; replacement guide / 固件类型识别与替换说明 &rarr;</a>
         </div>
         <div style="margin-bottom:12px;">
             <label for="replFirmwareFile" style="display:block;font-weight:600;margin-bottom:5px;">
@@ -1554,7 +1554,7 @@
                         <tr><td>Training checkboxes</td><td>0 or 1</td><td>See Training Options card / docs for per-bit firmware gates.</td><td>CBT/CA Vref auto-cleared by firmware when main tCK fails gate; <code>initial_training=0</code> skips main phy_training (emulation only); wck_on/800M tier temporarily disables several modes.</td></tr>
                     </tbody>
                 </table>
-                <p style="margin-top:8px;">Full constraint table and MR/ODT definitions: <a href="./docs/training-odt-constraints.md" target="_blank" rel="noopener">docs/training-odt-constraints.md</a>.</p>
+                <p style="margin-top:8px;">Full constraint table and MR/ODT definitions: <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">docs/training-odt-constraints.html</a>.</p>
             </div>
         </div>
     </div>
@@ -2563,11 +2563,11 @@ function buildFieldRanges() {
         // Orbit config numeric fields (not timing-table values)
         'orbit-phy-odt': { min: 0, max: 7, unit: 'code' },
         'orbit-config-density': { min: 1, max: 32 },
-        'dynamic-power-down-threshold': { min: 0, max: 1000000 },
-        'dynamic-self-refresh-threshold': { min: 0, max: 1000000 },
+        'dynamic-power-down-threshold': { min: 0, max: 65535 },
+        'dynamic-self-refresh-threshold': { min: 0, max: 65535 },
         'phy-idle-cnt-th': { min: 0, max: 65535 },
         'zq-calibration-period': { min: 1000, max: 10000000 },
-        'periodic-training-period': { min: 1000, max: 10000000 },
+        'periodic-training-period': { min: 1000, max: 65535 },
         'temp-sensing-period': { min: 1000, max: 10000000 },
         't-refiab': { min: 100000, max: 10000000 },
         't-refipb': { min: 50000, max: 10000000 },

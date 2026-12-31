@@ -229,7 +229,9 @@ class FormCoverage(unittest.TestCase):
                 ui_val = int(attrs.get('value', '0'), 0)
             code_val = int(getattr(cfg, field))
             if field == 'periodic_training_period':
-                # uint16 field: source default 164000 is stored as 32928.
+                # uint16 field: UI shows the effective stored value 32928
+                # (source literal 164000 wraps to 32928).
+                self.assertEqual(ui_val, 32928)
                 self.assertEqual(ui_val & 0xFFFF, code_val)
             else:
                 self.assertEqual(ui_val, code_val,

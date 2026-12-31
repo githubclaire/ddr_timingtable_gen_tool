@@ -21,6 +21,7 @@ import threading
 import time
 
 import firmware_image
+import docs_render
 
 from orbit_config import (
     make_orbit_config_class, EMMC_CM4_TIME_TB_SIZE, MAXSIZEOF_TIMINGTAB,
@@ -600,7 +601,7 @@ def analyze_timing_data(data, file_path='<memory>', file_size=None, source=None,
                 'temp_sensing': orbit.get('temp_sensing', 1),
                 'zq_calibration': orbit.get('zq_calibration', 1),
                 'periodic_training': orbit.get('periodic_training', 1),
-                'periodic_training_period': orbit.get('periodic_training_period', 164000),
+                'periodic_training_period': orbit.get('periodic_training_period', 32928),
                 'zq_calibration_period': orbit.get('zq_calibration_period') or 160000,
                 'temp_sensing_period': orbit.get('temp_sensing_period', 32000),
                 't_refiab': orbit.get('t_refiab', 3904000),
@@ -843,7 +844,7 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
         ('dynamic-self-refresh', '--orbit-dynamic-self-refresh', 'dynamic_self_refresh', 1, 'check'),
         ('dynamic-self-refresh-threshold', '--orbit-dynamic-self-refresh-threshold', 'dynamic_self_refresh_threshold', 32768, 'int'),
         ('periodic-training', '--orbit-periodic-training', 'periodic_training', 1, 'check'),
-        ('periodic-training-period', '--orbit-periodic-training-period', 'periodic_training_period', 164000, 'int'),
+        ('periodic-training-period', '--orbit-periodic-training-period', 'periodic_training_period', 32928, 'int'),
         ('temp-sensing', '--orbit-temp-sensing', 'temp_sensing', 1, 'check'),
         ('temp-sensing-period', '--orbit-temp-sensing-period', 'temp_sensing_period', 32000, 'int'),
         ('t-refiab', '--orbit-t-refiab', 't_refiab', 3904000, 'int'),
@@ -1099,16 +1100,24 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
                 'public_mode': is_public_mode(),
                 'max_upload_bytes': MAX_REQUEST_BYTES,
             })
-        elif path in ('/docs/customer-frequency-plan-guide.md',
-                      '/docs/firmware-timing-replace-guide.md',
-                      '/docs/training-odt-constraints.md'):
-            doc_path = os.path.join(
-                os.path.dirname(__file__), 'docs', os.path.basename(path))
-            if os.path.exists(doc_path):
-                with open(doc_path, 'rb') as f:
-                    data = f.read()
+        elif path.startswith('/docs/'):
+            base = os.path.basename(path)
+            if base.endswith('.html'):
+                doc_name = base[:-5]
+            elif base.endswith('.md'):
+                doc_name = base[:-3]
+            else:
+                doc_name = ''
+            if doc_name in docs_render.guide_names():
+                docs_dir = os.path.join(os.path.dirname(__file__), 'docs')
+                try:
+                    html_doc = docs_render.render_guide_file(doc_name, docs_dir)
+                except OSError:
+                    self.send_error(404, 'documentation file not found')
+                    return
+                data = html_doc.encode('utf-8')
                 self.send_response(200)
-                self.send_header('Content-Type', 'text/markdown; charset=utf-8')
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(data)))
                 self.send_header('Cache-Control', 'no-store, max-age=0')
                 self.send_header('X-Content-Type-Options', 'nosniff')

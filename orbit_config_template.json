@@ -26,7 +26,7 @@
   "zq_calibration": 1,
   "zq_calibration_period": 160000,
   "periodic_training": 1,
-  "periodic_training_period": 164000,
+  "periodic_training_period": 32928,
   "temp_sensing": 1,
   "temp_sensing_period": 32000,
   "dynamic_self_refresh": 1,

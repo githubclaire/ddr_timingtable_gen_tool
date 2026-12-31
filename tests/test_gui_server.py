@@ -56,12 +56,20 @@ class GuiServerTest(unittest.TestCase):
         html = self._get('/')
         self.assertIn('id="paramsForm"', html)
         self.assertIn('orbit-freq-level', html)
-        guide = self._get('/docs/customer-frequency-plan-guide.md')
-        self.assertIn('客户频率修改参考', guide)
-        replace_guide = self._get('/docs/firmware-timing-replace-guide.md')
-        self.assertIn('固件类型识别', replace_guide)
-        odt_guide = self._get('/docs/training-odt-constraints.md')
-        self.assertIn('Training / ODT / MR', odt_guide)
+        self.assertIn('./docs/customer-frequency-plan-guide.html', html)
+        self.assertIn('./docs/firmware-timing-replace-guide.html', html)
+        self.assertIn('./docs/training-odt-constraints.html', html)
+        for path, needle in (
+                ('/docs/customer-frequency-plan-guide.html', '客户频率修改参考'),
+                ('/docs/firmware-timing-replace-guide.html', '固件类型识别'),
+                ('/docs/training-odt-constraints.html', 'Training / ODT / MR'),
+                # Old .md links are rendered as friendly HTML too.
+                ('/docs/customer-frequency-plan-guide.md', '客户频率修改参考')):
+            doc = self._get(path)
+            self.assertIn('<!DOCTYPE html>', doc)
+            self.assertIn('<style>', doc)
+            self.assertIn(needle, doc)
+            self.assertIn('class="doc-content"', doc)
 
     def test_preview_generate_analyze(self):
         params = base_params('lpddr4')

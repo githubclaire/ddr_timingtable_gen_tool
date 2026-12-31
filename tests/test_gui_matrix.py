@@ -90,7 +90,7 @@ def base_params(dram_type='lpddr4', **overrides):
         'dynamic-self-refresh': '1',
         'dynamic-self-refresh-threshold': '32768',
         'periodic-training': '1',
-        'periodic-training-period': '164000',
+        'periodic-training-period': '32928',
         'temp-sensing': '1',
         'temp-sensing-period': '32000',
         't-refiab': '3904000',

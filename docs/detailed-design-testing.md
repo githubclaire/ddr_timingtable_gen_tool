@@ -74,6 +74,7 @@ Files:
 - `tests/test_ui_param_coverage.py`
 - `tests/test_frequency_plan.py`
 - `tests/test_gui_server.py`
+- `tests/test_docs_render.py`
 
 Purpose:
 
@@ -121,7 +122,8 @@ Purpose:
 - build a self-contained static site (`index.html`, `browser-bridge.js`, `py/`,
   `docs/`, `vendor/pyodide/`)
 - verify browser API generate/analyze/replace behavior and reject invalid paths
-- ensure customer docs are copied into `_site/docs/`
+- ensure customer docs are copied into `_site/docs/` as both raw `.md` and styled rendered `.html`
+- verify Markdown rendering (tables, lists, quotes, code, escaping, `.md`->`.html` links, default styling) via `test_docs_render`
 - manual/headless browser smoke tests exercise the same static build (LP4/LP5
   frequency selection, MT/s↔ps toggle, JSON load warnings, Pyodide generation,
   analysis and firmware replacement downloads)

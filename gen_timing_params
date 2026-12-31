@@ -738,7 +738,7 @@ def parse_args():
     
     # Timing intervals
     orbit_grp.add_argument('--orbit-periodic-training', type=int, default=1, choices=[0,1], help='Periodic training enable')
-    orbit_grp.add_argument('--orbit-periodic-training-period', type=int, default=164000, help='Periodic training period')
+    orbit_grp.add_argument('--orbit-periodic-training-period', type=int, default=32928, help='Periodic training period (us; uint16 effective value, source literal 164000 truncates to 32928)')
     orbit_grp.add_argument('--orbit-temp-sensing', type=int, default=1, choices=[0,1], help='Temperature sensing enable')
     orbit_grp.add_argument('--orbit-temp-sensing-period', type=int, default=32000, help='Temperature sensing period')
     orbit_grp.add_argument('--orbit-zq-calibration-period', type=int, default=160000, help='ZQ calibration period')

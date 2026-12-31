@@ -285,9 +285,10 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('function ensureTimingUnitPs', self.html)
         self.assertIn("key !== 'timing-unit'", self.html)
         self.assertIn('ensureTimingUnitPs();', self.html)
-        self.assertIn('firmware-timing-replace-guide.md', self.html)
+        self.assertIn('firmware-timing-replace-guide.html', self.html)
         # Training/ODT constraints, MR definitions and PHY ODT 0..7 validation.
-        self.assertIn('training-odt-constraints.md', self.html)
+        self.assertIn('training-odt-constraints.html', self.html)
+        self.assertIn('customer-frequency-plan-guide.html', self.html)
         self.assertIn('max="7"', self.html)
         self.assertIn("'orbit-phy-odt': { min: 0, max: 7, unit: 'code' }", self.html)
         self.assertIn('function applyTrainingConstraints', self.html)

@@ -31,7 +31,7 @@
 | PHY Duty Training | `phy_duty_trn_mode` | `sphy_v9r8_phyrx_offset_training()`（PHY RX offset/duty 训练） | LP5 800M/wck_on 档全频点训练期间被临时置 0 |
 | DRAM Vref Training | `dram_vref_trn_mode` | `sphy_v9r8_dram_vref_training()` + 训练结果写回 MR14/15 | `=0` 时 DFS 每次切换写静态 MR14/15；`=1` 时非 wck_on 档位跳过 MR14/15 队列更新，依赖训练后写入值。LP5 wck_on 档始终使用静态 MR14/15 |
 | DRAM Duty Training | `dram_duty_trn_mode` | `sphy_v9r8_dcm_training()`（DRAM DCM duty / MR30） | **仅 LP5 有效**；LP4 忽略该路径。LP5 800M/wck_on 档全频点训练期间被临时置 0 |
-| Periodic Training / Period | `periodic_training` / `periodic_training_period` | PHY scheduler 周期训练使能/间隔 | PHY 侧受 `sphy_v9r8_train_en()` 频率门控：LP5 要求 `dvfs_level>=2 && tWCK<938ps`，LP4 要求 `dvfs_level>=3 && tCK<938ps`（例如 LP5 800M/wck_on、LP4 938/1631/2500 不生效）。OMC/DFI 侧周期路径还需 `use_dfi_train_if=1`，但该字段默认 0 且 UI 未暴露。`periodic_training_period` 是 **uint16**：源码默认 `164000` 写入二进制为 `164000 & 0xFFFF = 32928`；大于 65535 的值会被截断 |
+| Periodic Training / Period | `periodic_training` / `periodic_training_period` | PHY scheduler 周期训练使能/间隔 | PHY 侧受 `sphy_v9r8_train_en()` 频率门控：LP5 要求 `dvfs_level>=2 && tWCK<938ps`，LP4 要求 `dvfs_level>=3 && tCK<938ps`（例如 LP5 800M/wck_on、LP4 938/1631/2500 不生效）。OMC/DFI 侧周期路径还需 `use_dfi_train_if=1`，但该字段默认 0 且 UI 未暴露。`periodic_training_period` 是 **uint16**：SCP 源码字面量 `164000` 写入二进制为 `164000 & 0xFFFF = 32928`；当前 UI/registry 默认直接使用有效值 **32928**，范围 **1000..65535**，超过 65535 前后端均报错拒绝 |
 
 ### 2.1 其他通用约束
 
@@ -83,9 +83,23 @@ RZQ 典型值为 240Ω，ODT code N 通常表示 `RZQ / N`（具体以 PHY/DRAM 
 
 ### 3.2 默认值与代码同步
 
-- UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py`（镜像 SCP `ddr_config.h`）逐项核对一致：`phy_odt=5`（SoC 代码默认；GPU DDR6400 调优版为 6）、`ca_odt=1`、`otd_ck/cs/ca=1`、training 开关默认 1、`initial_training=1`、`periodic_training=1` 等。
-- 唯一需要注意的宽度差异：`periodic_training_period` 结构体是 `uint16`，源码默认 `164000` 在二进制中实际为 `32928`（`164000 & 0xFFFF`）；UI 保留源码默认值 `164000` 并在帮助/文档中说明有效存储值。若客户直接填写 >65535，后端仍按 uint16 截断，需按实际存储值理解。
-- UI 默认值定义在 `templates/gui.html`（与 `orbit_field_registry.py` 的 `default` 对应），后续代码默认值改变时需同步修改并跑 `tests.test_gui_matrix` / `tests.test_ui_roundtrip` / `tests.test_ddr_config_init`。
+UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py` / SCP `ddr_config.h` 的**有效存储值**逐项核对一致（`tests/test_ui_roundtrip.py::test_ui_defaults_match_code_defaults` 自动校验）：
+
+| 参数 | SCP `ddr_config.h` 源码值 | 实际存储/UI 默认值 | 类型与范围（UI/registry/后端一致） |
+|---|---:|---:|---|
+| `temp_sensing_period` | 32000 us | **32000** | uint32 us；1000..10000000 |
+| `periodic_training_period` | 164000 us | **32928**（`164000 & 0xFFFF`） | uint16 us；1000..65535（>65535 报错，不再静默截断） |
+| `dynamic_self_refresh_threshold` | 32768 | **32768** | uint32 结构字段，写入 TIMING_CONFIGURE 16-bit 字段；0..65535 |
+| `dynamic_power_down_threshold` | 65535 | **65535** | uint32 结构字段，写入 TIMING_CONFIGURE 16-bit 字段；0..65535 |
+| `zq_calibration_period` | 160000 us | **160000** | uint32 us；1000..10000000（注释建议约 <=160000） |
+| `phy_idle_cnt_th` | 128 | **128** | uint16；0..65535 |
+| `t_refiab` / `t_refipb` / `t_zqcal` | 3904000 / 488000 / 1000000 | **3904000 / 488000 / 1000000** | uint32；按 registry 范围校验 |
+| `phy_odt` | 5 | **5**（SoC；GPU DDR6400 调优版 6） | 3-bit；0..7 |
+| `ca_odt` / `otd_ck` / `otd_cs` / `otd_ca` | 1 | **1 / 1 / 1 / 1** | 0/1 |
+| training 开关 / `periodic_training` | 1 | **全部 1** | 0/1 |
+
+- **`periodic_training_period` 说明**：SCP 源码字面量 `164000` 赋给 `uint16_t` 字段，实际存储为 `32928`；旧版 UI 显示 `164000` 容易让客户误以为写入的是 164000。当前 UI 与 `ddr_config_init.py`/`gen_timing_params`/registry 默认值统一为有效值 **32928**，并把范围收紧到 `1000..65535`，越界前后端报错。
+- UI 默认值定义在 `templates/gui.html`（与 `orbit_field_registry.py` 的 `default`、`ddr_config_init.py` 对应），后续代码默认值改变时需同步修改并跑 `tests.test_ui_roundtrip` / `tests.test_ddr_config_init` / `tests.test_gui_matrix`。
 
 ---
 

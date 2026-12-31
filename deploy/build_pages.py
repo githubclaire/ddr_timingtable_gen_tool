@@ -22,6 +22,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import docs_render  # noqa: E402
 DEFAULT_OUT = ROOT / '_site'
 PYODIDE_VERSION = '0.26.4'
 PYODIDE_CDN = 'https://cdn.jsdelivr.net/pyodide/v%s/full/' % PYODIDE_VERSION
@@ -131,16 +134,18 @@ def build_site(out_dir, pyodide_dir=None, download=True):
         raise FileNotFoundError('missing %s' % bridge_src)
     shutil.copy2(bridge_src, out_dir / 'browser-bridge.js')
 
-    # Customer-facing guides (markdown) served alongside the static site and
-    # linked from the Frequency Plan / Replace Timing cards.
+    # Customer-facing guides: rendered standalone HTML pages linked from the
+    # GUI, plus the raw Markdown sources for downloading/diffing.
     guide_dir = out_dir / 'docs'
-    for guide_name in ('customer-frequency-plan-guide.md',
-                       'firmware-timing-replace-guide.md',
-                       'training-odt-constraints.md'):
-        guide_src = ROOT / 'docs' / guide_name
-        if guide_src.is_file():
-            guide_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(guide_src, guide_dir / guide_name)
+    docs_dir = ROOT / 'docs'
+    guide_dir.mkdir(parents=True, exist_ok=True)
+    for doc_name in docs_render.guide_names():
+        guide_md = docs_dir / (doc_name + '.md')
+        if not guide_md.is_file():
+            continue
+        shutil.copy2(guide_md, guide_dir / guide_md.name)
+        html_doc = docs_render.render_guide_file(doc_name, docs_dir)
+        (guide_dir / (doc_name + '.html')).write_text(html_doc, encoding='utf-8')
 
     py_names = copy_python_sources(out_dir)
     copy_pyodide(out_dir, pyodide_dir=pyodide_dir, download=download)

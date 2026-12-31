@@ -84,10 +84,15 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   1=6000 {1332,...}, 2=5500 {1456,...}, 3=4800 {1672,2512,5000},
   4=3200 {2512,5000}; LP4 0/1={471,938,1631,2500}, 2={938,1631,2500},
   3={1631,2500}, 4={2500}. `--orbit-lp5-freq-set` is deprecated/ignored.
-- **New SCP defaults (2026-12-24)**: `zq_calibration_period=160000`,
-  `periodic_training_period=164000` (uint16 truncates to 32928 in image),
-  `dynamic_self_refresh_threshold=32768`, `dynamic_power_down_threshold=65535`,
+- **SCP defaults (2026-12-24; UI/effective-value sync 2026-12-31)**: `zq_calibration_period=160000`,
+  `temp_sensing_period=32000`, `periodic_training_period=164000` source literal
+  (uint16 stores **32928**; UI/registry/`ddr_config_init.py`/`gen_timing_params`
+  default is now the effective **32928**, range 1000..65535, >65535 rejected),
+  `dynamic_self_refresh_threshold=32768`, `dynamic_power_down_threshold=65535`
+  (both 16-bit TIMING_CONFIGURE fields, range 0..65535),
   `regional_clock_gating=0`, `dram_clock_gating=0`, LP5 `bg_intr_size=PAGE_SIZE_16`.
+  All other UI defaults match `ddr_config.h` (including `t_refiab=3904000`,
+  `t_refipb=488000`, `t_zqcal=1000000`); `test_ui_roundtrip` asserts sync.
 - **WCK always-on** uses the original semantics:
   `0` means unbounded (`1e6`), effective enabled range is
   `[wck_always_on_upto, wck_always_on_from]`.
@@ -171,8 +176,13 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   - `Advanced / Debug Frequency Options` (collapsed) holds `min-dram-tck`,
     `wck-1to4-upto` and extra unused Period rows.
 - Docs/customer guides: `docs/customer-frequency-plan-guide.md` (frequency plan +
-  MT/s/Gbps conversion) and `docs/firmware-timing-replace-guide.md` (SoC/GPU
-  replacement). Static GitHub Pages build copies both guides to `_site/docs/`.
+  MT/s/Gbps conversion), `docs/firmware-timing-replace-guide.md` (SoC/GPU
+  replacement), `docs/training-odt-constraints.md`. `docs_render.py` renders all
+  three into standalone styled HTML (font sizes/colors, nav, TOC, tables, code)
+  for `gui.py` (`/docs/*.html`, legacy `.md` also rendered HTML) and for
+  `_site/docs/*.html`; raw `.md` files are retained. GUI links must point to
+  `.html`; tests: `tests/test_docs_render.py`,
+  `tests/test_gui_server.py`, `tests/test_web_browser_api.py`.
 
 ## Training / ODT / MR constraints (2026-12-31)
 
@@ -239,7 +249,9 @@ Full guide: `docs/training-odt-constraints.md`. Key invariants:
   `orbit-phy-odt` error span with `Valid: 0-7 code`; all numeric inputs get
   field error spans (`ensureFieldErrorSpans`) and are validated even in
   collapsed cards. Defaults match `ddr_config_init.py`/SCP `ddr_config.h`
-  (only `periodic_training_period` source default 164000 truncates to 32928).
+  effective values (`periodic_training_period` UI default 32928 = 164000 & 0xffff;
+  temp sensing 32000, zq calibration 160000, SR threshold 32768, PD threshold
+  65535, phy idle 128, t_refiab/t_refipb/t_zqcal unchanged).
 - **Unknown-board debug proposal**: current SCP chip else branch forces
   `phy_odt=5`; recommended change (documented, not applied) is to keep
   timing-table `phy_odt/otd_*` in unknown-board branch with explicit log

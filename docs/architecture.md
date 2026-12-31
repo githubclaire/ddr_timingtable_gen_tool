@@ -72,6 +72,7 @@ This subsystem builds the `orbit_config` structure serialized at offset `0x800`
 
 - `gui.py`
 - `templates/gui.html`
+- `docs_render.py`: stdlib Markdown-to-styled-HTML renderer for customer docs
 - `web/browser_bridge.js`
 - `web_browser_api.py`
 - `deploy/build_pages.py`

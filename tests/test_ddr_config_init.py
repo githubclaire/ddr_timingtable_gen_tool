@@ -37,9 +37,14 @@ class DefaultsAndOverrides(unittest.TestCase):
         self.assertEqual(cfg.bg_intr_size, 2)  # PAGE_SIZE_16
         self.assertEqual(cfg.initial_training, 1)
         self.assertEqual(cfg.zq_calibration_period, 160000)
-        self.assertEqual(cfg.periodic_training_period, 164000 & 0xFFFF)
+        self.assertEqual(cfg.temp_sensing_period, 32000)
+        self.assertEqual(cfg.periodic_training_period, 32928)
         self.assertEqual(cfg.dynamic_power_down_threshold, 65535)
         self.assertEqual(cfg.dynamic_self_refresh_threshold, 32768)
+        self.assertEqual(cfg.phy_idle_cnt_th, 128)
+        self.assertEqual(cfg.t_refiab, 3904000)
+        self.assertEqual(cfg.t_refipb, 488000)
+        self.assertEqual(cfg.t_zqcal, 1000000)
         self.assertEqual(cfg.regional_clock_gating, 0)
         self.assertEqual(cfg.dram_clock_gating, 0)
 
@@ -183,6 +188,12 @@ class DefaultsAndOverrides(unittest.TestCase):
             ddr_config_init(cfg, dram_type='lpddr5', lp5_freq_set='1111')
         with self.assertRaises(ValueError):
             _t_ck_set('lpddr5', 0, 'bad')
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', periodic_training_period=65536)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', dynamic_self_refresh_threshold=65536)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', dynamic_power_down_threshold=65536)
 
     def test_phy_odt_3bit_range_and_cli_validation(self):
         cfg = create_orbit_config('lpddr5', False)

@@ -315,7 +315,7 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
 
     # --- Periodic training / power management ------------------------------
     cfg.periodic_training = kwargs.get('periodic_training', 1)
-    cfg.periodic_training_period = kwargs.get('periodic_training_period', 164000)
+    cfg.periodic_training_period = kwargs.get('periodic_training_period', 32928)
     cfg.temp_sensing = kwargs.get('temp_sensing', 1)
     cfg.temp_sensing_period = kwargs.get('temp_sensing_period', 32000)
     cfg.dynamic_self_refresh = kwargs.get('dynamic_self_refresh', 1)

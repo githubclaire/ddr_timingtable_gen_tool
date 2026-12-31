@@ -173,19 +173,22 @@ class BuildPagesTests(unittest.TestCase):
             self.assertIn('id="replFirmwareFile"', index)
             self.assertTrue(os.path.isfile(os.path.join(out, 'browser-bridge.js')))
             self.assertTrue(os.path.isfile(os.path.join(out, '.nojekyll')))
-            guide = os.path.join(out, 'docs', 'customer-frequency-plan-guide.md')
-            self.assertTrue(os.path.isfile(guide))
-            with open(guide, encoding='utf-8') as f:
-                self.assertIn('客户频率修改参考', f.read())
-            replace_guide = os.path.join(
-                out, 'docs', 'firmware-timing-replace-guide.md')
-            self.assertTrue(os.path.isfile(replace_guide))
-            with open(replace_guide, encoding='utf-8') as f:
-                self.assertIn('固件类型识别', f.read())
-            odt_guide = os.path.join(out, 'docs', 'training-odt-constraints.md')
-            self.assertTrue(os.path.isfile(odt_guide))
-            with open(odt_guide, encoding='utf-8') as f:
-                self.assertIn('Training / ODT / MR', f.read())
+            for base_name, needle in (
+                    ('customer-frequency-plan-guide', '客户频率修改参考'),
+                    ('firmware-timing-replace-guide', '固件类型识别'),
+                    ('training-odt-constraints', 'Training / ODT / MR')):
+                guide_md = os.path.join(out, 'docs', base_name + '.md')
+                self.assertTrue(os.path.isfile(guide_md), guide_md)
+                with open(guide_md, encoding='utf-8') as f:
+                    self.assertIn(needle, f.read())
+                guide_html = os.path.join(out, 'docs', base_name + '.html')
+                self.assertTrue(os.path.isfile(guide_html), guide_html)
+                with open(guide_html, encoding='utf-8') as f:
+                    rendered = f.read()
+                self.assertIn('<!DOCTYPE html>', rendered)
+                self.assertIn('<style>', rendered)
+                self.assertIn('<div class="table-wrap">', rendered)
+                self.assertIn(needle, rendered)
             with open(os.path.join(out, 'py', 'manifest.json')) as f:
                 manifest = json.load(f)
             for required in ('web_browser_api.py', 'gui.py', 'firmware_image.py',

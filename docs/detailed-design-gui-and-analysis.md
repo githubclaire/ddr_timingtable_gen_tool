@@ -67,7 +67,7 @@ used (Pyodide assets are same-origin under `vendor/pyodide/`).
 | `/api/generate` | POST | Validates frequency plan/fields, generates 4 KiB timing table in an isolated temp workdir, returns base64 + metadata. |
 | `/api/analyze-upload` | POST | Base64 upload; detects raw/FWPK/FIP/FWU_FIP/GPU flash, parses timing entries + orbit config, returns JSON. |
 | `/api/replace-upload` | POST | Base64 input firmware + new timing table; validates and returns replacement report + output base64. |
-| `/docs/*.md` | GET | Serves customer guides (`customer-frequency-plan-guide.md`, `firmware-timing-replace-guide.md`). |
+| `/docs/*.html` / `/docs/*.md` | GET | Serves customer guides rendered as styled HTML via `docs_render.py` (`customer-frequency-plan-guide`, `firmware-timing-replace-guide`, `training-odt-constraints`). |
 
 ### 3.2 Legacy Local-Only Endpoints
 
@@ -133,6 +133,12 @@ Main sections/cards:
   - Field tooltips, the PHY ODT help panel and the `Field Guide` modal
     (`#mrOdtGuide`) list ODT/MR definitions (MR17/MR11/MR22/MR3/MR18/MR10,
     ZQ_CON6 DS0/1_TERM etc.). Full details: `docs/training-odt-constraints.md`.
+  - Customer docs are rendered by `docs_render.py` into styled standalone HTML
+    (font sizes/colors, responsive tables, TOC, navigation, code blocks) for
+    both local server and static GitHub Pages; raw `.md` files are retained as
+    source/download copies. Defaults for temp sensing / periodic training /
+    self-refresh thresholds are synced with effective code values
+    (`periodic_training_period` UI default = 32928 = 164000 & 0xffff).
 - Frequency selection cannot be arbitrary: `freq_plan.py` and the matching
   frontend validation enforce supported points, exact Periods conversion,
   Main/DFS ordering/continuity/uniqueness and maximum 4 active points.
@@ -150,8 +156,8 @@ Main sections/cards:
 - The modal displays detection summary/warnings/errors from the replacement
   report and downloads the resulting firmware via browser Blob (input file is
   never overwritten).
-- The modal links to `docs/firmware-timing-replace-guide.md`; the Frequency
-  Plan card links to `docs/customer-frequency-plan-guide.md`.
+- The modal links to `docs/firmware-timing-replace-guide.html`; the Frequency
+  Plan card links to `docs/customer-frequency-plan-guide.html`.
 
 ## 5. Generate Flow
 
