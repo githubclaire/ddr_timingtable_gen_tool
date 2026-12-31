@@ -3,6 +3,7 @@
 These documents were generated from the current runnable code in the repository root, not from the historical notes under `plan/`, `reports/`, or `doc/`.
 
 - [architecture.md](architecture.md): system purpose, component model, runtime flows, outputs, and dependencies.
+- [customer-frequency-plan-guide.md](customer-frequency-plan-guide.md): **客户频率修改参考**：Main tCK / Periods / DFS Levels 联动、支持频点、内置预设、合法/非法示例与报错处理（中文，可直接提供给客户）。
 - [timing-table-variables-and-examples.md](timing-table-variables-and-examples.md): timing_param/orbit_config 可控制变量、修改方式、CLI/JSON/GUI/替换示例与约束（中文）。
 - [runtime-ddr-config-changes.md](runtime-ddr-config-changes.md): 从仅替换 timing 参数到运行时容量/1ch OMC0/OMC1 配置的跨仓库改动、原因、验证与 GPU mode 适配（中文）。
 - [parameter-relationships.md](parameter-relationships.md): 参数关系图、SCP-firmware 传递链路、freq level/dram_t_ck 映射与 spec/code 约束分析（中文）。

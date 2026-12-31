@@ -171,6 +171,9 @@ Public/external mode:
   `docs/web-deployment.md` for enabling Pages, updating, and migrating to a server later.
 - The UI `Replace Timing in Firmware...` modal supports SoC FIP/FWU_FIP/FWPK and GPU full flash
   images (auto-selected `scp-timing` / 4 KiB slot) with byte-preservation validation and download.
+- Customer frequency-edit guide (Main tCK / Periods / DFS Levels constraints,
+  supported frequency points, valid/invalid examples): `docs/customer-frequency-plan-guide.md`
+  (also served on the web UI as `docs/customer-frequency-plan-guide.md`).
 - See `docs/web-deployment.md` for the deployed systemd user services,
   external tunnel/URL, update flow, and permanent-domain/server options.
 

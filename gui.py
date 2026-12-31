@@ -1099,6 +1099,25 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
                 'public_mode': is_public_mode(),
                 'max_upload_bytes': MAX_REQUEST_BYTES,
             })
+        elif path == '/docs/customer-frequency-plan-guide.md':
+            doc_path = os.path.join(
+                os.path.dirname(__file__), 'docs',
+                'customer-frequency-plan-guide.md')
+            if os.path.exists(doc_path):
+                with open(doc_path, 'rb') as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/markdown; charset=utf-8')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-store, max-age=0')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                try:
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self.send_error(404, 'frequency plan guide not found')
         elif path == '/favicon.ico':
             self.send_response(204)
             self.end_headers()

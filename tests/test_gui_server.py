@@ -56,6 +56,8 @@ class GuiServerTest(unittest.TestCase):
         html = self._get('/')
         self.assertIn('id="paramsForm"', html)
         self.assertIn('orbit-freq-level', html)
+        guide = self._get('/docs/customer-frequency-plan-guide.md')
+        self.assertIn('客户频率修改参考', guide)
 
     def test_preview_generate_analyze(self):
         params = base_params('lpddr4')

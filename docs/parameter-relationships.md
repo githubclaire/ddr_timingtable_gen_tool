@@ -265,6 +265,17 @@ else:
   rate map 支持的频点（LP5 8 个、LP4 4 个）。要支持其他自定义频率，必须同时扩展
   `SCP-firmware` 的 `pll_lookup_table`/`ddr_t_ck_rate_map`（或启用并验证 PLL solver）、
   生成器 memcfg/PHY 检查，并重新板测。
+- **`ORBIT_PLL_SOLVER_EN` 与 SwInfo 约束**：`ORBIT_PLL_SOLVER_EN` 是
+  `orbit_raw_functions.h` 中的编译期宏（默认 0，当前 `build/scp.mk`/`gpu.mk` 未暴露
+  make 开关；仅能改固件构建/源码后重编，不是运行期或 timing table 选项）。SoC SCP 中
+  solver 仅在 `pll_lookup_table` 命中失败时 fallback，且源码注释已提示其 `f_actual`
+  自检公式（`/32768` vs `k/65536`）存在问题、未实板验证；GPU `arise2_gpu` 当前为固定
+  `switch(period)` 的 divider 实现，没有该宏/solver。即使开启 solver，也还必须同步：
+  `mod_arise2_omc.c` 的 `ddr_t_ck_rate_map[]`（决定 AP 可见 rate 列表与 `set_ddr_rate`
+  可用档位），以及 `mod_arise2_sw_info`/`omc_get_ddr_type_and_freq()`/
+  `omc_get_ddr_freq_mhz()` 对主频 `dram_t_ck` 的 `switch`（映射到 `enum mem_freq`
+  索引写入 `SwInfo.DdrFreqIdx`；未识别主频会静默落到 `MEM_FREQ_800=0`；SwInfo 只记录
+  启动主频，不记录 DFS 列表）。
 
 ---
 

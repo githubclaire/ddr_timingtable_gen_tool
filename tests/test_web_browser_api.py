@@ -173,6 +173,10 @@ class BuildPagesTests(unittest.TestCase):
             self.assertIn('id="replFirmwareFile"', index)
             self.assertTrue(os.path.isfile(os.path.join(out, 'browser-bridge.js')))
             self.assertTrue(os.path.isfile(os.path.join(out, '.nojekyll')))
+            guide = os.path.join(out, 'docs', 'customer-frequency-plan-guide.md')
+            self.assertTrue(os.path.isfile(guide))
+            with open(guide, encoding='utf-8') as f:
+                self.assertIn('客户频率修改参考', f.read())
             with open(os.path.join(out, 'py', 'manifest.json')) as f:
                 manifest = json.load(f)
             for required in ('web_browser_api.py', 'gui.py', 'firmware_image.py',

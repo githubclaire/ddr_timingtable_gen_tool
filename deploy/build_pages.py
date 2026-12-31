@@ -131,6 +131,14 @@ def build_site(out_dir, pyodide_dir=None, download=True):
         raise FileNotFoundError('missing %s' % bridge_src)
     shutil.copy2(bridge_src, out_dir / 'browser-bridge.js')
 
+    # Customer-facing frequency guide (markdown) served alongside the static
+    # site and linked from the Frequency Plan card.
+    guide_src = ROOT / 'docs' / 'customer-frequency-plan-guide.md'
+    if guide_src.is_file():
+        guide_dir = out_dir / 'docs'
+        guide_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(guide_src, guide_dir / 'customer-frequency-plan-guide.md')
+
     py_names = copy_python_sources(out_dir)
     copy_pyodide(out_dir, pyodide_dir=pyodide_dir, download=download)
     size = sum(p.stat().st_size for p in out_dir.rglob('*') if p.is_file())
