@@ -78,6 +78,22 @@ typedef enum bank_mode {
 
 #pragma pack(8)
 
+/* odt_override_mask bits (must match orbit_field_registry / ddr_config_init). */
+#define ORBIT_ODT_OVERRIDE_DQ          (1u << 0)
+#define ORBIT_ODT_OVERRIDE_CA          (1u << 1)
+#define ORBIT_ODT_OVERRIDE_SOC         (1u << 2)
+#define ORBIT_ODT_OVERRIDE_WCK         (1u << 3)
+#define ORBIT_ODT_OVERRIDE_WCK_EN      (1u << 4)
+#define ORBIT_ODT_OVERRIDE_NT_DQ       (1u << 5)
+#define ORBIT_ODT_OVERRIDE_CS_CODE     (1u << 6)
+#define ORBIT_ODT_OVERRIDE_CS_ODT_OP   (1u << 7)
+#define ORBIT_ODT_OVERRIDE_X8_LOWER    (1u << 8)
+#define ORBIT_ODT_OVERRIDE_X8_UPPER    (1u << 9)
+#define ORBIT_ODT_OVERRIDE_LP4_ODTE_CK (1u << 10)
+#define ORBIT_ODT_OVERRIDE_LP4_ODTE_CS (1u << 11)
+#define ORBIT_ODT_OVERRIDE_LP4_ODTD_CA (1u << 12)
+#define ORBIT_ODT_OVERRIDE_ALL         0x1FFF
+
 #define CH_128    0
 #define CH_256    1
 

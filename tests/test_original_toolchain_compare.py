@@ -2,16 +2,17 @@
 
 `tests/test_build_scp_parity.py` verifies that the scp.mk argument set and the
 updated generator reproduce the GUI image byte-for-byte.  This test goes one
-step further and runs the original toolchain checked into
-``arise2/toolchains/ddr_timingtable_gen_tool`` (the code the current SCP build
-actually invokes), assembles its 4 KiB image exactly like ``build/scp.mk``,
-and compares it byte-for-byte with the GUI output.
+step further and runs a frozen snapshot of the original toolchain
+(``tests/fixtures/legacy_toolchain.tar.gz``, captured before the shared
+toolchain copy was updated), assembles its 4 KiB image exactly like
+``build/scp.mk``, and compares it byte-for-byte with the GUI output.
 """
 import ctypes
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -26,7 +27,8 @@ from tests.test_build_scp_parity import (  # noqa: E402
 )
 
 ARISE2 = '/home/se/git/arise2'
-ORIG_TOOL = os.path.join(ARISE2, 'toolchains', 'ddr_timingtable_gen_tool')
+ORIG_TOOL_ARCHIVE = os.path.join(ROOT, 'tests', 'fixtures',
+                                 'legacy_toolchain.tar.gz')
 SCP = os.path.join(ARISE2, 'SCP-firmware')
 BUILD = os.path.join(ARISE2, 'build')
 SCP_MK = os.path.join(BUILD, 'scp.mk')
@@ -40,15 +42,16 @@ def _scalar(value):
 class OriginalToolchainCompare(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not (os.path.exists(ORIG_TOOL) and os.path.exists(SCP_MK)):
+        if not (os.path.exists(ORIG_TOOL_ARCHIVE) and os.path.exists(SCP_MK)):
             raise unittest.SkipTest('original Arise2 toolchain/build not present')
         cls.commands = parse_scp_timing_commands(SCP_MK)
         cls.tmp = tempfile.mkdtemp(prefix='ddr_orig_')
         os.symlink(SCP, os.path.join(cls.tmp, 'SCP-firmware'))
         os.symlink(BUILD, os.path.join(cls.tmp, 'build'))
         os.makedirs(os.path.join(cls.tmp, 'toolchains'))
+        with tarfile.open(ORIG_TOOL_ARCHIVE, 'r:gz') as tar:
+            tar.extractall(os.path.join(cls.tmp, 'toolchains'))
         cls.tool = os.path.join(cls.tmp, 'toolchains', 'ddr_timingtable_gen_tool')
-        shutil.copytree(ORIG_TOOL, cls.tool)
 
     @classmethod
     def tearDownClass(cls):

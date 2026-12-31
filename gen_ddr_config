@@ -7,7 +7,14 @@
 
 import os
 import subprocess
+import sys
 import argparse
+import shutil
+import re
+import tempfile
+
+MAX_DDR_SIZE_MB = 32768
+
 
 def check_gcc_installed() -> bool:
     try:
@@ -20,6 +27,55 @@ def check_gcc_installed() -> bool:
         return True
     except (FileNotFoundError, subprocess.CalledProcessError):
         return False
+
+
+def validate_target_ddr_size(macro_two_channel, density: int, num_rank: int,
+                             mixed: int, dq_width: int,
+                             target_ddr_size: int = None):
+    """Validate runtime-capacity parameters (legacy build contract)."""
+    try:
+        two_channel = int(macro_two_channel)
+    except (TypeError, ValueError):
+        print(f"Error: invalid two-channel value: {macro_two_channel!r} (expected 0 or 1)",
+              file=sys.stderr)
+        return None
+    if two_channel not in (0, 1):
+        print(f"Error: unsupported two-channel value: {two_channel} (expected 0 or 1)",
+              file=sys.stderr)
+        return None
+    if density <= 0 or dq_width <= 0:
+        print("Error: density and dq-width must be positive", file=sys.stderr)
+        return None
+    # Must match ddr_config.h: integer math mirrors C.
+    chip_size_gb = (density * 16) // dq_width
+    if chip_size_gb <= 0:
+        print(f"Error: invalid density/dq-width geometry: density={density} dq_width={dq_width}",
+              file=sys.stderr)
+        return None
+    num_omc = 2 * (1 + two_channel)
+    if num_rank >= 2 and mixed == 1:
+        rank_factor = 3
+    elif num_rank >= 2:
+        rank_factor = 2
+    else:
+        rank_factor = 1
+    geometry_mb = 128 * chip_size_gb * num_omc * rank_factor
+    target_mb = geometry_mb if target_ddr_size is None else target_ddr_size
+    if target_mb < 1024:
+        print(f"Error: target DDR size {target_mb} MB is below the supported minimum of 1024 MB",
+              file=sys.stderr)
+        return None
+    if target_mb > MAX_DDR_SIZE_MB:
+        print(f"Error: target DDR size {target_mb} MB exceeds the maximum supported 32768 MB "
+              f"(DRAM0 2GB + DRAM1 30GB address window)",
+              file=sys.stderr)
+        return None
+    if target_mb > geometry_mb:
+        print(f"Error: target DDR size {target_mb} MB exceeds chip topology geometry {geometry_mb} MB",
+              file=sys.stderr)
+        return None
+    return target_mb, geometry_mb
+
 
 def compile_test_c(ddr_type: str, two_channel: str, density: int, exec_file: str = "ddr_config_bin_exec",
                    freq_level: int = 0, default_ch: int = 0, byte_mode: int = 0,
@@ -91,8 +147,99 @@ def compile_test_c(ddr_type: str, two_channel: str, density: int, exec_file: str
         print(f"compile error:\n{e.output}")
         return False
 
-def run_executable(exec_file: str = "ddr_config_bin_exec") -> bool:
 
+def compile_legacy_ddr_binary(ddr_type: str, two_channel: str,
+                              use_release: int, machine_mode: int,
+                              freq_level: str = "1", default_ch: str = "0",
+                              exec_file: str = "ddr_config_bin_exec",
+                              density: int = 16, num_rank: int = 1,
+                              mixed: int = 0, dq_width: int = 16,
+                              byte_mode: int = 0,
+                              target_ddr_size: int = None) -> bool:
+    """Compile the C reference generator for the legacy SCP/GPU contract.
+
+    Header resolution mirrors the original toolchain:
+      * use_release=0: generated headers from cwd, plus the SoC/GPU OMC
+        include tree and the Arise2 build include tree;
+      * use_release=1: static include/ and release/ headers.
+    The legacy compile uses the in-tree firmware ddr_config.h so platform
+    defaults (for example GPU DDR6400 tuning) are preserved.
+    """
+    if not os.path.exists("ddr_config_bin.c"):
+        print("Error: ddr_config_bin.c not found in current directory!")
+        return False
+
+    header_dir_build = os.path.join("..", "..", "build", "arise2", "include")
+    if use_release == 0:
+        if machine_mode == 0:
+            header_dir_omc = os.path.join(
+                "..", "..", "arise2_gpu", "product", "arise2",
+                "module", "arise2_omc", "include")
+        elif machine_mode == 1:
+            header_dir_omc = os.path.join(
+                "..", "..", "SCP-firmware", "product", "arise2",
+                "module", "arise2_omc", "include")
+        else:
+            print("Error: Invalid machine mode")
+            return False
+        base_include_dirs = [header_dir_omc, header_dir_build]
+    elif use_release == 1:
+        base_include_dirs = ["include", "release", header_dir_build]
+    else:
+        print("Error: Invalid use_release_config value")
+        return False
+
+    # The legacy compile resolves orbit_init_gen.h / mr_config_gen.h from the
+    # generated cwd files first (as the original quoted includes did), while
+    # arise2_*.h and ddr_config.h must come from the firmware/release trees.
+    # Stage only the two generated headers so the standalone support headers
+    # copied into the generator root cannot shadow the legacy headers.
+    stage_dir = tempfile.mkdtemp(prefix="ddr_legacy_inc_")
+    for generated_header in ("orbit_init_gen.h", "mr_config_gen.h"):
+        if os.path.exists(generated_header):
+            shutil.copyfile(
+                generated_header,
+                os.path.join(stage_dir, generated_header))
+    include_dirs = [stage_dir] + base_include_dirs
+
+    gcc_cmd = [
+        "gcc", "-std=c99",
+        "-D", f"DDR_TYPE={ddr_type}",
+        "-D", f"DDR_TWO_CHANNEL={two_channel}",
+        "-D", f"DDR_FREQ_LEVEL={freq_level}",
+        "-D", f"DDR_DEFAULT_CH={default_ch}",
+        "-D", f"ORBIT_DENSITY={density}",
+        "-D", f"ORBIT_NUM_RANK={num_rank}",
+        "-D", f"ORBIT_MIXED={mixed}",
+        "-D", f"ORBIT_DQ_WIDTH={dq_width}",
+        "-D", f"ORBIT_BYTE_MODE={byte_mode}",
+        "-D", f"USE_RELEASE={use_release}",
+        "-D", "DDR_CONFIG_LEGACY_BIN=1",
+    ]
+    if target_ddr_size is not None:
+        gcc_cmd.extend(["-D", f"TARGET_DDRSIZE={target_ddr_size}"])
+    for header_dir in include_dirs:
+        gcc_cmd.extend(["-I", header_dir])
+    gcc_cmd += ["ddr_config_bin.c", "-o", exec_file]
+
+    try:
+        result = subprocess.run(
+            gcc_cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=True
+        )
+        os.chmod(exec_file, 0o755)
+        return os.path.exists(exec_file)
+    except subprocess.CalledProcessError as e:
+        print(f"Compilation failed:\n{e.output}")
+        return False
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def run_executable(exec_file: str = "ddr_config_bin_exec") -> bool:
     if not os.path.exists(exec_file):
         print(f"error: executable {exec_file} not found")
         return False
@@ -107,15 +254,20 @@ def run_executable(exec_file: str = "ddr_config_bin_exec") -> bool:
         print(f"ddr_config generation failed: return code {e.returncode}")
         return False
 
+
 def main():
     parser = argparse.ArgumentParser(description="compile and generate ddr_config")
-    parser.add_argument("macro_ddr_type", help="DDR_TYPE macro value")
-    parser.add_argument("macro_two_channel", help="DDR_TWO_CHANNEL macro value (e.g. 2)")
-    parser.add_argument("--density", type=int, default=None, help="density (Gb); read from orbit_init_gen.h if unset")
+    parser.add_argument("positionals", nargs="*",
+                        help="new contract: <macro_ddr_type> <macro_two_channel>; "
+                             "legacy contract: <machine_mode> <use_release_config> "
+                             "<macro_ddr_type> <macro_two_channel> <macro_freq_level> "
+                             "<macro_deflaut_ch>")
+    parser.add_argument("--density", type=int, default=None,
+                        help="density (Gb); legacy defaults to 16, new reads orbit_init_gen.h if unset")
     parser.add_argument("--freq-level", type=int, default=0, choices=[0, 1, 2, 3, 4],
                         help="DDR_FREQ_LEVEL (0=6400, 1=6000, 2=5500, 3=4800, 4=3200 for LP5)")
     parser.add_argument("--default-ch", type=int, default=0, choices=[0, 1],
-                        help="single-channel default OMC (0 or 1)")
+                        help="single-channel default OMC (0/1)")
     parser.add_argument("--byte-mode", type=int, default=None, choices=[0, 1],
                         help="orbit byte mode (0=x16, 1=x8); must match "
                              "--dq-width (8->1, otherwise 0); omitted derives")
@@ -133,6 +285,28 @@ def main():
 
     args = parser.parse_args()
 
+    pos = args.positionals
+    if len(pos) == 6:
+        args.legacy_mode = True
+        args.machine_mode = int(pos[0])
+        args.use_release_config = int(pos[1])
+        args.macro_ddr_type = pos[2]
+        args.macro_two_channel = pos[3]
+        args.macro_freq_level = pos[4]
+        args.macro_deflaut_ch = pos[5]
+    elif len(pos) == 2:
+        args.legacy_mode = False
+        args.macro_ddr_type = pos[0]
+        args.macro_two_channel = pos[1]
+        args.macro_freq_level = str(args.freq_level)
+        args.macro_deflaut_ch = str(args.default_ch)
+    else:
+        parser.error(
+            "expected 2 positionals (<macro_ddr_type> <macro_two_channel>) "
+            "or 6 legacy positionals (<machine_mode> <use_release_config> "
+            "<macro_ddr_type> <macro_two_channel> <macro_freq_level> "
+            "<macro_deflaut_ch>), got %d" % len(pos))
+
     expected_byte_mode = 1 if args.dq_width == 8 else 0
     if args.byte_mode is None:
         args.byte_mode = expected_byte_mode
@@ -144,11 +318,48 @@ def main():
 
     if not check_gcc_installed():
         print("error: gcc not found; please install it (e.g. sudo apt install gcc)")
-        return
+        return 1
 
+    exec_file = "ddr_config_bin_exec"
+
+    if args.legacy_mode:
+        # Legacy default density is 16 Gb, matching the original generator.
+        density = 16 if args.density is None else args.density
+        validated = validate_target_ddr_size(
+            args.macro_two_channel, density, args.num_rank,
+            args.mixed, args.dq_width, args.target_ddr_size)
+        if validated is None:
+            return 1
+        target_mb, geometry_mb = validated
+        if args.target_ddr_size is not None:
+            print(f"Target DDR: {target_mb} MB (topology geometry {geometry_mb} MB)")
+
+        if not compile_legacy_ddr_binary(
+                args.macro_ddr_type,
+                args.macro_two_channel,
+                args.use_release_config,
+                args.machine_mode,
+                args.macro_freq_level,
+                args.macro_deflaut_ch,
+                exec_file,
+                density=density,
+                num_rank=args.num_rank,
+                mixed=args.mixed,
+                dq_width=args.dq_width,
+                byte_mode=args.byte_mode,
+                target_ddr_size=args.target_ddr_size):
+            return 1
+
+        if not run_executable(exec_file):
+            return 1
+        if args.clean and os.path.exists(exec_file):
+            os.remove(exec_file)
+        return 0
+
+    # New standalone contract.
     ddr_type = args.macro_ddr_type
     two_channel = args.macro_two_channel
-    
+
     # Try to read density from orbit_init_gen.h if not provided
     density = args.density
     if density is None:
@@ -156,7 +367,6 @@ def main():
             try:
                 with open('orbit_init_gen.h', 'r') as f:
                     content = f.read()
-                    import re
                     match = re.search(r'#define\s+DEFAULT_DENSITY\s+(\d+)', content)
                     if match:
                         density = int(match.group(1))
@@ -169,10 +379,8 @@ def main():
     else:
         print(f"Using density from command line: {density}")
 
-    exec_file = "ddr_config_bin_exec"
     # ddr_config.h is generated from the checked-in template (gitignored).
     if not os.path.exists("ddr_config.h") and os.path.exists("ddr_config.h.template"):
-        import shutil
         shutil.copyfile("ddr_config.h.template", "ddr_config.h")
     if not compile_test_c(ddr_type, two_channel, density, exec_file,
                           freq_level=args.freq_level,
@@ -183,12 +391,15 @@ def main():
                           lp5_freq_set=args.lp5_freq_set,
                           num_rank=args.num_rank,
                           target_ddr_size=args.target_ddr_size):
-        return
+        return 1
 
-    run_success = run_executable(exec_file)
+    if not run_executable(exec_file):
+        return 1
 
     if args.clean and os.path.exists(exec_file):
         os.remove(exec_file)
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

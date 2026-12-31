@@ -5,12 +5,12 @@
 #include <stddef.h>
 #include <unistd.h>
 
-#include "arise2_config.h"
+#include <arise2_config.h>
 #define _ORBIT_GET_DENSITY_
-#include "orbit_init_gen.h"
-#include "mr_config_gen.h"
-#include "arise2_omc.h"
-#include "ddr_config.h"
+#include <orbit_init_gen.h>
+#include <mr_config_gen.h>
+#include <arise2_omc.h>
+#include <ddr_config.h>
 
 /* Match the SCP build: timing table at 0x000, orbit_config prefix at 0x800,
  * whole per-DRAM image padded to 4 KiB.  Runtime training results
@@ -28,6 +28,28 @@ int main(){
 
     ddr_config_init(config);
 
+#ifdef DDR_CONFIG_LEGACY_BIN
+    /* Legacy SCP/GPU build contract: emit the orbit_config prefix as
+     * ddr_config.bin; the makefile places it at 0x800 itself. */
+    FILE *fp = fopen("ddr_config.bin", "wb");
+    if (fp == NULL) {
+        perror("Failed to open ddr_config.bin");
+        free(config);
+        return 1;
+    }
+
+    size_t write_result = fwrite(config, 1, ORBIT_PREFIX_SIZE, fp);
+    if (write_result != ORBIT_PREFIX_SIZE) {
+        perror("Failed to write data");
+        fclose(fp);
+        free(config);
+        return 1;
+    }
+
+    fclose(fp);
+    free(config);
+    return 0;
+#else
     FILE *fp = fopen("ddr_timing_table.bin", "rb+");
     if (fp == NULL) {
         perror("gen timing table: fopen failed");
@@ -74,4 +96,5 @@ int main(){
     fclose(fp);
     free(config);
     return 0;
+#endif
 }

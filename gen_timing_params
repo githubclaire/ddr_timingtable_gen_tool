@@ -11,6 +11,7 @@ from orbit_defines import *
 from sphy_v9r8_config import sphy_v9r8_config
 import sys
 import os
+import re
 import struct
 import subprocess
 from math import ceil
@@ -567,9 +568,14 @@ class GenTimingParam():
             f.write(',\n'.join([x.replace('\n', '').replace(' ', '') for x in self.c_values]))
             f.write('\n};\n')
 
-        # Determine orbit config density (--orbit-config-density or first from --densities or default 16)
+        # Determine orbit config density (--orbit-config-density or first from --densities or default 16).
+        # The legacy build contract historically defaulted the orbit config to
+        # 16 Gb; keep that default in legacy mode even though the timing
+        # engine derives its own density tuple from the DRAM type.
         if self.args.orbit_config_density:
             orbit_config_density = self.args.orbit_config_density
+        elif getattr(self.args, 'legacy_mode', False):
+            orbit_config_density = 16
         elif self.args.densities:
             orbit_config_density = self.args.densities[0]
         else:
@@ -628,6 +634,18 @@ def parse_args():
 
     enable_opts = ('lpddr4-byte-mode', 'additive-latency')
 
+    # Legacy SCP/GPU build contract:
+    #   gen_timing_params <machine_mode> <use_release_timing> [options...]
+    # New standalone contract has no leading positionals.  The only leading
+    # positionals in the new contract are timing periods (positive tCK/tWCK
+    # values), so two leading 0/1 tokens are unambiguously the legacy header.
+    argv = list(sys.argv[1:])
+    legacy = None
+    if (len(argv) >= 2 and argv[0] in ('0', '1')
+            and argv[1] in ('0', '1')):
+        legacy = (int(argv[0]), int(argv[1]))
+        argv = argv[2:]
+
     parser = ArgumentParser()
     parser.add_argument('--config', type=str, help='YAML or JSON file whose keys override CLI defaults (F4)')
     parser.add_argument('-d', '--dram-type', choices=('lpddr4', 'lpddr5'), help='target memory type')
@@ -637,7 +655,10 @@ def parse_args():
     parser.add_argument('--phy-name', type=str, help='name of phy')
     parser.add_argument('--project-name', type=str, help='name of project')
     parser.add_argument('-l', '--langugage', choices=('c',), default='c', help='target language')
-    parser.add_argument('-o', '--output', default='orbit_timing_params.c', help='output file name')
+    parser.add_argument('-o', '--output',
+                        default=('orbit_timing_params.h' if legacy is not None
+                                 else 'orbit_timing_params.c'),
+                        help='output file name')
     parser.add_argument('--cpipe-depth', default=0, type=int, help='pipe line differences between command channel')
     parser.add_argument('--dpipe-depth', default=0, type=int, help='pipe line differences between data channel')
     parser.add_argument('-s', '--speed-bin', type=str, help='speed-bin of DDR3 or DDR4 dram devices')
@@ -679,8 +700,12 @@ def parse_args():
     lp5_grp.add_argument('--bg-mode-upto', type=int, default=625, help='maximum tWCK (ps) to enable bank-group mode')
     # Defaults form a degenerate window (from > upto) so WCK always-on is disabled
     # unless the user explicitly specifies both bounds.
-    lp5_grp.add_argument('--wck-always-on-from', type=int, default=1, help='minimum tWCK (ps) to enable WCK always-on mode')
-    lp5_grp.add_argument('--wck-always-on-upto', type=int, default=0, help='maximum tWCK (ps) to enable WCK always-on mode')
+    lp5_grp.add_argument('--wck-always-on-from', type=int,
+                         default=(1000000 if legacy is not None else 1),
+                         help='minimum tWCK (ps) to enable WCK always-on mode')
+    lp5_grp.add_argument('--wck-always-on-upto', type=int,
+                         default=(1000000 if legacy is not None else 0),
+                         help='maximum tWCK (ps) to enable WCK always-on mode')
     lp5_grp.add_argument('--wck-1to4-upto', type=int, default=625, help='maximum tWCK (ps) to enable WCK 1:4 mode')
     lp5_grp.add_argument('--wck-hf-upto', type=int, default=624, help='maximum tWCK (ps) to enable WCK high-frequency mode')
     lp5_grp.add_argument('--wck-pst1-upto', type=int, default=0, help='maximum tWCK (ps) to set WCK PST as 4.5*tWCK')
@@ -785,7 +810,7 @@ def parse_args():
     # F4: pre-scan for --config and fold its contents into parser defaults
     # *before* parse_args(). This way CLI arguments still override the
     # config (argparse takes explicit CLI args over set_defaults).
-    _pre = [a for a in sys.argv[1:]]
+    _pre = list(argv)
     _cfg_path = None
     for i, tok in enumerate(_pre):
         if tok == "--config" and i + 1 < len(_pre):
@@ -806,7 +831,13 @@ def parse_args():
         except Exception as _e:
             sys.exit("error: failed to load --config %s: %s" % (_cfg_path, _e))
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.legacy_mode = legacy is not None
+    if legacy is not None:
+        args.machine_mode, args.use_release_timing = legacy
+    else:
+        args.machine_mode = 1
+        args.use_release_timing = 0
     # DQ width and byte mode are linked: the timing engine treats dq_width==8
     # as x8 byte mode, and orbit_update_chips() applies the matching row-bit.
     _expected_byte_mode = 1 if int(args.dq_width) == 8 else 0
@@ -938,7 +969,7 @@ def get_type_format_list():
         type_format_list.append(type_mapping[' '.join(type_str.split(' ')[:-1])])
     return type_format_list
 
-def gen_timingtable_bin(my_values):
+def gen_timingtable_bin(my_values, output_file='ddr_timing_table.bin'):
     type_format_list = get_type_format_list()
     byte_str = b''
     value_list = []
@@ -981,8 +1012,42 @@ def gen_timingtable_bin(my_values):
     #     os.makedirs("../../out/bin/")
     # with open('../../out/bin/ddr_timing_table.bin', 'wb') as f:
     #     f.write(byte_str)
-    with open('ddr_timing_table.bin', 'wb') as f:
+    with open(output_file, 'wb') as f:
         f.write(byte_str)
+
+
+def parse_file(file_values):
+    """Parse the timing_params[] array from a legacy release header."""
+    match = re.search(
+        r'struct\s+timing_param\s+timing_params\[\]\s*=\s*\{(.*?)\}\s*;',
+        file_values, re.DOTALL)
+    if not match:
+        return []
+
+    body = match.group(1).strip()
+    elements = []
+    balance = 0
+    start = 0
+    for idx, char in enumerate(body):
+        if char == '{':
+            balance += 1
+        elif char == '}':
+            balance -= 1
+            if balance == 0:
+                elem = body[start:idx + 1].strip()
+                elements.append(elem)
+                start = idx + 2
+
+    c_values = []
+    for elem in elements:
+        s = elem.strip().rstrip(',')
+        s = s.replace('{', '{\n      ')
+        s = s.replace('}', '\n    }')
+        s = s.replace(',', ',\n      ')
+        s = re.sub(r'\n      {', '\n      {', s)
+        s = re.sub(r'}\n      ', '},\n      ', s)
+        c_values.append(s)
+    return c_values
 
 
 def generate_orbit_config_bin(args):
@@ -1220,6 +1285,18 @@ def generate_orbit_config_bin(args):
 
 if __name__ == '__main__':
     args = parse_args()
+    legacy = getattr(args, 'legacy_mode', False)
+
+    if legacy and args.use_release_timing == 1:
+        # Legacy release-timing path: read the checked-in release header and
+        # emit only timing_table.bin, exactly like the original toolchain.
+        file_path = os.path.join("release", f"{args.dram_type}_timing_params.h")
+        with open(file_path, "r", encoding="utf-8") as f:
+            file_values = f.read()
+        c_values = parse_file(file_values)
+        gen_timingtable_bin(c_values, output_file='timing_table.bin')
+        sys.exit(0)
+
     if getattr(args, 'frequency_plan_explicit', False):
         from freq_plan import (effective_plan_from_generator_args,
                                validate_frequency_plan)
@@ -1252,6 +1329,11 @@ if __name__ == '__main__':
 
     c_values = timing_param.calculate();
     timing_param.write();
+    if legacy:
+        # Legacy build contract: separate gen_ddr_config generates
+        # ddr_config.bin; this step writes only timing_table.bin.
+        gen_timingtable_bin(c_values, output_file='timing_table.bin')
+        sys.exit(0)
     gen_timingtable_bin(c_values)
     generate_orbit_config_bin(args)
 
