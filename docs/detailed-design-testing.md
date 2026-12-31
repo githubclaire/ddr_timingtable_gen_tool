@@ -2,181 +2,191 @@
 
 ## 1. Scope
 
-This document summarizes how the repository validates generation, binary compatibility, GUI behavior, and reverse parsing.
+This document summarizes how the repository validates timing generation,
+Python/C parity, orbit-config layout, GUI/Web behavior, frequency-plan rules,
+firmware parsing/replacement, and static GitHub Pages mode.
 
-The test suite is broad, but it is not uniform. It mixes:
-
-- shell scripts
-- standalone Python scripts
-- pytest-compatible test modules
-- manual debug utilities
+The active test suite lives under `tests/` and uses `unittest` style; it can be
+run with `python3 -m unittest` (and `pytest` if installed).
 
 ## 2. Test Layers
 
-### 2.1 Reference Binary Generation
+### 2.1 Timing Generation and JEDEC/Golden Validation
 
-Representative files:
+Files:
 
-- `test_gen_lpddr4_bin.sh`
-- `test_gen_lpddr5_bin.sh`
-
-Purpose:
-
-- regenerate committed reference binaries for LPDDR4 and LPDDR5
-- produce single-channel and dual-channel reference artifacts
-
-### 2.2 Python vs C Compatibility
-
-Representative files:
-
-- `test_lpddr4.sh`
-- `test_lpddr5.sh`
-- `test_binary_match.py`
-- `compare_bin.py`
-- `test_density_compat.py`
+- `tests/test_timing_lpddr4.py`
+- `tests/test_timing_lpddr5.py`
+- `tests/test_jedec_limits.py`
+- `tests/test_timing_report.py`
+- `tests/test_golden_refs.py`
+- `tests/test_orbit_tables_gen.py`
+- `tests/test_config_loader.py`
 
 Purpose:
 
-- verify that Python orbit-config generation matches the legacy C path
-- compare full binaries for single-channel cases
-- compare timing-table sections where layout differences are expected
-- confirm density-code behavior across supported density values
+- verify LPDDR4/LPDDR5 timing calculations and golden SHA256 references
+- validate conservative JEDEC limits and generated timing reports
+- validate orbit lookup/rate tables and config loading
+- validate generated container/helper headers where applicable
 
-### 2.3 GUI Integration
+### 2.2 Struct Layout and Python/C Parity
 
-Representative files:
+Files:
 
-- `test_gui_params.py`
-- `test_gui_checkbox_integration.py`
-- `test_checkbox_flow.py`
-
-Purpose:
-
-- start the local server
-- drive `/generate` and `/analyze`
-- verify round-trip behavior between UI parameters and binaries
-- validate checkbox and form-field wiring
-
-### 2.4 Binary Parser Validation
-
-Representative files:
-
-- `test_binary_parse.py`
-- `test_threshold.py`
-- `test_timing_entry_validation.py`
+- `tests/test_struct_layout.py` + `tests/test_struct_layout.sh`
+- `tests/test_c_python_parity.py`
+- `tests/test_build_scp_parity.py`
+- `tests/test_original_toolchain_compare.py`
+- `tests/test_ddr_config_init.py`
+- `tests/test_container_header.py`
+- `tests/test_orbit_field_registry.py`
 
 Purpose:
 
-- validate field extraction from generated/reference binaries
-- check late-field offsets and threshold parsing
-- confirm timing-entry parsing for LPDDR4 and LPDDR5 layouts
+- compile `arise2_omc.h` and compare every field offset against Python
+- verify Python/C orbit-config generation is byte-identical
+- compare against the original toolchain and SCP build assembly
+- validate defaults/overrides/topology/capacity parameterization and registry
+  stability
 
-### 2.5 Parameter Variation and Regression Coverage
+### 2.3 Binary Parsing and Timing-Table Field Comparison
 
-Representative files:
+Files:
 
-- `test_cli_bin_compare.py`
-- `test_random_value_flow.py`
-- `test_density_arrays.py`
-- `test_dual_channel.py`
-
-Purpose:
-
-- exercise many parameter combinations
-- check that changing parameters changes the binary
-- confirm dual-channel handling
-- validate density-array coverage
-
-### 2.6 Layout and Offset Inspection Helpers
-
-Representative files:
-
-- `verify_offsets.py`
-- `print_offsets.py`
-- `print_field_offsets.py`
-- `debug_offset.py`
-- `test_size.py`
-- `test_new_size.py`
-- `test_fixed_size.py`
+- `tests/test_timing_parse_compare.py`
+- `tests/test_gui_matrix.py`
+- `tests/test_timing_parse_compare.py` / `tools/compare_timing_parse.py`
 
 Purpose:
 
-- inspect struct sizes and field offsets
-- debug binary layout mismatches
+- compare every `timing_param` field against an independent ctypes parser
+- parse generated/reference LP4/LP5 binaries and identify DRAM type/channel from
+  orbit content (never file size)
+- cover density arrays, threshold flags and auto-identification matrix
 
-## 3. What the Test Suite Proves Well
+### 2.4 GUI Validation, Parameter Coverage and Frequency Plan
 
-- Python and C orbit-config generation are intentionally compared.
-- The GUI path is not isolated from validation; it has direct integration tests.
-- Binary parsing regressions have dedicated coverage, especially around LPDDR5 fixes.
-- Density handling and threshold-field behavior are covered by targeted tests.
+Files:
 
-## 4. Current Test Style
+- `tests/test_gui_validation.py`
+- `tests/test_ui_roundtrip.py`
+- `tests/test_ui_param_coverage.py`
+- `tests/test_frequency_plan.py`
+- `tests/test_gui_server.py`
 
-The repository uses two different test styles.
+Purpose:
 
-### 4.1 Script-Style Tests
+- verify HTML field ranges/tooltips, validation coverage and unit-toggle list
+- classify every form control for round-trip behavior (completeness gate)
+- execute every UI parameter/select option/threshold and dynamic Periods slot
+- validate fixed-point frequency supports, presets, Periods conversion,
+  supported-list/PLL/rate-map checks and `--min-dram-tck`
+- exercise real HTTP server endpoints (`/api/generate`, `/api/analyze-upload`,
+  `/preview-cmd`, docs routes, public-mode 403 behavior, legacy path endpoints)
 
-Characteristics:
+The UI uses **MT/s / Gbps** display with canonical ps internal/JSON/API values;
+tests assert the MT/s conversion helpers, unit conversion list and canonical
+payload conversion (`convertTimingParamsToPs`).
 
-- print progress to stdout
-- read and write files in the repository root
-- use committed binaries as fixtures
-- sometimes return booleans instead of using pure assertions
+### 2.5 Firmware Image Parsing and Replacement
 
-This style is common in:
+File:
 
-- `test_gui_params.py`
-- `test_cli_bin_compare.py`
-- shell-based compatibility tests
+- `tests/test_firmware_image.py`
 
-### 4.2 Pytest-Friendly Tests
+Purpose:
 
-Characteristics:
+- synthetic raw/FWPK/FIP/FWU_FIP/GPU flash builders and malformed TOC cases
+- content auto-detection order (FIP/FWU_FIP → FWPK → GPU flash → raw)
+- GPU `0x7000`/`0x12000` probing and runtime-parser marker warnings
+- same-size replacement, outside-target zero-byte proof, re-parse verification
+- compatibility checks for DRAM type/channel/runtime topology/capacity bounds
+- CLI and GUI/API replacement flows, no-op/force/overwrite safety
 
-- can be collected directly by `pytest`
-- use `assert` statements for validation
+### 2.6 Static Site / Browser API
 
-Examples:
+Files:
 
-- `test_binary_parse.py`
-- `test_threshold.py`
+- `tests/test_web_browser_api.py`
+- `deploy/build_pages.py`
+- `web/browser_bridge.js`
+- `web_browser_api.py`
 
-Even here, some tests still return `True`, which currently passes but raises `PytestReturnNotNoneWarning`.
+Purpose:
 
-## 5. Runtime Assumptions in Tests
+- build a self-contained static site (`index.html`, `browser-bridge.js`, `py/`,
+  `docs/`, `vendor/pyodide/`)
+- verify browser API generate/analyze/replace behavior and reject invalid paths
+- ensure customer docs are copied into `_site/docs/`
+- manual/headless browser smoke tests exercise the same static build (LP4/LP5
+  frequency selection, MT/s↔ps toggle, JSON load warnings, Pyodide generation,
+  analysis and firmware replacement downloads)
 
-Most tests assume:
+## 3. Running the Tests
 
-- execution from the repository root
-- write access to root-level generated files
-- availability of reference binaries already in the repository
-- availability of Python 3
-- optional availability of `gcc` for C-path comparison
+```bash
+cd /home/se/git/ddr_timingtable_gen_tool
 
-GUI tests also assume:
+# Full suite
+make test
+# or:
+python3 -m unittest discover -s tests -p 'test_*.py' -v
 
-- port `5000` is available
-- a server process can be started and queried locally
+# Focused groups
+python3 -m unittest tests.test_frequency_plan -v
+python3 -m unittest tests.test_gui_validation tests.test_ui_roundtrip tests.test_ui_param_coverage -v
+python3 -m unittest tests.test_gui_matrix tests.test_gui_server -v
+python3 -m unittest tests.test_web_browser_api -v
+python3 -m unittest tests.test_firmware_image -v
+python3 -m unittest tests.test_timing_parse_compare tests.test_c_python_parity -v
+./tests/test_struct_layout.sh
+```
 
-## 6. Validation Strategy by Artifact
+Refresh golden references only after an intentional numerical/layout change:
+
+```bash
+python3 tools/refresh_golden_refs.py
+```
+
+## 4. Runtime Assumptions and Known Caveats
+
+- Tests assume execution from the repository root and write temporary/generated
+  files in the root or temp directories as designed.
+- `tests/test_struct_layout.py` / `.sh` require a C compiler and the local
+  `arise2_omc.h` header.
+- `tests/test_gui_matrix.test_original_repo_4k_images_auto_identify` reads
+  `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
+  and expects default 2ch artifacts; if the last build produced 1ch/low-capacity
+  artifacts, rebuild default 2ch outputs first.
+- Current known pre-existing failures in the full suite (not regressions from
+  recent generator/UI/doc changes):
+  - `tests.test_gui_matrix.test_original_repo_4k_images_auto_identify`
+    (environment-dependent `out/` artifacts)
+  - `tests.test_build_scp_parity` / `tests.test_original_toolchain_compare`
+    LP5 cases when the test parser does not expand variables such as
+    `$(DDR5_READ_LECC_UPTO)` in the current `build/scp.mk`
+- GUI/static tests may run headless Firefox; browser-side code can be verified
+  with a local static server and injected probe against the built `_site/`
+  without touching hardware.
+
+## 5. Validation Strategy by Artifact
 
 | Artifact | How it is validated |
 | --- | --- |
-| `ddr_timing_table.bin` | direct byte comparison, size checks, parser checks |
-| timing-entry layout | parser tests and offset validation scripts |
-| `orbit_config` layout | Python/C binary comparisons and field-offset inspection |
-| GUI form mapping | generate/analyze round-trip tests |
-| density mapping | density compatibility and density-array tests |
+| `ddr_timing_table.bin` | direct byte comparison, size checks, parser checks, golden refs |
+| timing-entry layout | independent ctypes parser comparison and offset validation |
+| `orbit_config` layout | Python/C/original-toolchain byte comparisons and struct-offset diffs |
+| Frequency plan | `test_frequency_plan` + GUI/API generation validation |
+| GUI form mapping | generate/analyze round-trip, parameter coverage and control classification |
+| Static Pages build | `test_web_browser_api` + local headless-browser smoke against built `_site/` |
+| Firmware replacement | `test_firmware_image` (content detection, compatibility, byte invariants) |
 
-## 7. Current Gaps
+## 6. Current Gaps
 
-From the code structure, the main gaps are:
-
-- no unified fixture layer for temporary output directories
-- partial dependence on manual stdout review
-- inconsistent pytest style
-- substantial reliance on shared root-level mutable files
-
-The repository still has useful coverage, but it behaves more like an integration-test toolbox than a cleanly isolated unit-test suite.
-
+- No CI job yet runs the full headless-browser UI suite on every push.
+- Some legacy/static HTML checks rely on string assertions in addition to
+  executable tests.
+- Full-board hardware validation remains a separate workflow (see
+  `docs/runtime-ddr-config-changes.md` and the board-test records); offline tests
+  cannot prove runtime firmware behavior on real hardware.

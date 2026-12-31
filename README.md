@@ -4,9 +4,12 @@ Unified tool for generating DDR timing tables and orbit configuration binaries f
 
 Key documentation:
 
+- [Customer frequency modification guide](docs/customer-frequency-plan-guide.md) — customer-facing MT/s / Gbps UI, supported fixed frequency points, presets, constraints and valid/invalid examples (Chinese).
+- [Firmware timing replacement guide](docs/firmware-timing-replace-guide.md) — SoC FIP/FWU_FIP/FWPK vs GPU full-flash content auto-detection, target slots, validation/report fields and troubleshooting (Chinese).
 - [Timing table controllable variables and examples](docs/timing-table-variables-and-examples.md) — timing_param / orbit_config fields, CLI/JSON/GUI/replacement examples.
 - [Runtime DDR configuration changes and rationale](docs/runtime-ddr-config-changes.md) — runtime capacity / 1ch OMC0/OMC1 changes across SCP/AP/generator, verification results, and GPU-mode port status.
 - [Customer customization plan](docs/customer-customization-plan.md) — customer adaptation constraints, implementation details, board-test matrix and risks.
+- [Web deployment](docs/web-deployment.md) — static GitHub Pages/Pyodide deployment and local public-mode server operation.
 
 ## Features
 
@@ -93,12 +96,13 @@ All original `gen_timing_params` arguments supported:
 - `--orbit-lp5-freq-set`: deprecated/ignored (kept for CLI compatibility);
   use `--orbit-freq-level` to choose the LPDDR5 boot set.
 - **Frequency-plan linkage / validation** (`freq_plan.py`): the UI exposes fixed
-  supported-point dropdowns for Main tCK and DFS Levels (options filtered by
-  DRAM type/order; `0` = unused) and auto-derives read-only Periods; selecting a
-  Freq Level preset applies Main + DFS + matching Periods together. Advanced /
-  Debug Frequency Options (collapsed) holds `min-dram-tck`, `wck-1to4-upto` and
-  optional extra unused Period rows. Loaded JSON/binary values with unsupported
-  or mismatched points show a warning and require re-selection before Generate.
+  supported-point dropdowns for Main Frequency (shown in MT/s / Gbps) and DFS
+  Levels (options filtered by DRAM type/order; `0` = unused) and auto-derives
+  read-only Periods / Data Rates; selecting a Freq Level preset applies Main +
+  DFS + matching Periods together. Advanced / Debug Frequency Options (collapsed)
+  holds `min-dram-tck`, `wck-1to4-upto` and optional extra unused Period rows.
+  Loaded JSON/binary values with unsupported or mismatched points show a warning
+  and require re-selection before Generate.
   Before generating (GUI/Web API and CLI when an explicit level / `--dram-tck` /
   JSON override is supplied), the tool verifies:
   Periods converted to internal `t_ck` contain main + all active DFS exactly
@@ -141,7 +145,7 @@ Features:
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
 - Generate binary with modified parameters (browser download)
-- Frequency Plan links `Freq Level` -> Main tCK (`dram_t_ck`) + DFS Levels + auto Periods; Main/DFS dropdowns only offer supported points and validate against exact timing entries / SCP PLL/rate-map before generation; unsupported loaded values require re-selection
+- Frequency Plan links `Freq Level` -> Main Frequency (`dram_t_ck`) + DFS Levels + auto Periods; Main/DFS dropdowns show MT/s / Gbps with internal tCK/tWCK ps reference, only offer supported points, and validate against exact timing entries / SCP PLL/rate-map before generation; unsupported loaded values require re-selection
 - Analyze generated binary / FIP / FWU_FIP / FWPK / GPU flash image (browser upload)
 - Replace timing table in FIP/FWU_FIP/FWPK/GPU flash image (browser upload + download)
 - zq_bg_mode field (LPDDR5)

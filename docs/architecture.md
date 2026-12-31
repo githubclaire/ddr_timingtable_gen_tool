@@ -2,27 +2,41 @@
 
 ## 1. System Purpose
 
-This repository generates a combined DDR configuration binary for Glenfly Orbit memory controllers and the SPHY-V9R8 PHY.
+This repository generates and validates DDR configuration images for Glenfly
+Orbit memory controllers and the SPHY-V9R8 PHY, and provides browser/CLI tools
+to inspect and replace timing tables in firmware images.
 
-The main product is `ddr_timing_table.bin`, which contains two logical regions:
+The main product is a **4096-byte (4 KiB)** `ddr_timing_table.bin` containing:
 
-- Timing table data at file offset `0x0000`
-- `orbit_config` data at file offset `0x0800`
+- Timing entries at offset `0x0000` (`0x000..0x7FF`; LP4 entry `0x128`,
+  LP5 entry `0x15C`; up to 4 active frequency points stored in orbit config)
+- `orbit_config` prefix at offset `0x0800` (1ch: 360 bytes `0x168`, 2ch:
+  408 bytes `0x198`; remaining bytes zero-filled)
+- File size is always 4096 bytes and cannot identify DRAM type/channel.
 
-The codebase supports:
+Supported variants and workflows:
 
-- LPDDR4 and LPDDR5
-- Single-channel and dual-channel orbit-config layouts
-- A Python orbit-config generation path and a legacy C reference path
-- A local browser GUI for generation and reverse analysis
+- LPDDR4 and LPDDR5; single-channel and dual-channel orbit-config layouts
+- Python orbit-config path and C reference path (byte-identical target)
+- Fixed-point frequency plan validation (`freq_plan.py`) shared by CLI, GUI,
+  Web API and JSON flows
+- Customer-facing MT/s / Gbps frequency UI with canonical ps payloads
+- Local HTTP GUI (`gui.py`) and static pure-browser GitHub Pages build
+  (`web_browser_api.py` + `web/browser_bridge.js` + Pyodide)
+- Generation, binary analysis, JSON import/export and firmware timing-table
+  replacement for SoC FIP/FWU_FIP/FWPK and GPU full flash images
 
 ## 2. Main Entry Points
 
 | Entry point | Role |
 | --- | --- |
-| `gen_timing_params` | Main CLI. Computes timing entries, writes helper headers/C output, creates `ddr_timing_table.bin`, then appends orbit-config data. |
-| `gui.py` | Local HTTP server that serves `templates/gui.html`, calls the CLI, and parses existing binaries back into UI-friendly JSON. |
+| `gen_timing_params` | Main CLI. Validates frequency plan, computes timing entries, writes helper headers/C output, creates `orbit_config` and the 4 KiB timing table. |
 | `gen_ddr_config` | Wrapper that compiles and runs the C reference orbit-config generator. |
+| `gui.py` | Local/public HTTP server: serves `templates/gui.html`, `/api/*` browser upload/download endpoints, docs, generation/analyze/replace orchestration. |
+| `web_browser_api.py` | Pure-browser API used by the static GitHub Pages build (runs in Pyodide). |
+| `deploy/build_pages.py` | Builds self-contained `_site/` (`index.html`, `browser-bridge.js`, `py/`, `docs/`, `vendor/pyodide/`). |
+| `ddr_image_tool.py` | CLI `parse` / `extract` / `replace` for raw timing tables, FWPK, FIP/FWU_FIP and GPU full flash images. |
+| `firmware_image.py` | Content-based image detection, FIP/FWPK parsing, compatibility checks and byte-preserving replacement. |
 
 ## 3. High-Level Component Model
 
@@ -36,77 +50,139 @@ The codebase supports:
 - `phy_config.py`
 - `sphy_v9r8_config.py`
 - `orbit_defines.py`
+- `freq_plan.py`: fixed supported frequency points, presets and cross-field
+  frequency-plan validation (single source for CLI/GUI/Web API).
 
 This subsystem converts user parameters into packed timing-table entries.
 
 ### 3.2 Orbit-Config Subsystem
 
-- `orbit_config.py`
+- `orbit_config.py` (ctypes schema)
 - `ddr_config_init.py`
-- `ddr_config.h`
+- `ddr_config.h.template`
 - `ddr_config_bin.c`
 - `gen_ddr_config`
 - `arise2_omc.h`
 - `arise2_config.h`
 
-This subsystem builds the `orbit_config` struct that starts at offset `0x800`.
+This subsystem builds the `orbit_config` structure serialized at offset `0x800`
+(prefix through `region_end` only; runtime `prbs_result`/`train_result` omitted).
 
-### 3.3 GUI and Binary Analysis Subsystem
+### 3.3 GUI, Static Web and Binary Analysis Subsystem
 
 - `gui.py`
 - `templates/gui.html`
+- `web/browser_bridge.js`
+- `web_browser_api.py`
+- `deploy/build_pages.py`
 
-This subsystem exposes the CLI through a browser and provides binary reverse parsing.
+`templates/gui.html` is shared by both the local/public server and the static
+GitHub Pages build. In static mode, `browser_bridge.js` intercepts `/api/*` and
+`/preview-cmd` and runs the same Python modules inside Pyodide; customer files
+remain in browser memory/local downloads.
 
-### 3.4 Validation and Reference Assets
+### 3.4 Firmware Image Replacement Subsystem
 
-- `test_*.py`
-- `test_*.sh`
-- committed `.ref.bin` binaries
+- `firmware_image.py`
+- `ddr_image_tool.py`
+- GUI `Replace Timing in Firmware...` modal and `/api/replace-upload`
 
-This subsystem validates Python/C compatibility, GUI round-trips, parser correctness, and parameter coverage.
+Detection is content-based (never filename-based):
 
-## 4. Runtime Flow
+1. `DDRT` container → rejected as unsupported
+2. TF-A FIP magic `0xAA640001` → SoC FIP / FWU_FIP (`scp-timing` UUID entry;
+   payload may be nested FWPK or raw)
+3. FWPK magic `0x4657504B` → standalone multi-table container
+4. Otherwise probe GPU mode full flash: 4 KiB slot at `0x7000` (`gpu_ramfw`) or
+   `0x12000` (`gpu_onestage`), validated by `gui.analyze_timing_data()`
+5. Otherwise raw timing table (usable for analysis/new-table source, rejected as
+   replacement input firmware)
+
+Replacement requires exact slot size, validates DRAM type/channel/runtime
+topology compatibility, writes input to a copy, proves zero changed bytes
+outside the target slot and re-parses the output. Customer-facing details:
+`docs/firmware-timing-replace-guide.md`.
+
+### 3.5 Validation and Reference Assets
+
+- `tests/test_*.py`, `tests/test_struct_layout.sh`
+- Ground-truth/golden references and parser comparison tools
+
+This subsystem validates Python/C compatibility, GUI round-trips, parser
+correctness, frequency-plan constraints, static-site behavior, firmware image
+replacement and parameter coverage.
+
+## 4. Runtime Flows
 
 ### 4.1 Generation Flow
 
 ```text
-CLI or GUI request
+CLI, GUI or Web API request (canonical ps + internal tCK)
+  -> freq_plan validation (supported points, exact Periods match, order/size)
   -> gen_timing_params
      -> parse_args()
      -> GenTimingParam(args)
         -> choose PHY model (sphy_v9r8_config)
         -> choose DRAM model (lpddr4_config or lpddr5_config)
-     -> calculate timing entries for each requested period
-     -> write orbit_timing_params.c
-     -> write orbit_init_gen.h
-     -> write mr_config_gen.h
-     -> pack timing entries into ddr_timing_table.bin
-     -> generate_orbit_config_bin(args)
-        -> Python path: ddr_config_init.generate_orbit_config_binary(...)
-        -> C path: gen_ddr_config -> gcc -> ddr_config_bin.c
+        -> calculate timing entries for each requested period
+        -> write orbit_timing_params.c / orbit_init_gen.h / mr_config_gen.h
+        -> pack timing entries into ddr_timing_table.bin
+        -> generate_orbit_config_bin(args)
+           -> Python path: ddr_config_init.generate_orbit_config_binary(...)
+           -> C path: gen_ddr_config -> gcc -> ddr_config_bin.c
+  -> 4096-byte timing table returned/downloaded
 ```
 
-### 4.2 GUI Flow
+The GUI/Web API always uses the Python orbit-config path. The browser UI shows
+frequency points in **MT/s / Gbps** (`MT/s = 2,000,000 / period_ps`,
+`Gbps = MT/s / 1000`), derives Periods automatically and converts threshold
+MT/s input back to canonical ps before JSON save or generation requests.
+
+### 4.2 Local / Server Web Flow
 
 ```text
 Browser
-  -> GET /
-     -> gui.py serves templates/gui.html
+  -> GET /                     (templates/gui.html)
+  -> POST /api/generate        (generate 4 KiB table in isolated temp workdir)
+  -> POST /api/analyze-upload  (raw/FWPK/FIP/FWU_FIP/GPU flash analysis)
+  -> POST /api/replace-upload  (replace timing table, return output base64 + report)
+  -> POST /preview-cmd, GET /api/config, GET /healthz
+  -> GET /docs/*.md            (customer guides)
+```
 
-Browser generate action
-  -> POST /generate
-     -> gui.py builds CLI args
-     -> gui.py writes orbit_config_override.json
-     -> gui.py runs gen_timing_params
-     -> response returns stdout/stderr summary
+In `DDR_GUI_PUBLIC=1` mode, filesystem path endpoints (`/browse`, `/save-json`,
+`/load-json-path`, `/analyze`, `/replace-timing`, `/generate`) return HTTP 403;
+browser upload/download endpoints are the safe interface.
 
-Browser analyze action
-  -> POST /analyze
-     -> gui.py reads binary file
-     -> infers DRAM type/channel mode
-     -> parses timing entries and orbit-config fields
-     -> returns JSON for the UI to display and refill
+### 4.3 Static GitHub Pages Flow
+
+```text
+deploy/build_pages.py
+  -> _site/index.html + browser-bridge.js + py/* + docs/* + vendor/pyodide/*
+  -> GitHub Actions deploy-pages.yml publishes gh-pages
+Browser
+  -> fetches local _site assets, loads Pyodide and py/* modules
+  -> /api/* requests bridged to web_browser_api.py in browser
+  -> analysis/replacement/generation happens locally; files never upload
+```
+
+### 4.4 GUI Analyze and Replace Flows
+
+```text
+Analyze:
+  upload/select image
+  -> firmware_image.load_timing_source / gui.analyze_binary_data
+  -> infer DRAM type/channel from orbit content
+  -> parse timing entries, orbit prefix and source metadata
+  -> display summary/inspector and refill form fields
+
+Replace:
+  select firmware + new timing table (+ optional target table/name)
+  -> firmware_image.replace_timing_in_bytes
+  -> size check + compatibility check + target-only byte write
+  -> full-file diff proof (changed bytes only inside target slot)
+  -> re-parse output and verify target equals new table
+  -> report + downloadable output copy (never overwrites input)
 ```
 
 ## 5. Binary Outputs and Layout
@@ -124,33 +200,35 @@ Browser analyze action
   - 8 DFI timing words
   - density-dependent timing arrays
   - trailing per-entry flags and latency bytes
+- Orbit active frequency points are limited to 4 (`timingtable_size` 1..4),
+  stored in the first four entries searched by `orbit_init()/orbit_dfs()`.
 
 ### 5.2 Orbit-Config Region
 
 - Starts at offset `0x0800`
-- Layout varies by DRAM type and channel mode because LPDDR5 adds header fields and dual-channel mode enlarges address/result arrays
-
-| Variant | Struct size | Total file size |
-| --- | ---: | ---: |
-| LPDDR4 single | 3048 | 5096 |
-| LPDDR5 single | 3056 | 5104 |
-| LPDDR4 dual | 5816 | 7864 |
-| LPDDR5 dual | 5824 | 7872 |
+- Only the prefix through `region_end` is written: 1ch 360 bytes (`0x168`),
+  2ch 408 bytes (`0x198`); remaining bytes in the 4 KiB image are zero.
+- Layout varies by DRAM type and channel mode (LPDDR5 fields, channel/rank
+  arrays and address base slots).
 
 ## 6. Directory and File Roles
 
 ### 6.1 Primary Runtime Files
 
 - `gen_timing_params`: main CLI and timing binary writer
-- `gui.py`: local server and binary analyzer
+- `gui.py`: local/public HTTP server and binary analyzer
+- `web_browser_api.py`, `web/browser_bridge.js`, `deploy/build_pages.py`:
+  static GitHub Pages pure-browser mode
+- `freq_plan.py`: fixed frequency points, presets and validation
+- `firmware_image.py`, `ddr_image_tool.py`: image detection/replacement/CLI
 - `orbit_config.py`: Python `ctypes` struct factory for orbit-config variants
 - `ddr_config_init.py`: Python equivalent of `ddr_config_init`
-- `lpddr4_config.py` and `lpddr5_config.py`: DRAM-specific timing rules
+- `lpddr4_config.py` / `lpddr5_config.py`: DRAM-specific timing rules
 - `sphy_v9r8_config.py`: PHY-specific timing behavior
 
 ### 6.2 C Reference Path
 
-- `ddr_config.h`: C implementation of orbit-config initialization
+- `ddr_config.h.template`: templated C implementation of orbit-config initialization
 - `ddr_config_bin.c`: writes the C struct into the binary at `0x800`
 - `gen_ddr_config`: gcc wrapper script
 
@@ -164,10 +242,11 @@ Browser analyze action
 
 ### 6.4 Non-Runtime or Historical Material
 
-- `plan/`, `reports/`, `doc/`, `prompt/`
-- offset/debug helpers such as `print_offsets.py`, `verify_offsets.py`, and the Python 2 compatibility scripts
+- `archives/`, old plans/reports/doc/prompt material
+- offset/debug helpers and Python 2 compatibility scripts
 
-These files are useful for investigation, but they are not part of the core generation path.
+These files are useful for investigation, but are not part of the core
+generation/deployment path.
 
 ## 7. Architectural Characteristics
 
@@ -175,20 +254,23 @@ These files are useful for investigation, but they are not part of the core gene
 
 - Domain logic is mostly table-driven rather than scattered through conditionals.
 - Python and C orbit-config implementations are intentionally kept comparable.
-- The GUI is dependency-light: Python standard library on the backend, plain HTML/JS on the frontend.
-- The repository contains a large amount of compatibility and regression coverage.
+- The GUI is dependency-light: Python standard library on the backend, plain
+  HTML/JS on the frontend; the same UI also runs fully client-side via Pyodide.
+- The repository contains broad compatibility, regression, parser and web coverage.
 
 ### 7.2 Current Tradeoffs
 
 - The codebase is script-oriented rather than package-oriented.
-- The timing generator, orbit-config generator, GUI, and analyzer duplicate several pieces of schema knowledge.
-- File-based integration is simple but causes a lot of root-level generated artifacts and implicit state.
-- Reverse parsing is heuristic and offset-driven, not schema-driven.
+- The timing generator, orbit-config generator, GUI, analyzer and image tools
+  still duplicate some schema/offset knowledge.
+- File-based integration is simple but produces root-level generated artifacts.
+- Reverse parsing is heuristic/offset-driven, not fully schema-driven.
+- Full test runs include a few environment-dependent/pre-existing failures
+  (see `detailed-design-testing.md`).
 
 ## 8. External Dependencies
 
 - Python 3 standard library for the main runtime
 - `gcc` for the C reference orbit-config path
-- A browser for the GUI
-- `pytest` is useful for part of the test suite, though many tests are still script-style
-
+- A modern browser for the GUI (and Pyodide 0.26.4 for static mode)
+- `python3 -m unittest` for tests (`pytest` is optional if installed)

@@ -1,6 +1,6 @@
 ---
 name: ddr-timingtable-maintenance
-description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI round-trip, build-vs-UI parity, DDR capacity/topology derivation and orbit region layout.
+description: Maintain and validate the DDR timing-table generator: 4 KiB SCP images, orbit_config prefix, LPDDR4/LPDDR5 timing parsing, GUI/static GitHub Pages round-trip, fixed-point frequency plan (MT/s/Gbps), firmware image replacement (SoC FIP/FWU_FIP/FWPK + GPU flash), build-vs-UI parity, DDR capacity/topology derivation and orbit region layout.
 ---
 
 # DDR Timing Table Maintenance
@@ -23,7 +23,11 @@ the SCP build output.
 | Timing-table controllable variables & examples | `docs/timing-table-variables-and-examples.md` |
 | Runtime capacity/1ch OMC change history & rationale (incl. GPU mode) | `docs/runtime-ddr-config-changes.md` |
 | Delivery/decision/validation doc | `docs/customer-customization-plan.md` |
-| FIP/FWU_FIP parsing & replacement tool | `firmware_image.py`、`ddr_image_tool.py`、`docs/firmware-image-tool-plan.md` |
+| Customer frequency UI/constraints guide | `docs/customer-frequency-plan-guide.md` |
+| Customer firmware detection/replacement guide | `docs/firmware-timing-replace-guide.md` |
+| FIP/FWU_FIP/FWPK/GPU flash parsing & replacement tool | `firmware_image.py`、`ddr_image_tool.py`、`docs/firmware-image-tool-plan.md` |
+| Web deployment (GitHub Pages static + local public server) | `docs/web-deployment.md` |
+| GUI / static web design | `docs/detailed-design-gui-and-analysis.md` |
 
 The original toolchain output is the byte-level oracle. Do not "improve"
 generation semantics without also updating the parity tests.
@@ -133,15 +137,59 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   32768) MB, MB-aligned; region layout checked against capacity/geometry) are in
   `docs/timing-table-variables-and-examples.md` and `docs/runtime-ddr-config-changes.md`.
 
-## Firmware image (FIP / FWU_FIP / FWPK) parsing and replacement (2026-12-29)
+## Fixed-point frequency plan and MT/s/Gbps UI (2026-12-31)
 
-- `firmware_image.py` (pure Python stdlib) detects input by content:
-  - raw 4 KiB timing table
-  - FWPK container (`0x4657504B` / bytes `KPWF`, 8316B for LP4+LP5)
-  - FIP (`0xAA640001`) with `scp-timing` UUID raw
-    `33 9a bc 9c d9 b4 4a c3 a7 05 23 d7 1d 5f 29 ce`
-  - FWU_FIP (same FIP magic; often raw 4 KiB `scp-timing` and FWU entries)
-- In current images the nested shapes differ and must be detected dynamically:
+- `freq_plan.py` is the single source of truth for fixed supported points,
+  `Freq Level` presets and cross-field validation shared by CLI, GUI and
+  `web_browser_api.py`. Supported internal tCK points:
+  - LP5: `1256(6400), 1332(6000), 1428(5600), 1456(5500), 1672(4800),
+    2224(3600), 2512(3200), 5000(800)` (1256..2512 ratio 4; 5000 ratio 2)
+  - LP4: `471(4246), 938(2133), 1631(1226), 2500(800)` (ratio 2)
+  - Other frequencies are rejected unless SCP `pll_lookup_table` +
+    `ddr_t_ck_rate_map` (+ `SwInfo` switch for main frequency) are extended or
+    a validated PLL solver is supported. `ORBIT_PLL_SOLVER_EN` defaults to 0 and
+    is compile-time only; GPU `arise2_gpu` currently has no solver.
+- Validation requires active Main/DFS to be unique, ordered (main fastest),
+  DFS contiguous from Level 0, total active <=4, each point exactly present in
+  the first 4 Periods-derived entries, and supported by PLL/rate-map with matching
+  ratio. `timingtable_size` is derived from active points; `min-dram-tck`
+  constrains every period. Loaded JSON/binary with unsupported or mismatched
+  values must keep originals, warn and require re-selection (never silently
+  rewrite).
+- Customer UI:
+  - `Main Frequency` and `DFS Levels` are constrained `<select>` dropdowns
+    displaying fixed points in **MT/s (Gbps)** with internal tCK/tWCK ps
+    reference in option labels.
+  - `Periods / Data Rates` is auto-derived/read-only, showing MT/s/Gbps plus
+    LP5 `tWCK → tCK (ratio)` / LP4 `tCK` ps reference.
+  - Timing Thresholds toggles `ps ↔ MT/s` with dual readout; conversion is
+    `MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000` (period is LP5 tWCK or
+    LP4 tCK; WCK ratio/internal tCK handled automatically). `*-upto` semantics
+    remain period-based; JSON/API/generator payloads are canonical **ps**
+    (`convertTimingParamsToPs`).
+  - `Advanced / Debug Frequency Options` (collapsed) holds `min-dram-tck`,
+    `wck-1to4-upto` and extra unused Period rows.
+- Docs/customer guides: `docs/customer-frequency-plan-guide.md` (frequency plan +
+  MT/s/Gbps conversion) and `docs/firmware-timing-replace-guide.md` (SoC/GPU
+  replacement). Static GitHub Pages build copies both guides to `_site/docs/`.
+
+## Firmware image (FIP / FWU_FIP / FWPK / GPU flash) parsing and replacement
+
+- `firmware_image.py` (pure Python stdlib) detects input by content, never by
+  filename/extension:
+  - `DDRT` container magic -> rejected (unsupported)
+  - FIP magic `0xAA640001` -> SoC FIP / FWU_FIP, requiring exactly one
+    `UUID_MEM_TIMING_BINARY` (`scp-timing`) entry:
+    raw `33 9a bc 9c d9 b4 4a c3 a7 05 23 d7 1d 5f 29 ce`; payload may be FWPK
+    or raw 4 KiB; FWU-specific UUIDs classify `fwu_fip`
+  - FWPK container (`0x4657504B` / bytes `KPWF`, e.g. 8316B LP4+LP5)
+  - GPU mode full flash: `_probe_gpu_flash()` tries `0x7000` (`gpu_ramfw`) then
+    `0x12000` (`gpu_onestage`) 4 KiB slot; requires non-zero block, successful
+    `gui.analyze_timing_data()`, `orbit_available=true` and >=1 timing entry;
+    checks runtime parser markers for legacy warning
+  - fallback raw timing table (analysis/new-table source only; raw is rejected as
+    replacement input firmware)
+- In current SoC images the nested shapes differ and must be detected dynamically:
   `fip.bin` `scp-timing` is an FWPK container (LP4+LP5 tables, default
   `timing_table_lpddr5`); `fwu_fip.bin` `scp-timing` is a raw 4096B table.
   Never assume filenames/sizes or hardcode offsets.
@@ -161,15 +209,20 @@ Use `tools/compare_timing_parse.py` as the independent ctypes reference.
   non-MB-aligned); allow same-type/same-channel runtime `omc_channel`,
   `num_of_region`, `region_start/end` and density/rank/dq/byte/frequency changes
   as `changes` + `warnings` (`board validation required`). `--allow-incompatible`
-  is only for dangerous experiments/negative tests. Certificate/FWU warnings are
-  reported; signed images require external re-signing. GUI `Load Binary / FIP`
-  and `Replace Timing...` call the same backend.
-- Regression tests: `python3 -m unittest tests.test_firmware_image -v` (19 tests;
-  synthetic FWPK/FIP/FWU builders + malformed TOC, compatibility, runtime topology
-  and 32GB boundary, CLI/GUI endpoint). `make test` total is 165 tests (164 pass;
-  `test_original_repo_4k_images_auto_identify` is an environment-dependent failure
-  when `/home/se/git/arise2/out/Arise2-chip/bin/ddr_timing_table_lpddr{4,5}.bin`
-  is not the default 2ch artifact).
+  is only for dangerous experiments/negative tests. Certificate/FWU/legacy GPU
+  warnings are reported; signed images require external re-signing. GUI
+  `Load / Analyze Image...`, `Replace Timing...`, CLI and static browser API call
+  the same backend; report fields include `container_kind`, `timing_payload_kind`,
+  `gpu.layout/timing_offset/has_runtime_parser`, `target.absolute_offset/size`,
+  `output.verified_unchanged_outside_target` and changed ranges.
+- Regression tests: `python3 -m unittest tests.test_firmware_image -v` (25 tests;
+  synthetic FWPK/FIP/FWU/GPU flash builders + malformed TOC, detection,
+  compatibility, runtime topology/32GB boundary, CLI/GUI endpoints). Existing
+  pre-existing full-suite failures to distinguish from regressions:
+  `test_gui_matrix.test_original_repo_4k_images_auto_identify` (environment
+  artifacts) and `test_build_scp_parity`/`test_original_toolchain_compare` LP5
+  cases when the test parser does not expand `build/scp.mk` variables such as
+  `$(DDR5_READ_LECC_UPTO)`.
 - Real smoke / board validation (2026-12-29):
   - Replacing the verified 4GiB FIP's LP5 table with the level4/3200MHz table
     reproduces previously board-tested `fip_l4.bin` byte-for-byte (MD5
@@ -289,16 +342,18 @@ explicit `TARGET_DDRSIZE` > `TARGET_DDR_SIZE` > derive from
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
 
-make test          # 165 tests (2026-12-30; includes test_firmware_image; env-dependent 4k image test may need default 2ch out/ artifacts)
-make coverage      # overall ~92%, orbit_config 100%
+make test          # full suite (~171 test functions; see known pre-existing failures below)
+make coverage      # optional (needs coverage.py)
 ./tests/test_struct_layout.sh
 
+python3 -m unittest tests.test_frequency_plan -v
 python3 -m unittest tests.test_c_python_parity -v
 python3 -m unittest tests.test_build_scp_parity -v
 python3 -m unittest tests.test_original_toolchain_compare -v
 python3 -m unittest tests.test_timing_parse_compare -v
 python3 -m unittest tests.test_ui_roundtrip tests.test_ui_param_coverage -v
-python3 -m unittest tests.test_gui_matrix tests.test_gui_server -v
+python3 -m unittest tests.test_gui_validation tests.test_gui_matrix tests.test_gui_server -v
+python3 -m unittest tests.test_web_browser_api -v
 python3 -m unittest tests.test_firmware_image -v
 ```
 
@@ -309,6 +364,12 @@ python3 -m unittest tests.test_firmware_image -v
   the image exactly like `scp.mk`, and requires byte-identical output and
   successful GUI parsing.
 - `test_ui_param_coverage` fails if a new HTML control has no executable case.
+- `test_frequency_plan` validates supported points, presets, Periods conversion,
+  PLL/rate-map/ratio constraints and `min-dram-tck`.
+- `test_web_browser_api` validates static GitHub Pages build/API/docs copy;
+  use headless Firefox/Pyodide smoke against built `_site/` for full UI flows
+  (frequency dropdowns, ps/MT/s toggle, JSON load warnings, generate, analyze,
+  replace download).
 - `test_timing_parse_compare` compares every `timing_param` field against an
   independent ctypes parser.
 - `test_c_python_parity` covers the topology/capacity matrix (1ch/2ch,
@@ -342,8 +403,15 @@ python3 tools/refresh_golden_refs.py
   `freq_level`, `lp5_freq_set`, `chip`, and full per-entry density arrays.
 - Timing-only 4 KiB images (zero config area) must parse entries and report
   `orbit.available = false` instead of failing.
-- Regenerate via `python3 gui.py` on port 5010; force-refresh the browser after
-  template changes.
+- Customer UI must show fixed MT/s/Gbps dropdowns/derived Periods and keep
+  internal/JSON/API values canonical ps; unsupported loaded values must warn and
+  require re-selection, not silently rewrite.
+- `Load / Analyze Image...` and `Replace Timing...` must auto-detect SoC FIP/
+  FWU_FIP/FWPK vs GPU flash by content; report GPU layout/offset and verify
+  bytes outside target are unchanged.
+- Regenerate via `python3 gui.py` on port 5010; static site via
+  `python3 deploy/build_pages.py --output _site`; force-refresh the browser after
+  template changes. Public deployment details: `docs/web-deployment.md`.
 
 ## Common failure modes
 
@@ -367,6 +435,13 @@ python3 tools/refresh_golden_refs.py
   `arise2-soc-ddr-layout`).
 - Committing `.coverage`, generated `ddr_config.h`, or override JSON
   (they are gitignored).
+- Adding a supported frequency only to `freq_plan.py`/GUI without updating SCP
+  PLL/rate-map/SwInfo (or vice versa); keep all support lists synchronized.
+- Saving MT/s threshold values into JSON/API/generator payloads (must convert
+  back to ps).
+- Using filename/fixed offset to decide SoC vs GPU; detection must be
+  content-based and raw timing input must never be accepted for replacement.
+- Forgetting to copy new customer docs into static Pages build (`_site/docs/`).
 
 ## Commit / push
 

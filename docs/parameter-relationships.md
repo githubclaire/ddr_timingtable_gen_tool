@@ -215,16 +215,26 @@ else:
 - **单一主频来源**：`dram_t_ck`（orbit 主频/启动频率）与 `dfs_lvl_t_ck[]`、
   `timingtable_size` 联动。`Freq Level` 预设决定 `dram_t_ck`、DFS 默认值和
   有效点数；GUI 修改 `Freq Level` 时会同时应用整套 Frequency Plan：
-  `Main tCK (dram-tck)`、`DFS Levels` 和 `Periods` preset 一起更新。
-- **GUI 固定点下拉（2026-12-31）**：`Main tCK` 与 `DFS Levels 0..2` 改为只列出
-  当前 DRAM 支持频点的 `<select>`（DFS 只允许 0 或严格慢于 Main/前一个 DFS 的支持点，
-  选 0 自动清零/禁用后续槽）；`Periods` 由 Main+DFS 自动派生只读显示，不再手工填写；
-  手工改变选择后状态标记为 `Custom (supported points)`。`min-dram-tck`、
-  `wck-1to4-upto` 与额外未使用 Period 调试行保留在折叠的
-  **Advanced / Debug Frequency Options**。加载旧 JSON/二进制含不支持值或 Periods
-  与派生不一致时会保留原值并警告，要求重新选择后才能生成（不静默改写）。
-- **GUI 的 `Main tCK (dram-tck)`** 现在真正对应 orbit `dram_t_ck`：GUI 通过
-  JSON override 的 `dram_t_ck`（以及 Python 路径的 `--dram-tck`）写入结构体；
+  `Main Frequency (dram-tck)`、`DFS Levels` 和 `Periods preset` 一起更新。
+- **GUI 固定点下拉与 MT/s 显示（2026-12-31）**：`Main Frequency` 与
+  `DFS Levels 0..2` 是只列出当前 DRAM 支持频点的 `<select>`（DFS 只允许 0 或
+  严格慢于 Main/前一个 DFS 的支持点，选 0 自动清零/禁用后续槽）；界面以
+  **MT/s / Gbps** 为主显示，并在选项标签中附内部 tCK/tWCK ps 参考。
+  `Periods / Data Rates` 由 Main+DFS 自动派生只读显示（MT/s/Gbps 为主，小字显示
+  LP5 tWCK / LP4 tCK ps 和 LP5 内部 tCK/ratio），不再手工填写。手工改变选择后状态
+  标记为 `Custom (supported points)`。`min-dram-tck`、`wck-1to4-upto` 与额外未使用
+  Period 调试行保留在折叠的 **Advanced / Debug Frequency Options**。加载旧 JSON/
+  二进制含不支持值或 Periods 与派生不一致时会保留原值并警告，要求重新选择后才能
+  生成（不静默改写）。客户操作与换算详见
+  [customer-frequency-plan-guide.md](customer-frequency-plan-guide.md)。
+- **单位换算**：界面 `Main Frequency`/`DFS`/`Periods` 的 MT/s 使用软件 rate-map
+  标称值（或 `MT/s = 2,000,000 / period_ps` 近似）；Timing Thresholds 单位切换为
+  `ps ↔ MT/s`，公式 `MT/s = 2,000,000 / period_ps`、`Gbps = MT/s / 1000`
+  （period 对 LP5 是 tWCK、对 LP4 是 tCK；LP5 内部 tCK 与 WCK ratio 自动处理）。
+  JSON/API/生成器参数始终以 **ps** 为规范单位；GUI 保存 JSON 或发送生成请求前
+  会将 MT/s 显示值转回 ps。
+- **GUI 的 `Main Frequency (dram-tck)`** 对应 orbit `dram_t_ck`（UI 提交内部 tCK ps）：
+  GUI 通过 JSON override 的 `dram_t_ck`（以及 Python 路径的 `--dram-tck`）写入结构体；
   `--dram-tck` 与 `Freq Level` 预设主频不同时必须走 `--orbit-config-use-python`
   （C `gen_ddr_config` 只支持预设）。`--min-dram-tck` 约束每个输入 period
   （`period >= min-dram-tck`），不再是无效果的展示字段。
@@ -260,8 +270,8 @@ else:
 #### 3.5 直接回答：谁能控制最高速率、Freq Level 影响什么、DVFS 能否自由选
 
 - **最高速率（主频）**：由 orbit `dram_t_ck` 决定（值越小频率越高，所有 DFS 必须比它慢）。
-  当前只有一个权威来源：`Freq Level` 预设（可被 `--dram-tck`/GUI `Main tCK` 显式覆盖，
-  覆盖值必须仍在支持的 PLL/rate-map 点内）。`min-dram-tck` 只是上限约束（防止 Periods
+  当前只有一个权威来源：`Freq Level` 预设（可被 `--dram-tck`/GUI `Main Frequency`
+  显式覆盖，覆盖值必须仍在支持的 PLL/rate-map 点内）。`min-dram-tck` 只是上限约束（防止 Periods
   超过 max operating frequency），不直接写 orbit；它也不是独立主频开关。
 - **Freq Level 对 Frequency Plan 的影响**：预设会同时决定主频、DFS 默认档位、有效档位数
   （`timingtable_size`）以及对应的 `Periods` 输入（LP5 换算为 tWCK）；更改后必须让
@@ -312,9 +322,9 @@ else:
 
 | GUI 参数 | CLI / JSON | 影响 | 约束 |
 |---|---|---|---|
-| Main tCK (`dram-tck`) | CLI `--dram-tck` / JSON `dram_t_ck` | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
-| Periods (tCK/tWCK) | 位置参数 `periods`（GUI 自动派生只读；Advanced 可加调试用额外行） | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
-| DFS Levels 0..2 | JSON `dfs_lvl_t_ck[]` | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
+| Main Frequency（界面 MT/s/Gbps；内部 tCK `dram-tck`） | CLI `--dram-tck`（ps）/ JSON `dram_t_ck`（ps） | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
+| Periods / Data Rates（界面 MT/s/Gbps；内部 tCK/tWCK） | 位置参数 `periods`（ps；GUI 自动派生只读；Advanced 可加调试用额外行） | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
+| DFS Levels 0..2（界面 MT/s/Gbps；内部 tCK） | JSON `dfs_lvl_t_ck[]`（ps） | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
 
 #### Periods 与 Feature 阈值的关系（逐 period 判定）
 

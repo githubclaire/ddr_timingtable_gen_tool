@@ -105,3 +105,9 @@ LP5 binary stores internal `t_ck = tWCK * wck_ratio`. The GUI uses tWCK units. A
 ### Wire-Length Unit
 
 Wire-length is in cm (centimeter), not ps/MT/s. It must never be affected by the timing unit toggle. The unit label has `data-fixed-unit="cm"` to prevent accidental conversion.
+
+### Customer Frequency Plan / Firmware Replacement Docs
+
+- Keep `freq_plan.py` supported points, GUI `SUPPORTED_FREQ_POINTS`, SCP `pll_lookup_table` / `ddr_t_ck_rate_map`, and `docs/customer-frequency-plan-guide.md` consistent. Only fixed supported points are accepted; unsupported values in loaded JSON/binary must warn and require re-selection, never silently rewrite.
+- UI Main/DFS/Periods show MT/s / Gbps with internal tCK/tWCK ps reference; threshold unit toggle is `ps ↔ MT/s` (`MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000`). JSON/API/generator payloads are canonical ps.
+- Firmware replacement auto-detects FIP/FWU_FIP/FWPK/GPU flash by content (no filename or SoC/GPU selector). Current customer guide: `docs/firmware-timing-replace-guide.md`; web deployment/static mode: `docs/web-deployment.md`.

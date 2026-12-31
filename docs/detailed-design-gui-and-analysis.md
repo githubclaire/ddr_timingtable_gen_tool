@@ -1,162 +1,258 @@
-# Detailed Design: GUI and Binary Analysis
+# Detailed Design: GUI, Static Web and Binary Analysis
 
 ## 1. Scope
 
-This document covers the local web interface and the reverse parser used to inspect generated binaries.
+This document covers the browser UI, local/public server API, static
+GitHub Pages mode, and reverse analysis / firmware replacement flows.
 
 Primary files:
 
 - `gui.py`
+- `web_browser_api.py`
+- `web/browser_bridge.js`
+- `deploy/build_pages.py`
 - `templates/gui.html`
+- `firmware_image.py`
+- `ddr_image_tool.py`
+- `freq_plan.py`
 
 ## 2. Backend Design
 
 The backend deliberately uses only the Python standard library:
 
-- `http.server`
-- `socketserver`
+- `http.server` / `socketserver`
 - `subprocess`
-- `json`
-- `struct`
+- `json`, `struct`, `base64`, `tempfile`
 
-There is no framework dependency such as Flask.
+There is no mandatory web framework such as Flask.
 
-`ReuseAddrTCPServer` enables local development restarts on port `5000`.
+### 2.1 Local / Server Mode (`gui.py`)
+
+`gui.py` serves the single-page UI and provides both legacy path APIs and
+browser-safe upload/download APIs. The public deployment uses
+`DDR_GUI_PUBLIC=1`, which disables filesystem path browsing and returns HTTP
+403 for legacy path endpoints.
+
+### 2.2 Static Mode (`web_browser_api.py` + `web/browser_bridge.js`)
+
+`deploy/build_pages.py` builds a self-contained `_site/`:
+
+```text
+_site/
+├── index.html
+├── browser-bridge.js
+├── py/                  # root Python modules + gen_timing_params + manifest
+├── docs/                # customer guides
+└── vendor/pyodide/      # pinned Pyodide 0.26.4 assets
+```
+
+Inside the browser, `browser-bridge.js` intercepts `/api/*`, `/preview-cmd`
+and `/api/config` requests and dispatches them to `web_browser_api.py` running
+inside Pyodide. Generation uses the Python orbit-config path
+(`--orbit-config-use-python`); analysis/replacement uses pure Python
+`gui.analyze_binary_data` + `firmware_image.py`. Uploaded files stay in browser
+memory; results are downloaded via Blob URLs. No runtime third-party CDN is
+used (Pyodide assets are same-origin under `vendor/pyodide/`).
 
 ## 3. HTTP Endpoints
 
+### 3.1 Browser-Safe Endpoints (Available in Public and Static Modes)
+
 | Endpoint | Method | Role |
 | --- | --- | --- |
-| `/` | `GET` | Serves the single-page HTML UI from `templates/gui.html`. |
-| `/generate` | `POST` | Converts form JSON into CLI args, invokes `gen_timing_params`, and reports success/failure. |
-| `/analyze` | `POST` | Reads a binary, infers its format, parses timing/orbit fields, and returns JSON. |
+| `/` | GET | Serves the single-page HTML UI from `templates/gui.html`. |
+| `/healthz` | GET | Health check JSON (local/public service). |
+| `/api/config` | GET | Runtime config: public/static mode, limits, version. |
+| `/preview-cmd` | POST | Returns the CLI command preview for current form values. |
+| `/api/generate` | POST | Validates frequency plan/fields, generates 4 KiB timing table in an isolated temp workdir, returns base64 + metadata. |
+| `/api/analyze-upload` | POST | Base64 upload; detects raw/FWPK/FIP/FWU_FIP/GPU flash, parses timing entries + orbit config, returns JSON. |
+| `/api/replace-upload` | POST | Base64 input firmware + new timing table; validates and returns replacement report + output base64. |
+| `/docs/*.md` | GET | Serves customer guides (`customer-frequency-plan-guide.md`, `firmware-timing-replace-guide.md`). |
+
+### 3.2 Legacy Local-Only Endpoints
+
+Available only when the server is not in public mode; return HTTP 403 under
+`DDR_GUI_PUBLIC=1`:
+
+| Endpoint | Method | Role |
+| --- | --- | --- |
+| `/generate` | POST | Legacy local generate endpoint. |
+| `/analyze` | POST | Reads a server-side file path and parses it. |
+| `/replace-timing` | POST | Legacy path-based replacement endpoint. |
+| `/browse`, `/save-json`, `/load-json-path` | POST | Server-side filesystem dialogs/helpers. |
+
+Public mode route allowlist/403 behavior is covered by `tests/test_gui_server.py`.
 
 ## 4. Frontend Design
 
-`templates/gui.html` is a single-file UI that combines:
+`templates/gui.html` is a single-file UI that combines layout/styling, form
+controls, client-side validation, unit conversion, JSON save/load, analysis
+inspector and replacement modal.
 
-- layout and styling
-- form controls for both timing and orbit-config settings
-- client-side validation
-- unit conversion between ps and MHz
-- JSON save/load helpers
-- binary analysis modal
+Main sections/cards:
 
-The UI is organized by collapsible sections:
+- DRAM type override and Basic / Pipe / Timing Thresholds
+- Frequency Plan (fixed-point dropdowns and derived Periods / Data Rates)
+- Advanced / Debug Frequency Options (collapsed by default)
+- Memory Topology (Freq Level presets, density, ranks, channels, capacity)
+- LPDDR4 / LPDDR5 options, training and power-management options
+- `Load / Analyze Image...` and `Replace Timing in Firmware...` actions
+- Inspector tab with source metadata, timing entries and orbit fields
 
-- basic parameters
-- pipe configuration
-- timing features
-- LPDDR4 options
-- LPDDR5 options
-- orbit-config options
-- training and power-management options
+### 4.1 Units and Conversion
+
+- **Main Frequency** and **DFS Levels** are constrained `<select>` dropdowns
+  showing fixed supported points in **MT/s (Gbps)** plus internal tCK/tWCK ps
+  reference in the option label.
+- **Periods / Data Rates** is auto-derived read-only from Main + active DFS
+  (plus optional debug-only extra rows); it displays MT/s/Gbps prominently and
+  LP5 `tWCK → tCK (ratio)` / LP4 `tCK` ps in small text.
+- Timing Thresholds has a `ps ↔ MT/s` radio toggle. The conversion formula is
+  `MT/s = 2,000,000 / period_ps`, `Gbps = MT/s / 1000` (period is LP5 tWCK or
+  LP4 tCK; LP5 WCK ratio/internal tCK are handled by the tool).
+  - In ps mode, each editable threshold field shows a dual readout in MT/s/Gbps.
+  - In MT/s mode, fields and unit labels switch to MT/s and show the ps readout.
+  - Fixed dropdowns and auto-derived Periods always keep ps values internally.
+- JSON/API/generator payloads are always canonical **ps**:
+  `convertTimingParamsToPs()` converts MT/s threshold fields before saving JSON
+  or POSTing generation requests; `timing-unit` is not stored in JSON.
+- Frequency selection cannot be arbitrary: `freq_plan.py` and the matching
+  frontend validation enforce supported points, exact Periods conversion,
+  Main/DFS ordering/continuity/uniqueness and maximum 4 active points.
+  Unsupported/inconsistent loaded JSON/binary values keep their original values,
+  display warnings and require re-selection before generation.
+
+### 4.2 Analyze and Replace UI
+
+- `Load / Analyze Image...` reads the selected file as base64/binary, calls
+  `/api/analyze-upload`, fills form fields, renders source info and displays
+  timing entries (heading shows MT/s/Gbps and t_ck) and orbit fields.
+- `Replace Timing in Firmware...` opens a modal with firmware input, new timing
+  table input, optional target table (`Auto / default`, `lpddr4`, `lpddr5`),
+  output filename, diagnostic `allow_incompatible` and `force` checkboxes.
+- The modal displays detection summary/warnings/errors from the replacement
+  report and downloads the resulting firmware via browser Blob (input file is
+  never overwritten).
+- The modal links to `docs/firmware-timing-replace-guide.md`; the Frequency
+  Plan card links to `docs/customer-frequency-plan-guide.md`.
 
 ## 5. Generate Flow
 
 ### 5.1 Frontend
 
-The frontend `generate()` function:
+`generate()`:
 
-1. validates the form
-2. validates timing ranges
-3. collects form fields and checkbox states
-4. flattens dynamic period inputs into a space-separated `periods` string
-5. converts MHz values back to ps when needed
-6. POSTs the JSON payload to `/generate`
+1. validates required fields and `validateTimingRanges()`
+2. validates the fixed-point frequency plan (mirrors `freq_plan.py`, rejects
+   loaded values still needing re-selection)
+3. collects form fields/checkboxes and auto-derived Periods
+4. converts MT/s threshold inputs back to canonical ps via
+   `convertTimingParamsToPs()`
+5. POSTs JSON to `/api/generate` and shows generated table in Inspector/download
+6. also requests `/preview-cmd` to display the equivalent CLI command
 
 ### 5.2 Backend
 
-`DDRHandler.do_POST()` handles `/generate` by:
+`build_generate_cmd()` / `web_browser_api.py`:
 
-1. reading the JSON request body
-2. building a `gen_timing_params` command line
-3. mapping frontend fields into CLI arguments
-4. writing `orbit_config_override.json`
-5. adding `--orbit-config-json` and `--orbit-config-use-python`
-6. invoking the CLI with `subprocess.run(...)`
-7. returning a JSON result with a human-readable message
+1. parses and validates frequency parameters (`freq_plan.py`)
+2. writes `orbit_config_override.json` in an isolated temporary directory
+3. builds a `gen_timing_params` argument list with
+   `--orbit-config-json` + `--orbit-config-use-python`
+4. runs generation (subprocess in server mode; direct Python call/CLI-equivalent
+   in Pyodide static mode)
+5. returns JSON with base64 timing table, size, MD5 and message/log
 
-### 5.3 Backend Design Choice
-
-The GUI does not directly call the low-level generator classes.
-
-Instead it reuses the CLI as the integration boundary. That keeps the browser flow close to the command-line flow, but it also means the GUI inherits every CLI behavior and mismatch.
+The GUI reuses the CLI as the integration boundary, keeping browser and CLI
+behavior aligned while avoiding duplicated timing math.
 
 ## 6. Analyze Flow
 
-### 6.1 Binary Type Inference
+### 6.1 Content Detection
 
-`analyze_binary_file()` first reads the whole file and infers:
+`firmware_image.load_timing_source()` detects input by content, never by
+filename/extension:
 
-- LPDDR4 vs LPDDR5
-- single-channel vs dual-channel
-
-It mainly uses:
-
-- file size thresholds
-- selected base-address slots as a secondary signal
+1. `DDRT` magic → unsupported error
+2. FIP magic `0xAA640001` → parse TOC:
+   - locate exactly one `UUID_MEM_TIMING_BINARY` (`scp-timing`) entry
+   - classify as `fwu_fip` when FWU-specific UUIDs exist, else `fip`
+   - nested payload may be FWPK (`lpddr4`/`lpddr5` table selection) or raw
+3. FWPK magic `0x4657504B` → standalone multi-table container
+4. `_probe_gpu_flash()` → checks `0x7000` (`gpu_ramfw`) then `0x12000`
+   (`gpu_onestage`) 4 KiB slot; requires non-zero block, successful
+   `gui.analyze_timing_data()`, `orbit_available=true` and at least one timing
+   entry; checks runtime parser markers for warning status
+5. Otherwise raw timing table if at least 32 bytes
 
 ### 6.2 Timing Entry Parsing
 
 `parse_timing_entries(data, dram_type)`:
 
-- chooses entry size by DRAM type
-- reads the selected density from the orbit-config region
-- selects the density-indexed values from the density arrays
-- scans entries and filters out invalid ones
-- returns:
-  - parsed per-entry timing fields
-  - density-dependent values for the selected density
-  - the detected density
+- selects entry size (`0x128` LP4 / `0x15C` LP5)
+- reads selected density from orbit config when available
+- selects density-indexed values from each entry's own density arrays
+- scans entries and filters invalid ones
+- returns per-entry timing fields, density-dependent values, density and
+  display period (LP5 binary stores internal tCK; GUI shows tWCK after
+  dividing by `wck_ratio`)
 
 ### 6.3 Orbit-Config Parsing
 
-`analyze_binary_file()` also reads orbit-config fields using hardcoded offsets.
-
-It builds grouped JSON sections:
+`analyze_binary_file()` / `analyze_binary_data()` also parse the orbit prefix
+using offsets derived from the DRAM type/channel layout and build grouped JSON
+sections:
 
 - `basic`
 - `pipe`
 - `timing`
 - `timing_entries`
-- `orbit`
+- `orbit` (including `available`, `freq_level`, `lp5_freq_set`, `chip`, etc.)
 
-Not every original generation parameter can be recovered from the binary, so the response includes a `non_parseable_fields` list.
+Not every original generation parameter is recoverable from the binary, so the
+response includes a `non_parseable_fields` list. DRAM type/channel inference
+uses orbit content rather than file size.
 
-## 7. Data Returned to the UI
+## 7. Replacement Flow
 
-The frontend uses the analysis JSON in two ways:
+`firmware_image.replace_timing_in_bytes()`:
 
-1. to populate the analysis modal for inspection
-2. to refill the form for an edit-and-regenerate workflow
+1. detects/loads source firmware via `load_timing_source()` (raw timing table
+   is rejected as replacement input)
+2. requires exact target slot size (GPU always 4096 bytes)
+3. runs compatibility checks (`validate_timing_compatibility`):
+   - reject DRAM type/channel mismatch and invalid runtime topology
+   - allow same-type/channel runtime capacity/OMC/region/rank/density changes
+     as warned changes requiring board validation
+   - report field changes; `allow_incompatible` is diagnostic only
+4. writes only the target range into a copy and byte-diffs input/output to
+   prove zero changes outside target (handles truncated ranges with full scan)
+5. re-parses output to confirm target equals new table and size is unchanged
+6. returns report with `container_kind` (`fip`/`fwu_fip`/`fwpk_container`/
+   `gpu_flash`), GPU layout/timing offset, hashes, changed ranges and warnings
 
-The returned payload is not a raw dump of binary fields. It is already grouped into UI-centric sections.
+See `docs/firmware-timing-replace-guide.md` for customer-facing field/error
+documentation.
 
-## 8. UI-Specific Helpers
+## 8. Design Characteristics
 
-The frontend contains custom logic for:
+### 8.1 Strengths
 
-- dynamic add/remove period inputs
-- DRAM-family-specific field visibility
-- unit label updates
-- binary file analysis trigger
-- JSON import/export
-- conditional display for options like periodic training, temp sensing, and rank interleaving
+- Very small dependency footprint; works locally, on a server, or fully static
+  on GitHub Pages via Pyodide
+- UI stays close to actual CLI behavior and uses one frequency-plan validator
+- Firmware analysis/replacement shares the same backend between local server,
+  static mode and CLI
+- Reverse analysis is built into the same tool, useful for bring-up/debugging
 
-## 9. Design Characteristics
+### 8.2 Current Constraints
 
-### 9.1 Strengths
-
-- very small dependency footprint
-- easy local usage
-- the UI stays close to the actual CLI behavior
-- reverse analysis is built into the same tool, which is useful for firmware bring-up and debugging
-
-### 9.2 Current Constraints
-
-- generation is mediated through shelling out to the CLI, not through a shared service layer
-- binary parsing duplicates layout knowledge already present in the `ctypes` schema
-- some fields are reconstructed heuristically rather than read from a typed schema
-- analyzer output intentionally mixes parsed values and defaults because the binary does not preserve every original form input
-
+- Legacy server generation shells out to `gen_timing_params`; static mode uses
+  the Python-only orbit path directly
+- Binary parsing still duplicates some layout knowledge and reconstructs some
+  fields heuristically
+- Some original form inputs cannot be recovered from a binary, so analyzer
+  output mixes parsed values and defaults
+- Replacement compatibility checks cover DRAM/channel/topology but are not a
+  full replacement for complete timing/JEDEC/frequency-plan semantic
+  validation on the firmware side

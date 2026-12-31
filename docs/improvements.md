@@ -1,5 +1,7 @@
 # Improvement Plan
 
+> 历史规划文档（保留作参考）；部分条目已在后续迭代中处理（例如临时目录生成、GUI/Web 上传与静态 Pages、频率计划和替换流程），当前实现以 `docs/README.md` 列出的最新文档为准。
+
 ## 1. Summary
 
 The codebase already contains strong domain knowledge and a good amount of compatibility testing. The main problem is not missing functionality. The main problem is duplicated knowledge:

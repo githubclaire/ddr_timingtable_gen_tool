@@ -1,4 +1,4 @@
-# 客户频率修改参考：Main tCK / Periods / DFS Levels
+# 客户频率修改参考：Main Frequency (MT/s/Gbps) / Periods / DFS Levels
 
 > 适用范围：使用 DDR Timing Table Generator（Web GUI / GitHub Pages 静态页面 / CLI / JSON / API）生成或修改 Arise2 DDR timing table 的客户。
 >
@@ -17,7 +17,7 @@
 
 关键规则：
 
-1. **最高速率只看 `Main tCK`（orbit `dram_t_ck`）**；`Freq Level` 是主频/DFS 的预设选择器，不是独立运行期字段。
+1. **最高速率只看 `Main Frequency`（界面以 MT/s/Gbps 显示，对应 orbit 内部 `dram_t_ck`）**；`Freq Level` 是主频/DFS 的预设选择器，不是独立运行期字段。
 2. **修改 `Freq Level` 会整套重置 Main / DFS / Periods 预设**；需要自定义频率时，先选好 Freq Level，再手工修改 Main / DFS / Periods。
 3. 手工修改三者后不会自动互相改写，必须自行保持一致；点击 **Generate Binary** 时工具会强制校验，不一致会拒绝生成并提示原因。
 4. **不能任意填写频率**：当前预编译固件只支持第 2 节列出的有限频点；其他频率会被工具拒绝，需要固件侧扩展 PLL/rate-map 或启用 PLL solver 后才能支持。
@@ -63,7 +63,7 @@
 
 ### 3.1 LPDDR5
 
-| Freq Level | 主频档位 | Main tCK | DFS Levels | 有效点数 | Periods 预设（tWCK） |
+| Freq Level | 主频档位 | 主频内部 tCK (ps) | DFS Levels | 有效点数 | Periods 预设（tWCK） |
 |---:|---:|---:|---|---:|---|
 | 0 | 6400 | 1256 | 1672, 2512, 5000 | 4 | 314, 418, 628, 2500 |
 | 1 | 6000 | 1332 | 1672, 2512, 5000 | 4 | 333, 418, 628, 2500 |
@@ -73,7 +73,7 @@
 
 ### 3.2 LPDDR4
 
-| Freq Level | 主频档位 | Main tCK | DFS Levels | 有效点数 | Periods 预设（内部 tCK） |
+| Freq Level | 主频档位 | 主频内部 tCK (ps) | DFS Levels | 有效点数 | Periods 预设（内部 tCK） |
 |---:|---:|---:|---|---:|---|
 | 0 / 1 | 4246 | 471 | 938, 1631, 2500 | 4 | 471, 938, 1631, 2500 |
 | 2 | 2133 | 938 | 1631, 2500 | 3 | 938, 1631, 2500 |
@@ -287,12 +287,14 @@ Web 界面字段与命令行/JSON 字段对应关系：
 
 | Web 界面 | CLI / JSON | 说明 |
 |---|---|---|
-| `Main tCK (dram-tck)` | CLI `--dram-tck`；JSON `dram_t_ck` | 覆盖 orbit 主频；与 Freq Level 预设不同值需 `--orbit-config-use-python`（GUI/Web 默认使用 Python 路径） |
+| `Main Frequency (dram-tck)` | CLI `--dram-tck`（ps）；JSON `dram_t_ck`（ps） | 界面显示 MT/s/Gbps，提交内部 tCK；覆盖 orbit 主频；与 Freq Level 预设不同值需 `--orbit-config-use-python`（GUI/Web 默认使用 Python 路径） |
 | `Periods` | 位置参数 `periods`（空格分隔整数） | LP5 是 tWCK，LP4 是内部 tCK |
 | `DFS Levels 0..2` | JSON `dfs_lvl_t_ck: [d0, d1, d2]` | 内部 tCK；未用槽 0；有效项连续；`timingtable_size` 自动推导 |
 | `Freq Level` | `--orbit-freq-level {0..4}` | 预设选择器；显式传参时工具执行频率联动校验 |
 | `wck-1to4-upto` | `--wck-1to4-upto` | LP5 WCK 4:1/2:1 换算阈值；默认 630 |
 | `min-dram-tck` | `--min-dram-tck` | 每个 period 必须大于等于该值 |
+
+> 单位约定：界面阈值字段可在 `ps` 和 `MT/s` 之间切换（`MT/s = 2,000,000 / period_ps`，`Gbps = MT/s / 1000`）；保存的 JSON、发送到 `/api/generate` 的参数以及 CLI 仍统一使用 **ps**（`dram_t_ck`/`dfs_lvl_t_ck[]` 为内部 tCK ps，`periods` 为 LP5 tWCK / LP4 tCK ps）。加载旧 JSON/二进制时不会静默改写不支持的频率选择。
 
 JSON 覆盖示例（`override.json`，配合 `--orbit-config-use-python --orbit-config-json override.json`）：
 

@@ -1,10 +1,11 @@
 # 固件镜像（FIP / FWU_FIP）Timing Table 解析与替换工具方案
 
 > 状态：已实现并完成工具生成 FIP/FWU_FIP 的实板验证（2026-12-29）：`firmware_image.py`、`ddr_image_tool.py`、GUI Load/Replace 集成与 `tests/test_firmware_image.py`；安全启动/签名镜像仍需外部签名流程（未做签名设备板测）。
+> 2026-12-31 更新：工具已支持按内容自动探测 GPU mode 完整 flash（`0x7000` 常规 / `0x12000` onestage 的 4 KiB timing 槽，基于 `_probe_gpu_flash` 解析验证），并支持浏览器内静态 Pyodide 上传/替换。面向客户的识别顺序、报告字段、错误处理和边界说明见 [firmware-timing-replace-guide.md](firmware-timing-replace-guide.md)。
 > 更新（2026-12-30）：运行时容量/1ch OMC 支持完成后，替换兼容性已改为“同 DRAM 类型/channel 下允许 runtime `omc_channel`/region/容量变化并给出 `runtime topology change ...; board validation required` 警告；拒绝类型/channel 不一致及新表自身非法拓扑/超 32GB”；旧文中“默认硬拒绝 omc_channel/region 变化”的条目已过时，见第 5.3 节更新与 [runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)。
 > 适用仓库：`ddr_timingtable_gen_tool`
 > 记录日期：2026-12-29
-> 相关文档：[customer-customization-plan.md](customer-customization-plan.md)、[timing-table-variables-and-examples.md](timing-table-variables-and-examples.md)、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
+> 相关文档：[firmware-timing-replace-guide.md](firmware-timing-replace-guide.md)（客户替换指南）、[customer-frequency-plan-guide.md](customer-frequency-plan-guide.md)、[customer-customization-plan.md](customer-customization-plan.md)、[timing-table-variables-and-examples.md](timing-table-variables-and-examples.md)、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)、[parameter-relationships.md](parameter-relationships.md)、[detailed-design-gui-and-analysis.md](detailed-design-gui-and-analysis.md)
 
 ## 1. 背景与目标
 

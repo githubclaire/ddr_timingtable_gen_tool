@@ -16,9 +16,10 @@
   - 只替换 4 KiB timing 表，并逐字节校验其余 ROM / 签名 RAM / 其它 payload 不变；结果在浏览器下载，不原地覆盖输入。
   - 界面可选手动目标表（auto/lpddr4/lpddr5）、输出文件名、诊断用 `allow_incompatible`、以及无变化时强制输出；错误/警告/报告直接显示在弹窗中。
 
-> 说明：此前 GitHub 仓库的旧 `gh-pages` 分支只发布了旧版静态 HTML（旧按钮与 `/analyze`、`/generate`
-> 等路径 API），且 GitHub Pages 当时未启用，所以从 GitHub 网址看不到 SoC/GPU 替换界面。
-> 新版本会把完整 UI + 浏览器端后端一起发布，替换功能在静态页面同样可用。
+> 说明：GitHub Pages 已启用并验证（2026-12-31）；公开地址为
+> `https://githubclaire.github.io/ddr_timingtable_gen_tool/`。历史上旧 `gh-pages` 只发布过
+> 旧版静态 HTML（旧 `/analyze`、`/generate` 路径 API），现在由 Actions 发布完整 UI + 浏览器端
+> 后端 + `docs/` 客户文档，SoC/GPU 替换、MT/s/Gbps 频率界面和离线生成在静态页面同样可用。
 
 ## 1. GitHub Pages 纯浏览器部署（方案 1，推荐公网固定网址）
 
@@ -31,8 +32,14 @@ _site/
 ├── index.html              # templates/gui.html + 注入 DDR_STATIC_MODE 和 browser-bridge.js
 ├── browser-bridge.js       # 拦截 /api/* 与 /preview-cmd，改为调用浏览器内 Python
 ├── py/                     # 根目录 Python 模块 + gen_timing_params + manifest.json
+├── docs/                   # 客户频率修改指南 + SoC/GPU 固件替换指南（markdown）
 └── vendor/pyodide/         # 固定版本 Pyodide 0.26.4（来自 jsDelivr，构建时校验 sha256）
 ```
+
+站点内的客户文档入口：
+
+- `/docs/customer-frequency-plan-guide.md`
+- `/docs/firmware-timing-replace-guide.md`
 
 浏览器打开页面后：
 
@@ -47,7 +54,7 @@ _site/
 
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
-python3 -m unittest tests.test_web_browser_api tests.test_gui_server tests.test_gui_validation -v
+python3 -m unittest tests.test_web_browser_api tests.test_gui_server tests.test_gui_validation tests.test_frequency_plan tests.test_firmware_image -v
 python3 deploy/build_pages.py --output _site
 # 可选：复用本地已下载的 Pyodide 0.26.4 资源目录，避免重复联网
 python3 deploy/build_pages.py --output _site --pyodide-dir /tmp/opencode/pyodide-test --no-download
@@ -68,17 +75,21 @@ sha256；CI 中不需要提前缓存。`--no-download` 用于离线构建。
 2. 运行 `python3 deploy/build_pages.py --output _site`；
 3. 用 `peaceiris/actions-gh-pages` 强制把 `_site` 发布到 `gh-pages` 分支。
 
-**首次启用（仓库管理员一次性操作）**：当前仓库 Pages 尚未启用（直接访问返回 404）。打开
-`https://github.com/githubclaire/ddr_timingtable_gen_tool/settings/pages`，在
-**Build and deployment → Source** 选择 **Deploy from a branch**，Branch 选择
-`gh-pages` / `/ (root)`，保存。启用后固定网址为：
+**启用状态（2026-12-31 已验证）**：GitHub Pages 已启用，`Deploy GUI to GitHub Pages` 与
+`pages build and deployment` 均成功；固定网址为：
 
 ```text
 https://githubclaire.github.io/ddr_timingtable_gen_tool/
 ```
 
-以后每次更新代码并 push 到 `master`，GitHub Actions 自动构建发布（通常 1~2 分钟），
-客户刷新同一网址即可用新版本，**无需客户手动安装/更新**；浏览器端页面和 `py/` 资源随发布更新。
+如果重建/迁移仓库，管理员需在
+`https://github.com/githubclaire/ddr_timingtable_gen_tool/settings/pages` 的
+**Build and deployment → Source** 选择 **Deploy from a branch**，Branch 选择
+`gh-pages` / `/ (root)`。
+
+以后每次更新代码/文档并 push 到 `master`，GitHub Actions 自动构建发布（通常 1~2 分钟；
+GitHub Pages CDN 可能还有约 `max-age=600` 缓存，必要时强刷或等几分钟），客户刷新同一网址即可用
+新版本，**无需客户手动安装/更新**；浏览器端页面、`py/` 资源与 `docs/` 客户文档随发布更新。
 
 > 注意：GitHub Pages 是公网托管，仓库当前为 public，代码本身公开；客户文件在浏览器内处理，
 > 不会提交到仓库或上传服务器。若需访问控制/口令，需改用公司服务器或后续在静态页外包一层网关。
@@ -137,6 +148,7 @@ systemctl --user enable --now ddr-timing-web.service ddr-timing-tunnel.service
 - `POST /api/analyze-upload`：上传 raw timing / FWPK / FIP / FWU_FIP / GPU flash 解析
 - `POST /api/generate`：按页面参数在临时工作目录生成 timing table 返回 base64
 - `POST /api/replace-upload`：上传输入固件 + 新 timing table，返回替换后的完整 bin base64 和报告
+- `GET /docs/customer-frequency-plan-guide.md`、`GET /docs/firmware-timing-replace-guide.md`：客户文档
 
 安全限制：
 
