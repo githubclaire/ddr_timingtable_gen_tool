@@ -1203,7 +1203,7 @@
                                 <span class="odt-link-badge" id="odt-dq-link"></span>
                             </div>
                             <div class="field">
-                                <label title="CA ODT impedance code (MR11 OP[6:4], 0..7, RZQ/N; 0=disable; default 2=120Ω). Linked to CA ODT enable in MR ODT Options: only written when CA ODT is enabled.">CA ODT Code <span class="param-name">(odt-ca-code, 0..7)</span></label>
+                                <label title="CA ODT impedance code (MR11 OP[6:4], 0..7, RZQ/N; 0=disable; default 2=120Ω). Linked to CA ODT enable in MR Options: only written when CA ODT is enabled.">CA ODT Code <span class="param-name">(odt-ca-code, 0..7)</span></label>
                                 <input type="number" name="odt-ca-code" value="2" min="0" max="7" step="1" oninput="markOdtOverride('odt-ca-code');">
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-ca-link"></span>
@@ -1236,11 +1236,11 @@
                     </div>
 
                     <!-- ============================================
-                         MR ODT Options (switches and selects)
+                         MR Options (ODT switches + ZQ MR28 mode)
                          ============================================ -->
                     <div class="card" id="odtMrOptionsCard">
                         <div class="card-header" onclick="toggleCard(this)">
-                            <span>MR ODT Options</span>
+                            <span>MR Options</span>
                             <span class="arrow open">&#9654;</span>
                         </div>
                         <div class="card-body two-col">
@@ -1256,7 +1256,7 @@
                                 <label title="0/1. Target-rank DRAM CA receiver ODT enable (orbit_config.ca_odt, MR11 OP[6:4]). When 1, writes MR11 CA_ODT using CA ODT Code (odt-ca-code, default 2=RZQ/2=120Ω); 0 disables. Direct orbit field (not in override mask); linked to CA ODT Code.">CA ODT</label>
                             </div>
                             <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ck" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[3] ODTD_CK (CK ODT termination disable for non-target rank). Direct orbit_config field; SoC chip board type may override at runtime (not in override mask).">OTD CK</label></div>
-                            <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[4] ODTD_CS (CS ODT termination disable for non-target rank). Direct orbit_config field; SoC chip board type may override at runtime (not in override mask).">OTD CS</label></div>
+                            <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[4] ODTD_CS (CS ODT termination disable for non-target rank). Direct orbit_config field; SoC board type may override at runtime. Not CS ODT Code (MR19 OP[7:6]) / CS ODT OP (MR11 OP[7]).">OTD CS</label></div>
                             <div class="field checkbox lp5-field" style="display:none;"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ca" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: 0/1 MR17 OP[5] ODTD_CA (CA ODT termination disable for non-target rank). Direct orbit_config field; SoC chip board type may override at runtime (not in override mask).">OTD CA <span class="param-name">(orbit-otd-ca)</span></label></div>
                             <div class="field checkbox lp4-field">
                                 <label class="toggle-switch"><input type="checkbox" name="odt-lp4-odtd-ca" onchange="markOdtOverride('odt-lp4-odtd-ca'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
@@ -1271,13 +1271,21 @@
                                 <span class="odt-link-badge" id="odt-wck-link"></span>
                             </div>
                             <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 CS ODT/termination code (MR19 OP[7:6], 2-bit 0..3, default 0).">CS ODT Code <span class="param-name">(odt-cs-code, 0..3)</span></label>
+                                <label title="LPDDR5 CS termination/ODT code (MR19 OP[7:6], 2-bit 0..3, default 0). Independent from OTD CS (orbit-otd-cs, MR17 OP[4] non-target rank disable) and CS ODT OP (MR11 OP[7]); no enable coupling.">CS ODT Code <span class="param-name">(odt-cs-code, 0..3)</span></label>
                                 <input type="number" name="odt-cs-code" value="0" min="0" max="3" step="1" oninput="markOdtOverride('odt-cs-code');">
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field checkbox lp5-field" style="display:none;">
                                 <label class="toggle-switch"><input type="checkbox" name="odt-cs-odt-op" onchange="markOdtOverride('odt-cs-odt-op'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
-                                <label title="LPDDR5 MR11 OP[7] CS ODT behavior option (default 1).">CS ODT OP</label>
+                                <label title="LPDDR5 MR11 OP[7] CS ODT behavior option (default 1). Independent from OTD CS (MR17 OP[4]) and CS ODT Code (MR19 OP[7:6]).">CS ODT OP</label>
+                            </div>
+                            <div class="field lp5-field" style="display:none;">
+                                <label title="LPDDR5 MR28 ZQ mode: 1=background ZQ calibration (default), 0=normal ZQ mode. Also selects periodic ZQ type when ZQ Calibration is enabled.">ZQ Background Mode <span class="param-name">(orbit-zq-bg-mode, LP5)</span></label>
+                                <div style="display:flex;align-items:center;gap:8px;">
+                                    <label class="toggle-switch" title="LPDDR5 MR28 background ZQ mode"><input type="checkbox" name="orbit-zq-bg-mode" id="orbit-zq-bg-mode-cb" onchange="updateZqLinkage(); updateConfigSummary();" checked><span class="toggle-slider"></span></label>
+                                    <span style="font-size:12px;color:var(--text-secondary);">MR28 background ZQ</span>
+                                </div>
+                                <span class="odt-link-badge" id="zq-bg-link"></span>
                             </div>
                             <!-- LPDDR4-only ODT controls -->
                             <div class="field checkbox lp4-field">
@@ -1290,7 +1298,7 @@
                             </div>
                             <div class="odt-note">
                                 <span id="odtTypeNote"></span>
-                                WCK enable/code stay paired. <b>CA ODT</b> is a direct orbit field; <b>OTD CA</b> is type-specific (LP5 direct orbit field vs LP4 override-tail bit12), while LP5 <b>OTD CK/CS/CA</b> may be overridden by board type. Direct fields are not changed by <b>Reset</b>; default mask 0 keeps compile-time defaults (GPU LP5: DQ=4, CA=1, CS_OP=0).
+                                WCK enable/code stay paired. <b>CA ODT</b> is a direct orbit field; <b>OTD CA</b> is type-specific (LP5 direct orbit field vs LP4 override-tail bit12), while LP5 <b>OTD CK/CS/CA</b> may be overridden by board type. <b>CS ODT Code</b> (MR19) and <b>CS ODT OP</b> (MR11) are independent of <b>OTD CS</b> (MR17). Direct fields are not changed by <b>Reset</b>; default mask 0 keeps compile-time defaults (GPU LP5: DQ=4, CA=1, CS_OP=0).
                                 <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">ODT / MR reference &rarr;</a>
                             </div>
                         </div>
@@ -1380,10 +1388,9 @@
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="PHY RX offset/duty training (sphy_v9r8_phyrx_offset_training). 1 default; temporary forced 0 on 800M/wck_on DFS tier during all-level training.">PHY Duty Training</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-vref-trn-mode" checked><span class="toggle-slider"></span></label><label title="DRAM DQ Vref training (MR14/15) and trained-value FSP update. When 0, DFS writes static MR14/15 on every switch; on 800M/wck_on tier MR14/15 stays static regardless.">DRAM Vref Training</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: DRAM DCM duty training (MR30). Ignored on LPDDR4; temporary forced 0 on 800M/wck_on tier during all-level training.">DRAM Duty Training</label></div>
-                            <div class="field checkbox lp5-field"><label class="toggle-switch"><input type="checkbox" name="orbit-zq-bg-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 MR28: 1=background ZQ calibration mode (default), 0=normal ZQ mode.">ZQ Background Mode (LP5)</label></div>
                             <div class="status warning" id="trainingGateNotice" style="display:none;grid-column:1/-1;"></div>
                             <div style="grid-column:1/-1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
-                                <strong>Training notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). ODT/MR options live in the two MR ODT cards beside Memory Topology (PHY ODT and codes in MR ODT Codes; enables/switches in MR ODT Options).
+                                <strong>Training notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). MR/ZQ options live in the two MR cards beside Memory Topology (PHY ODT and codes in MR ODT Codes; enables/switches/ZQ mode in MR Options).
                                 <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">Training &amp; MR definitions &rarr;</a>
                             </div>
                         </div>
@@ -1497,7 +1504,7 @@
                                 <span class="field-error-msg"></span>
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="LP5 threshold in ps (0-10000): enable NT-ODT when tWCK &lt;= threshold; timing entry nt_odt=1, MR11 OP[3] NT_ODT_EN=1, MR41 OP[7:5] NT_DQ_ODT uses the NT DQ ODT Code override if set, otherwise 3 (RZQ/3=80Ω).">NT-ODT <span class="param-name">(nt-odt-upto)</span></label>
+                                <label title="LP5 threshold in ps (0-10000); no separate NT-ODT enable checkbox: threshold > 0 enables NT-ODT when tWCK &lt;= threshold (0 disables). Per-period timing entry nt_odt=1 sets MR11 OP[3] NT_ODT_EN=1; MR41 OP[7:5] NT_DQ_ODT uses the NT DQ ODT Code override if set, otherwise 3 (RZQ/3=80Ω). Enhanced NT-ODT below is a separate MR0 capability/timing option.">NT-ODT <span class="param-name">(nt-odt-upto)</span></label>
                                 <input type="number" name="nt-odt-upto" value="625" step="1" min="0" max="10000" oninput="updateOdtLinkage()">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="nt-odt-upto-readout"></span>
@@ -1742,10 +1749,12 @@
                     <thead><tr><th>GUI field / orbit field</th><th>Range</th><th>Definition / MR register</th><th>Firmware constraints</th></tr></thead>
                     <tbody>
                         <tr><td>PHY ODT (<code>orbit-phy-odt</code> / <code>phy_odt</code>, MR ODT Codes card)</td><td>0..7 (3-bit code)</td><td>SPHY-V9R8 <code>ZQ_CON6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and DVFS0/1 copies. RZQ=240Ω; code N=RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec).</td><td>SoC chip firmware overrides by board type before <code>orbit_init</code>: 20A3=6, Laptop=7, PMIC/21A/24A/unknown=5 (unknown currently falls back to 5); GPU mode uses timing-table value (DDR6400 tuned default 6; LP5 must match MR17 SOC_ODT=6).</td></tr>
-                        <tr><td>OTD CK/CS/CA (<code>orbit-otd-ck/cs/ca</code>, MR ODT Options; LP5 only)</td><td>0 or 1 each</td><td>LP5: MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA (non-target rank termination-disable controls). LP4 ignores these table fields and uses MR22 OP[3]/[4]/[5] from compile-time <code>LPDDR4_ODTE_CK/CS</code>, <code>LPDDR4_ODTD_CA</code>, or the MR ODT overrides <code>odt-lp4-odte-ck/cs</code>, <code>odt-lp4-odtd-ca</code>.</td><td>SoC chip board type may override <code>otd_*</code> together with <code>phy_odt</code>; GPU uses table values.</td></tr>
-                        <tr><td>CA ODT (<code>orbit-ca-odt</code> / <code>ca_odt</code>, MR ODT Options)</td><td>0 or 1</td><td>1 enables target-rank DRAM CA receiver ODT: writes MR11 OP[6:4] using <code>odt-ca-code</code> if overridden, otherwise <code>LPDDR4/5_CA_ODT=2</code> (120Ω); 0 disables (no MR11 CA_ODT code written).</td><td>Linked to the CA ODT Code input; not a training enable. Distinct from LP5 <code>otd_ca</code> (MR17 OP[5]).</td></tr>
+                        <tr><td>OTD CK/CS/CA (<code>orbit-otd-ck/cs/ca</code>, MR Options; LP5 only)</td><td>0 or 1 each</td><td>LP5: MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA (non-target rank termination-disable controls). LP4 ignores these table fields and uses MR22 OP[3]/[4]/[5] from compile-time <code>LPDDR4_ODTE_CK/CS</code>, <code>LPDDR4_ODTD_CA</code>, or the MR ODT overrides <code>odt-lp4-odte-ck/cs</code>, <code>odt-lp4-odtd-ca</code>.</td><td>SoC chip board type may override <code>otd_*</code> together with <code>phy_odt</code>; GPU uses table values.</td></tr>
+                        <tr><td>CA ODT (<code>orbit-ca-odt</code> / <code>ca_odt</code>, MR Options)</td><td>0 or 1</td><td>1 enables target-rank DRAM CA receiver ODT: writes MR11 OP[6:4] using <code>odt-ca-code</code> if overridden, otherwise <code>LPDDR4/5_CA_ODT=2</code> (120Ω); 0 disables (no MR11 CA_ODT code written).</td><td>Linked to the CA ODT Code input; not a training enable. Distinct from LP5 <code>otd_ca</code> (MR17 OP[5]).</td></tr>
+                        <tr><td>ZQ Background Mode (<code>orbit-zq-bg-mode</code>, MR Options; LP5 only)</td><td>0 or 1</td><td>LPDDR5 MR28 ZQ mode: 1=background ZQ calibration (default), 0=normal. Also selects <code>PER_ZQCAL_TYPE</code> when periodic ZQ Calibration is on.</td><td>Linked by status to <code>zq-calibration</code>; MR28 mode still applies when periodic ZQ is off. LP4 has no MR28.</td></tr>
+                        <tr><td>CS ODT / OTD CS distinction</td><td>0..3 / 0..1 / 0..1</td><td><code>CS ODT Code</code> = MR19 OP[7:6] (CS termination code); <code>CS ODT OP</code> = MR11 OP[7] behavior option; <code>OTD CS</code> = LP5 MR17 OP[4] ODTD_CS (non-target rank disable, direct orbit field).</td><td>They are different MR bits/registers with no enable coupling; <code>OTD CS</code> is LP5-only and hidden on LP4.</td></tr>
                         <tr><td>Write ODT (<code>write-odt-upto</code>)</td><td>LP4 0..1249 ps; LP5 0..10000 ps</td><td>Per-period threshold: <code>write_odt = threshold &gt;= period</code>. When active: MR11 OP[2:0] DQ_ODT uses <code>odt-dq-code</code> if overridden, otherwise LP4 <code>LPDDR4_DQ_ODT=3</code> (80Ω) / LP5 <code>LPDDR5_DQ_ODT=5</code> (48Ω).</td><td>Value is a period threshold (ps or MT/s in UI), not an impedance code. LP4 backend clamps values &gt;1249 ps to 1249 ps (UI rejects out-of-range input).</td></tr>
-                        <tr><td>NT-ODT (<code>nt-odt-upto</code>)</td><td>LP5 0..10000 ps</td><td>Per-period threshold <code>nt_odt = threshold &gt;= tWCK</code>. When active: MR11 OP[3] NT_ODT_EN=1 and MR41 OP[7:5] uses <code>odt-nt-dq-code</code> if overridden, otherwise <code>LPDDR5_NT_DQ_ODT=3</code> (80Ω).</td><td>LP5 only. MR41 code write is skipped in the CBT (<code>proc_cbt</code>) path; Enhanced NT-ODT must match DRAM capability.</td></tr>
+                        <tr><td>NT-ODT (<code>nt-odt-upto</code>)</td><td>LP5 0..10000 ps</td><td>Per-period threshold <code>nt_odt = threshold &gt;= tWCK</code>. No standalone enable checkbox: threshold &gt; 0 acts as enable, 0 disables. When active: MR11 OP[3] NT_ODT_EN=1 and MR41 OP[7:5] uses <code>odt-nt-dq-code</code> if overridden, otherwise <code>LPDDR5_NT_DQ_ODT=3</code> (80Ω).</td><td>LP5 only. MR41 code write is skipped in the CBT (<code>proc_cbt</code>) path; Enhanced NT-ODT must match DRAM capability.</td></tr>
                         <tr><td>MR ODT Codes (<code>odt-override-mask</code> + <code>odt-*-code</code>/enables)</td><td>mask 0..0x1FFF; codes 0..7 (CS 0..3); enables 0/1</td><td>Appended timing-table tail overriding selected <code>mr_config.h</code> ODT macros: DQ/CA/SOC/WCK/NT DQ/CS codes + LP4 MR22 ODTE/ODTD/X8 bits + LP5 MR18 WCK enable + MR11 CS_ODT_OP. Mask bit clear = compile-time <code>mr_config.h</code> default (legacy tables and default mask 0); editing a field sets its bit. GPU LP5 tuned defaults remain DQ=4/CA=1/CS_OP=0 when untouched.</td><td>Linked enable controls: <code>write-odt-upto</code>→DQ code, <code>CA ODT</code>→CA code, <code>nt-odt-upto</code>→NT DQ code, WCK Enable→WCK code. Fields are validated in UI/CLI/JSON/Python/C; replacement tool reports ODT changes as allowed customer changes requiring board validation.</td></tr>
                         <tr><td>Enhanced NT-ODT (<code>enhanced-nt-odt</code>)</td><td>0 or 1</td><td>Timing parameter <code>LPDDR5_ENHANCED_NT_ODT</code>; device capability corresponds to MR0 OP[0].</td><td>LP5 only; runtime MR0 capability check in <code>orbit_init.c</code> is currently commented out, so mismatches are not rejected in firmware.</td></tr>
                         <tr><td>Read/Write DBI (<code>read-dbi-upto</code> / <code>write-dbi-upto</code>)</td><td>0..10000 ps</td><td>Per-period threshold; sets MR3 OP[6] read DBI / OP[7] write DBI and timing-entry flags.</td><td>Threshold semantics are <code>threshold &gt;= period</code>.</td></tr>
@@ -1907,7 +1916,7 @@ function toggleDramOptions() {
     // Update card title
     document.getElementById('lp-specific-title').textContent = isLp5 ? 'LPDDR5 Options' : 'LPDDR4 Options';
 
-    // Type-specific note in MR ODT Options card
+    // Type-specific note in MR Options card
     const odtTypeNote = document.getElementById('odtTypeNote');
     if (odtTypeNote) {
         odtTypeNote.textContent = isLp5
@@ -3204,10 +3213,28 @@ function toggleTempSensing() {
     const f = document.getElementById('temp-sensing-period-field');
     if (f) f.classList.toggle('hidden', !cb.checked);
 }
+function updateZqLinkage() {
+    const zqCb = document.getElementById('zq-calibration-cb');
+    const zqOn = zqCb ? !!zqCb.checked : false;
+    const bgCb = document.getElementById('orbit-zq-bg-mode-cb');
+    const bgOn = bgCb ? !!bgCb.checked : false;
+    let text;
+    if (zqOn) {
+        text = bgOn
+            ? '↔ ZQ Calibration: on · periodic ZQ uses background type'
+            : '↔ ZQ Calibration: on · periodic ZQ uses normal type';
+    } else {
+        text = bgOn
+            ? 'ZQ Calibration: off — periodic ZQ disabled; MR28 background mode still set'
+            : 'ZQ Calibration: off — periodic ZQ disabled; MR28 normal mode still set';
+    }
+    setOdtLinkStatus('zq-bg-link', text, zqOn);
+}
 function toggleZqCalibration() {
     const cb = document.getElementById('zq-calibration-cb');
     const f = document.getElementById('zq-calibration-period-field');
     if (f) f.classList.toggle('hidden', !cb.checked);
+    updateZqLinkage();
 }
 function toggleRankInterleaving() {
     const select = document.getElementById('orbit-num-rank-select');

@@ -311,11 +311,13 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('function resetOdtOverrides', self.html)
         self.assertIn('odt-override-mask', self.html)
         self.assertIn('MR ODT Codes', self.html)
-        self.assertIn('MR ODT Options', self.html)
+        self.assertIn('MR Options', self.html)
         self.assertIn('id="odtOverrideSummary"', self.html)
         self.assertIn('id="odt-dq-link"', self.html)
         self.assertIn('id="odtMrOptionsCard"', self.html)
         self.assertIn('id="odtTypeNote"', self.html)
+        self.assertIn('id="zq-bg-link"', self.html)
+        self.assertIn('function updateZqLinkage', self.html)
         self.assertIn('OTD CA <span class="param-name">(odt-lp4-odtd-ca, LP4)</span>', self.html)
         self.assertIn('OTD CA <span class="param-name">(orbit-otd-ca)</span>', self.html)
         # PHY ODT moved into MR ODT Codes card; SOC ODT Code remains there.
@@ -330,12 +332,17 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('name="odt-wck-code"', wck_field)
         # Wire Length is before Main Frequency in PHY & Clock ordering.
         self.assertLess(self.html.index('name="wire-length"'), self.html.index('name="dram-tck"'))
-        # CA ODT and OTD CK/CS/CA moved into MR ODT Options.
-        for name in ('orbit-ca-odt', 'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca'):
+        # CA ODT and OTD CK/CS/CA moved into MR Options; ZQ background mode is MR28-related.
+        for name in ('orbit-ca-odt', 'orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
+                     'orbit-zq-bg-mode'):
             self.assertIn('name="%s"' % name, options_card)
         training_card = self.html.split('Training Options', 1)[1].split('Calibration &amp; Refresh', 1)[0]
-        for name in ('orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca'):
+        for name in ('orbit-otd-ck', 'orbit-otd-cs', 'orbit-otd-ca',
+                     'orbit-zq-bg-mode'):
             self.assertNotIn('name="%s"' % name, training_card)
+        # CS ODT code/OP are distinct MR19/MR11 fields; not coupled to OTD CS (MR17).
+        self.assertIn('CS ODT Code', options_card)
+        self.assertIn('Independent from OTD CS', self.html)
         calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('Power Management', 1)[0] if 'Calibration &amp; Refresh' in self.html else ''
         # Calibration card appears after Options; split against LP4/LP5 section safely.
         calibration_card = self.html.split('Calibration &amp; Refresh', 1)[1].split('LP4/LP5-Specific Options', 1)[0]
