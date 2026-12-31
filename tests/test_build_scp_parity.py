@@ -74,7 +74,25 @@ def parse_scp_timing_commands(path):
         if not raw:
             continue
         raw = raw.replace('$(%s)' % freq_var, '__FREQS__')
-        # Expand the build's default topology variables used by scp.mk.
+        # Expand simple make scalars referenced by the timing args.  The
+        # tests use the default (non-HH) board configuration, so taking the
+        # last assignment of each variable in scp.mk gives its default value
+        # (e.g. DDR5_READ_LECC_UPTO 625 / DDR5_NT_ODT_UPTO 0; the earlier
+        # branch assignments are the Arise2-hh-minipc exceptions).
+        for _ in range(4):
+            def _expand_scalar(m):
+                var = m.group(1)
+                vals = re.findall(
+                    r'^\s*%s\s*[:?]?=\s*(.*?)\s*$' % re.escape(var),
+                    text, re.M)
+                if not vals:
+                    return m.group(0)
+                return vals[-1]
+            expanded = re.sub(r'\$\(([A-Za-z0-9_]+)\)', _expand_scalar, raw)
+            if expanded == raw:
+                break
+            raw = expanded
+        # Topology variable comes from build/Makefile (default 16), not scp.mk.
         raw = raw.replace('$(DDR_DQ_WIDTH)', '16')
         base = shlex.split(raw)
         result[dt] = {'base_args': base, 'freqs': freq_tables[dt]}

@@ -456,8 +456,14 @@ class GuiCaseMatrix(unittest.TestCase):
             result = gui.analyze_binary_file(path)
             self.assertTrue(result['success'], result)
             self.assertEqual(result['data']['dram_type'], dram_type)
-            self.assertTrue(result['data']['two_channel'])
-            self.assertTrue(result['data']['orbit']['available'])
+            # out/Arise2-chip/bin can hold either 1ch or 2ch builds depending
+            # on the last build; auto-detection must stay self-consistent
+            # with the parsed orbit channel count instead of assuming 2ch.
+            orbit = result['data']['orbit']
+            self.assertTrue(orbit['available'])
+            self.assertEqual(result['data']['two_channel'],
+                             orbit['omc_channel'] == 2)
+            self.assertIn(orbit['omc_channel'], (0, 1, 2))
 
 
 if __name__ == '__main__':
