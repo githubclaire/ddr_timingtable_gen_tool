@@ -35,7 +35,7 @@ python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 
 
 ### Core Components
 - `gen_timing_params`: Main unified UI (modified original + orbit config integration)
-- `gui.py`: Web-based GUI (runs in browser at http://localhost:5000)
+- `gui.py`: Web-based GUI (runs in browser at http://localhost:5010; public HTTPS deployment see `docs/web-deployment.md`)
 - `orbit_config.py`: Python ctypes implementation of orbit_config struct
 - `ddr_config_init.py`: Python implementation of ddr_config_init() 
 - `gen_ddr_config`: Original C compiler wrapper
@@ -101,17 +101,17 @@ All original `gen_timing_params` arguments supported:
 - `--target-ddr-size`: Total DDR capacity in MB (default derived from topology; valid range 1024..32768 MB and <= geometry, MB-aligned). Determines `num_of_region/region_start/region_end` (single region <=2GB, DRAM0 2GB + DRAM1 remainder >2GB; 2ch stores addresses /2)
 - `--orbit-config-json`: JSON file with field overrides (used by the Python orbit path, add `--orbit-config-use-python`)
 - `--orbit-config-use-python`: Use Python instead of C implementation
-- Runtime capacity/1ch OMC changes are validated by `firmware_image.py` when replacing a table into a FIP/FWU_FIP/FWPK (allowed as warned changes for same DRAM type/channel); see `docs/runtime-ddr-config-changes.md` and `docs/timing-table-variables-and-examples.md`
+- Runtime capacity/1ch OMC changes are validated by `firmware_image.py` when replacing a table into a FIP/FWU_FIP/FWPK/GPU flash image (allowed as warned changes for same DRAM type/channel); see `docs/runtime-ddr-config-changes.md` and `docs/timing-table-variables-and-examples.md`
 
 ## Web GUI
 
-Run the web-based GUI:
+Run the web-based GUI locally:
 
 ```bash
 python3 gui.py
 ```
 
-Then open http://localhost:5000 in your browser.
+Then open http://localhost:5010 in your browser.
 
 Features:
 - All CLI parameters exposed in categorized sections
@@ -120,9 +120,10 @@ Features:
 - dram_t_ck field (base timing cycle: 471ps LPDDR4, 1256ps LPDDR5)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
-- Load/Save JSON configuration
-- Generate binary and header with modified parameters
-- Analyze generated binary (timing table + orbit config)
+- Save/Load JSON configuration (browser download/upload)
+- Generate binary with modified parameters (browser download)
+- Analyze generated binary / FIP / FWU_FIP / FWPK / GPU flash image (browser upload)
+- Replace timing table in FIP/FWU_FIP/FWPK/GPU flash image (browser upload + download)
 - zq_bg_mode field (LPDDR5)
 - Boot frequency control: `freq-level` (0-4) selects the boot/DFS table
   (LP5 0=6400, 1=6000, 2=5500, 3=4800, 4=3200); DFS levels auto-fill from it
@@ -135,15 +136,33 @@ Features:
   - dsm-en (shows only for LPDDR5)
   - rank-interleaving (shows when num-rank=2)
 
-## Firmware Image (FIP / FWU_FIP) Inspection and Replacement
+Public/external mode:
+- Set `DDR_GUI_PUBLIC=1` to disable server-side filesystem path APIs
+  (`/browse`, `/save-json`, `/load-json-path`, `/analyze`, `/replace-timing`,
+  `/generate` return 403); the browser UI uses safe upload/download APIs:
+  - `POST /api/analyze-upload` (`name`, `data_b64`, optional `table`)
+  - `POST /api/generate` (same fields as the form; isolated temp workdir)
+  - `POST /api/replace-upload` (`input_b64`/`timing_b64` or uploaded files,
+    returns `output_b64` + report)
+  - `GET /healthz`, `GET /api/config`
+- Bind address/port via `DDR_GUI_HOST` / `DDR_GUI_PORT`; HTML is served with
+  `Cache-Control: no-store` and optional gzip so local updates are visible on
+  the next browser load without client-side installation.
+- See `docs/web-deployment.md` for the deployed systemd user services,
+  external tunnel/URL, update flow, and permanent-domain options.
 
-`ddr_image_tool.py` (backed by `firmware_image.py`) works with four input
+## Firmware Image (FIP / FWU_FIP / GPU Flash) Inspection and Replacement
+
+`ddr_image_tool.py` (backed by `firmware_image.py`) works with five input
 shapes, detected by **content** rather than filename:
 
 - raw 4 KiB timing table (existing generator output)
 - FWPK multi-table container (`ddr_timing_table.bin`, 8316 bytes)
 - TF-A FIP image (`fip.bin`; `scp-timing` payload is usually an FWPK container)
 - FWU FIP image (`fwu_fip.bin`; `scp-timing` payload may be a raw 4 KiB table)
+- Arise2 GPU mode full flash image (`gpu_flash_*.bin`): regular ROM+RAM image
+  with the 4 KiB timing table at `0x7000`, or onestage image with table at
+  `0x12000`; ROM/signed RAM bytes are preserved byte-for-byte
 
 All inputs can be parsed into the same timing/orbit parameters:
 
@@ -151,15 +170,30 @@ All inputs can be parsed into the same timing/orbit parameters:
 # Parse JSON (includes source metadata, selected FWPK table, timing entries)
 python3 ddr_image_tool.py parse fip.bin --json
 python3 ddr_image_tool.py parse fwu_fip.bin --json
+python3 ddr_image_tool.py parse gpu_flash.bin --json
 python3 ddr_image_tool.py parse ddr_timing_table.bin --table lpddr5 --json
 
 # Extract one 4 KiB timing table
 python3 ddr_image_tool.py extract fip.bin --table lpddr5 --output timing_lp5.bin
+python3 ddr_image_tool.py extract gpu_flash.bin --output timing_lp5.bin
 
 # Replace timing in a firmware image (writes a new file, never in-place)
+python3 ddr_image_tool.py replace --input gpu_flash.bin --timing new_lp5.bin \
+    --output gpu_flash_new.bin --json --report-json replace_report.json
 python3 ddr_image_tool.py replace --input fip.bin --timing new_lp5.bin \
     --table lpddr5 --output fip_new.bin --json --report-json replace_report.json
 ```
+
+GPU flash replacement behavior:
+- Auto-detects regular (`0x7000`) and onestage (`0x12000`) layouts by
+  validating the 4 KiB timing table + orbit_config content.
+- Only replaces the 4 KiB timing slot; all ROM/signed-RAM bytes and the file
+  size are verified unchanged; size mismatch or hard incompatibility is
+  rejected by the same compatibility rules as FIP/FWPK.
+- Legacy GPU flash without runtime parser markers (`[DDR_RT] table accepted` /
+  halting message) is still supported for table patching but emits a warning:
+  replacing the table alone cannot add runtime capacity/OMC selection to old
+  firmware.
 
 Safety/validation behavior of `replace`:
 
@@ -186,11 +220,13 @@ Safety/validation behavior of `replace`:
 - Pure Python standard library; no dependency on TF-A `fiptool` or its
   shared-library environment.
 
-The Web GUI's **Load Binary / FIP** accepts all four input types and shows the
-source chain (`FIP -> scp-timing entry -> FWPK table -> timing table`), with a
-table selector when a container has multiple tables. **Replace Timing...**
-writes a new firmware image through the same backend API and shows warnings and
-the changed-byte summary.
+The Web GUI's **Load Binary / FIP / GPU Flash** accepts all input types via
+browser upload and shows the source chain (`FIP -> scp-timing entry -> FWPK
+table -> timing table`, or `GPU flash -> timing table @0x7000/0x12000`), with
+a table selector when a container has multiple tables. **Replace Timing...**
+uploads the input firmware and new timing table in the browser, downloads the
+new firmware image through the same backend API, and shows warnings and the
+changed-byte summary.
 
 ## Testing
 

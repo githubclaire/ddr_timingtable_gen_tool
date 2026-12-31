@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-store, max-age=0">
     <title>DDR Timing Table Generator</title>
     <style>
         /* ============================================================
@@ -1295,7 +1296,7 @@
             <div class="buttons">
                 <button type="button" class="btn btn-outline" onclick="saveJson()">Save JSON</button>
                 <button type="button" class="btn btn-outline" onclick="loadJson()">Load JSON</button>
-                <button type="button" class="btn btn-outline" onclick="loadBinary()">Load Binary / FIP</button>
+                <button type="button" class="btn btn-outline" onclick="loadBinary()">Load Binary / FIP / GPU Flash</button>
                 <button type="button" class="btn btn-outline" onclick="replaceTimingInFirmware()">Replace Timing...</button>
                 <span class="btn-spacer"></span>
                 <button type="button" class="btn btn-success" onclick="generate()" id="generateBtn">Generate Binary</button>
@@ -2095,7 +2096,16 @@ function renderSourceInfo(data) {
     }
     let html = '';
     const kind = src.container_kind || 'timing_table';
-    if (kind === 'fip' || kind === 'fwu_fip') {
+    if (kind === 'gpu_flash') {
+        const gpu = src.gpu || {};
+        const off = (gpu.timing_offset || 0);
+        const sz = (gpu.timing_size || 0);
+        html += '<div><strong>Source:</strong> GPU flash (' + escapeHtmlText(gpu.layout || '') + ')' +
+                ' &middot; timing table @0x' + off.toString(16) +
+                ' size 0x' + sz.toString(16) +
+                (gpu.has_runtime_parser === false ? ' &middot; legacy (no DDR_RT parser)' : '') +
+                '</div>';
+    } else if (kind === 'fip' || kind === 'fwu_fip') {
         const ent = (src.fip && src.fip.timing_entry) || {};
         const off = (ent.offset || 0);
         const sz = (ent.size || 0);
@@ -2140,22 +2150,131 @@ function renderSourceInfo(data) {
     const select = document.getElementById('sourceTableSelect');
     if (select && src.input_path) {
         select.onchange = function() {
-            analyzeBinaryFile(src.input_path, select.value);
+            if (window.lastUploadedBinary && src.input_path === window.lastUploadedBinary.name) {
+                analyzeBinaryDataBase64(window.lastUploadedBinary.data_b64,
+                                        src.input_path, select.value);
+            } else {
+                analyzeBinaryFile(src.input_path, select.value);
+            }
         };
     }
 }
 
-function loadBinary() {
-    openFilePathDialog('Load Binary / FIP / FWU_FIP', 'ddr_timing_table.bin', 'load_binary', '.bin', (filePath) => {
-        analyzeBinaryFile(filePath);
+// ============================================================
+// Browser upload/download helpers (public web mode friendly)
+// ============================================================
+function pickFile(accept) {
+    return new Promise(function(resolve) {
+        const input = document.createElement('input');
+        input.type = 'file';
+        if (accept) input.accept = accept;
+        input.style.display = 'none';
+        input.onchange = function() {
+            const file = input.files && input.files[0] ? input.files[0] : null;
+            document.body.removeChild(input);
+            resolve(file);
+        };
+        document.body.appendChild(input);
+        input.click();
     });
+}
+
+function fileToBase64(file) {
+    return new Promise(function(resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function() {
+            const s = String(reader.result || '');
+            const idx = s.indexOf(',');
+            resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        reader.onerror = function() { reject(reader.error || new Error('file read failed')); };
+        reader.readAsDataURL(file);
+    });
+}
+
+function fileToText(file) {
+    return new Promise(function(resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function() { resolve(String(reader.result || '')); };
+        reader.onerror = function() { reject(reader.error || new Error('file read failed')); };
+        reader.readAsText(file);
+    });
+}
+
+function base64ToBlob(b64, mime) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], {type: mime || 'application/octet-stream'});
+}
+
+function downloadBase64(filename, b64, mime) {
+    const blob = base64ToBlob(b64, mime);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); a.remove(); }, 1000);
+}
+
+function downloadText(filename, text, mime) {
+    const blob = new Blob([text], {type: mime || 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); a.remove(); }, 1000);
+}
+
+function showAnalyzeResult(result) {
+    if (result.success) {
+        fillGuiFromAnalysis(result.data);
+        showInspectorResults(result.data);
+        renderSourceInfo(result.data);
+        switchTab('inspect');
+
+        if (result.data.orbit?.available === false) {
+            showStatus('Timing table loaded. No orbit_config prefix was found in this image.', 'warning');
+        } else if (result.data.orbit?.non_parseable_fields?.length > 0) {
+            showStatus('Binary loaded. Some fields are runtime-generated and cannot be parsed from binary.', 'warning');
+        } else {
+            showStatus('Binary loaded and analyzed successfully.', 'success');
+        }
+    } else {
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(result.message), 'error');
+    }
+}
+
+async function analyzeBinaryDataBase64(dataB64, fileName, table) {
+    showStatus('Analyzing binary...', '');
+    document.getElementById('status').className = 'status';
+    document.getElementById('status').style.display = 'block';
+    try {
+        const response = await fetch('/api/analyze-upload', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                name: fileName,
+                data_b64: dataB64,
+                dram_type_override: 'auto',
+                table: table || null
+            })
+        });
+        const result = await response.json();
+        showAnalyzeResult(result);
+    } catch (e) {
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+    }
 }
 
 async function analyzeBinaryFile(filePath, table) {
     showStatus('Analyzing binary...', '');
     document.getElementById('status').className = 'status';
     document.getElementById('status').style.display = 'block';
-
     try {
         const response = await fetch('/analyze', {
             method: 'POST',
@@ -2166,72 +2285,88 @@ async function analyzeBinaryFile(filePath, table) {
                 table: table || null
             })
         });
-        const result = await response.json();
-
-        if (result.success) {
-            fillGuiFromAnalysis(result.data);
-            showInspectorResults(result.data);
-            renderSourceInfo(result.data);
-            switchTab('inspect');
-
-            if (result.data.orbit?.available === false) {
-                showStatus('Timing table loaded. No orbit_config prefix was found in this image.', 'warning');
-            } else if (result.data.orbit?.non_parseable_fields?.length > 0) {
-                showStatus('Binary loaded. Some fields are runtime-generated and cannot be parsed from binary.', 'warning');
-            } else {
-                showStatus('Binary loaded and analyzed successfully.', 'success');
-            }
-        } else {
-            showStatus('<strong>Error:</strong> ' + escapeHtmlText(result.message), 'error');
-        }
+        showAnalyzeResult(await response.json());
     } catch (e) {
         showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
     }
 }
 
-function replaceTimingInFirmware() {
-    openFilePathDialog('Select Input Firmware (FIP/FWU_FIP/FWPK)', 'fip.bin', 'replace_input', '.bin', (inputPath) => {
-        openFilePathDialog('Select New Timing Table / FWPK', 'ddr_timing_table.bin', 'replace_timing', '.bin', (timingPath) => {
-            const table = window.prompt('Target table (blank = auto/default, or lpddr4 / lpddr5):', '');
-            if (table === null) return;
-            openFilePathDialog('Output New Firmware Path', inputPath + '.new.bin', 'replace_output', '.bin', async (outputPath) => {
-                showStatus('Replacing timing table...', '');
-                try {
-                    const response = await fetch('/replace-timing', {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({
-                            input_path: inputPath,
-                            timing_path: timingPath,
-                            output_path: outputPath,
-                            table: table.trim() || null,
-                            dry_run: false,
-                            force: false
-                        })
-                    });
-                    const result = await response.json();
-                    if (result.success) {
-                        const rep = result.report || {};
-                        const out = rep.output || {};
-                        let msg = '<strong>Timing replaced.</strong> output=' + escapeHtmlText(outputPath) +
-                                  '<br>changed=' + escapeHtmlText(out.changed_bytes) +
-                                  ' bytes, md5=' + escapeHtmlText(out.md5 || '');
-                        if (rep.written === false && rep.note) {
-                            msg += '<br>' + escapeHtmlText(rep.note);
-                        }
-                        (rep.warnings || []).forEach(function(w) {
-                            msg += '<br>Warning: ' + escapeHtmlText(w);
-                        });
-                        showStatus(msg, 'success');
-                    } else {
-                        showStatus('<strong>Error:</strong> ' + escapeHtmlText(result.message || 'replace failed'), 'error');
-                    }
-                } catch (e) {
-                    showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
-                }
-            });
+async function loadBinary() {
+    try {
+        const file = await pickFile('');
+        if (!file) return;
+        const b64 = await fileToBase64(file);
+        window.lastUploadedBinary = {name: file.name, data_b64: b64};
+        await analyzeBinaryDataBase64(b64, file.name, null);
+    } catch (e) {
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+    }
+}
+
+async function replaceTimingInFirmware() {
+    try {
+        const inputFile = await pickFile('');
+        if (!inputFile) return;
+        const timingFile = await pickFile('');
+        if (!timingFile) return;
+        const table = window.prompt('Target table (blank = auto/default, or lpddr4 / lpddr5; ignored for GPU flash):', '');
+        if (table === null) return;
+        showStatus('Replacing timing table...', '');
+        const inputB64 = await fileToBase64(inputFile);
+        const timingB64 = await fileToBase64(timingFile);
+        const response = await fetch('/api/replace-upload', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                input_name: inputFile.name,
+                input_b64: inputB64,
+                timing_name: timingFile.name,
+                timing_b64: timingB64,
+                table: table.trim() || null,
+                dry_run: false,
+                force: false
+            })
         });
-    });
+        const result = await response.json();
+        if (result.success) {
+            const rep = result.report || {};
+            const out = rep.output || {};
+            let msg = '<strong>Timing replaced.</strong>';
+            if (result.output_name) {
+                msg += ' output=' + escapeHtmlText(result.output_name) +
+                       ' size=' + escapeHtmlText(result.output_size) +
+                       ' md5=' + escapeHtmlText(result.output_md5 || '');
+            }
+            msg += '<br>changed=' + escapeHtmlText(out.changed_bytes) +
+                   ' bytes, md5=' + escapeHtmlText(out.md5 || '');
+            if (rep.input && rep.input.container_kind) {
+                msg += ', container=' + escapeHtmlText(rep.input.container_kind);
+            }
+            if (rep.input && rep.input.gpu) {
+                msg += ', gpu_layout=' + escapeHtmlText(rep.input.gpu.layout);
+            }
+            if (rep.written === false && rep.note) {
+                msg += '<br>' + escapeHtmlText(rep.note);
+            }
+            (rep.warnings || []).forEach(function(w) {
+                msg += '<br>Warning: ' + escapeHtmlText(w);
+            });
+            showStatus(msg, 'success');
+            if (result.output_b64) {
+                downloadBase64(result.output_name || (inputFile.name + '.new.bin'),
+                               result.output_b64);
+            }
+        } else {
+            const rep = result.report || {};
+            let msg = '<strong>Error:</strong> ' + escapeHtmlText(result.message || 'replace failed');
+            (rep.warnings || []).forEach(function(w) {
+                msg += '<br>Warning: ' + escapeHtmlText(w);
+            });
+            showStatus(msg, 'error');
+        }
+    } catch (e) {
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+    }
 }
 
 function fillGuiFromAnalysis(data) {
@@ -2716,137 +2851,125 @@ function collectFormParams() {
 // ============================================================
 // Generate Binary
 // ============================================================
-function generate() {
+async function generate() {
     if (!validateForm()) return;
     if (!validateTimingRanges()) return;
 
-    openFilePathDialog('Generate Binary', 'ddr_timing_table.bin', 'generate_binary', '.bin', async (outputPath) => {
-        const form = document.getElementById('paramsForm');
-        const formData = new FormData(form);
-        const params = {};
-        for (let [key, value] of formData.entries()) params[key] = value;
-        params['dram-type'] = getDramType();
-        const checkboxes = form.querySelectorAll('input[type="checkbox"]');
-        checkboxes.forEach(cb => params[cb.name] = cb.checked ? '1' : '0');
-        params['periods'] = getPeriodsValues().join(' ');
+    const form = document.getElementById('paramsForm');
+    const formData = new FormData(form);
+    const params = {};
+    for (let [key, value] of formData.entries()) params[key] = value;
+    params['dram-type'] = getDramType();
+    const checkboxes = form.querySelectorAll('input[type="checkbox"]');
+    checkboxes.forEach(cb => params[cb.name] = cb.checked ? '1' : '0');
+    params['periods'] = getPeriodsValues().join(' ');
 
-        // Convert MHz values to ps before sending
-        const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
-        if (isMHz) {
-            const fieldsToConvert = [
-                'write-odt-upto', 'read-dbi-upto', 'write-dbi-upto',
-                'read-lecc-upto', 'write-lecc-upto', 'wck-1to4-upto',
-                'wck-always-on-from', 'wck-always-on-upto',
-                'dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1', 'dfs-lvl-t-ck-2',
-                'dram-tck', 'min-dram-tck',
-                'rpste-upto', 'wpste-upto',
-                'nt-odt-upto', 'bg-mode-upto', 'wck-hf-upto',
-                'wck-pst1-upto', 'wck-pst2-upto', 'rdqs-pst1-upto', 'rdqs-pst2-upto'
-            ];
-            fieldsToConvert.forEach(name => {
-                if (params[name]) {
-                    const mhz = parseFloat(params[name]);
-                    if (!isNaN(mhz) && mhz > 0) params[name] = String(Math.round(1000000 / mhz));
-                }
-            });
-            // Convert period values
-            const periodValues = getPeriodsValues();
-            params['periods'] = periodValues.map(v => {
-                const mhz = parseFloat(v);
-                return (!isNaN(mhz) && mhz > 0) ? String(Math.round(1000000 / mhz)) : v;
-            }).join(' ');
+    // Convert MHz values to ps before sending
+    const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
+    if (isMHz) {
+        const fieldsToConvert = [
+            'write-odt-upto', 'read-dbi-upto', 'write-dbi-upto',
+            'read-lecc-upto', 'write-lecc-upto', 'wck-1to4-upto',
+            'wck-always-on-from', 'wck-always-on-upto',
+            'dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1', 'dfs-lvl-t-ck-2',
+            'dram-tck', 'min-dram-tck',
+            'rpste-upto', 'wpste-upto',
+            'nt-odt-upto', 'bg-mode-upto', 'wck-hf-upto',
+            'wck-pst1-upto', 'wck-pst2-upto', 'rdqs-pst1-upto', 'rdqs-pst2-upto'
+        ];
+        fieldsToConvert.forEach(name => {
+            if (params[name]) {
+                const mhz = parseFloat(params[name]);
+                if (!isNaN(mhz) && mhz > 0) params[name] = String(Math.round(1000000 / mhz));
+            }
+        });
+        // Convert period values
+        const periodValues = getPeriodsValues();
+        params['periods'] = periodValues.map(v => {
+            const mhz = parseFloat(v);
+            return (!isNaN(mhz) && mhz > 0) ? String(Math.round(1000000 / mhz)) : v;
+        }).join(' ');
+    }
+
+    // Disable form during generation (Phase 4)
+    const genBtn = document.getElementById('generateBtn');
+    genBtn.disabled = true;
+    genBtn.innerHTML = '<span class="spinner"></span> Generating...';
+    showStatus('Generating...', '');
+    document.getElementById('status').className = 'status';
+    document.getElementById('status').style.display = 'block';
+
+    try {
+        // Get CLI preview first
+        const previewResp = await fetch('/preview-cmd', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(params)
+        });
+        const previewResult = await previewResp.json();
+        if (previewResult.success) {
+            document.getElementById('cliPreviewText').textContent = previewResult.command;
         }
 
-        params['output_path'] = outputPath;
+        const response = await fetch('/api/generate', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(params)
+        });
+        const result = await response.json();
 
-        // Disable form during generation (Phase 4)
-        const genBtn = document.getElementById('generateBtn');
-        genBtn.disabled = true;
-        genBtn.innerHTML = '<span class="spinner"></span> Generating...';
-        showStatus('Generating...', '');
-        document.getElementById('status').className = 'status';
-        document.getElementById('status').style.display = 'block';
-
-        try {
-            // Get CLI preview first
-            const previewResp = await fetch('/preview-cmd', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(params)
-            });
-            const previewResult = await previewResp.json();
-            if (previewResult.success) {
-                document.getElementById('cliPreviewText').textContent = previewResult.command;
+        if (result.success) {
+            const msg = result.message || 'Generated ddr_timing_table.bin';
+            showStatus('<strong>Generated successfully!</strong><pre>' +
+                       escapeHtmlText(msg) + '</pre>', 'success');
+            if (result.binary_b64) {
+                downloadBase64(result.filename || 'ddr_timing_table.bin',
+                               result.binary_b64);
             }
-
-            const response = await fetch('/generate', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(params)
-            });
-            const result = await response.json();
-
-            if (result.success) {
-                showStatus('<strong>Generated successfully!</strong><pre>' + result.message + '</pre>', 'success');
-                // Show in inspect tab
-                document.getElementById('inspectPlaceholder').style.display = 'none';
-                document.getElementById('inspectContent').style.display = 'block';
-                document.getElementById('inspectOutput').innerHTML =
-                    '<div class="analysis-section"><h3>Generation Output</h3>' +
-                    '<pre style="background:var(--header-bg);color:#e5e7eb;padding:12px;border-radius:var(--radius);font-size:12px;font-family:var(--font-mono);">' +
-                    result.message.replace(/</g,'&lt;') + '</pre></div>';
-                switchTab('inspect');
-            } else {
-                showStatus('<strong>Error:</strong><pre>' + result.message + '</pre>', 'error');
-            }
-        } catch (e) {
-            showStatus('<strong>Error:</strong> ' + e.message, 'error');
-        } finally {
-            genBtn.disabled = false;
-            genBtn.innerHTML = 'Generate Binary';
+            document.getElementById('inspectPlaceholder').style.display = 'none';
+            document.getElementById('inspectContent').style.display = 'block';
+            document.getElementById('inspectOutput').innerHTML =
+                '<div class="analysis-section"><h3>Generation Output</h3>' +
+                '<pre style="background:var(--header-bg);color:#e5e7eb;padding:12px;border-radius:var(--radius);font-size:12px;font-family:var(--font-mono);">' +
+                escapeHtmlText(msg + (result.log ? '\n' + result.log : '')) + '</pre></div>';
+            switchTab('inspect');
+        } else {
+            showStatus('<strong>Error:</strong><pre>' +
+                       escapeHtmlText(result.message || 'generation failed') + '</pre>', 'error');
         }
-    });
+    } catch (e) {
+        showStatus('<strong>Error:</strong> ' + escapeHtmlText(e.message), 'error');
+    } finally {
+        genBtn.disabled = false;
+        genBtn.innerHTML = 'Generate Binary';
+    }
 }
 
 // ============================================================
 // Save / Load JSON
 // ============================================================
 function saveJson() {
-    openFilePathDialog('Save JSON Config', 'ddr_config.json', 'save_json', '.json', async (filePath) => {
+    try {
         const params = collectFormParams();
-        try {
-            const resp = await fetch('/save-json', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({file_path: filePath, data: params})
-            });
-            const result = await resp.json();
-            showStatus(result.message, result.success ? 'success' : 'error');
-        } catch (e) {
-            showStatus('Error: ' + e.message, 'error');
-        }
-    });
+        downloadText('ddr_config.json', JSON.stringify(params, null, 2),
+                     'application/json');
+        showStatus('JSON configuration downloaded.', 'success');
+    } catch (e) {
+        showStatus('Error: ' + escapeHtmlText(e.message), 'error');
+    }
 }
 
-function loadJson() {
-    openFilePathDialog('Load JSON Config', 'ddr_config.json', 'load_json', '.json', async (filePath) => {
-        try {
-            const resp = await fetch('/load-json-path', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({file_path: filePath})
-            });
-            const result = await resp.json();
-            if (result.success) {
-                applyLoadedParams(result.data);
-                showStatus(`Configuration loaded from ${filePath}`, 'success');
-            } else {
-                showStatus('Error: ' + result.message, 'error');
-            }
-        } catch (e) {
-            showStatus('Error loading JSON: ' + e.message, 'error');
-        }
-    });
+async function loadJson() {
+    try {
+        const file = await pickFile('.json,application/json');
+        if (!file) return;
+        const text = await fileToText(file);
+        const params = JSON.parse(text);
+        applyLoadedParams(params);
+        showStatus('Configuration loaded from ' + escapeHtmlText(file.name), 'success');
+    } catch (e) {
+        showStatus('Error loading JSON: ' + escapeHtmlText(e.message), 'error');
+    }
 }
 
 function applyLoadedParams(params) {

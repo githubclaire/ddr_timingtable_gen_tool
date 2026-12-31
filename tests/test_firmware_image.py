@@ -107,6 +107,26 @@ def build_fip_with_timing(timing_payload, *, kind='fip', extra_entries=(), pad_t
     return build_fip(entries, serial=serial, flags=flags, pad_to=pad_to)
 
 
+def build_gpu_flash(timing_payload, *, layout='gpu_ramfw', markers=False,
+                    size=0x40000):
+    """Build a synthetic Arise2 GPU mode full flash image."""
+    offset = (firmware_image.GPU_FLASH_TIMING_OFFSET
+              if layout == 'gpu_ramfw'
+              else firmware_image.GPU_ONESTAGE_TIMING_OFFSET)
+    if size < offset + firmware_image.GPU_TIMING_TABLE_SIZE + 0x200:
+        raise ValueError('GPU flash size too small')
+    out = bytearray(b'\xA5' * size)
+    out[0:16] = b'GPUROM_HEADER_00'
+    out[offset:offset + len(timing_payload)] = timing_payload
+    if markers:
+        marker = (b'[DDR_RT] table accepted: %uch OMC%u total=%u MB '
+                  b'geometry=%u MB regions=%u\0'
+                  b'[DMC] invalid DDR timing table, halting GPU boot\0')
+        moff = 0x8000 if layout == 'gpu_ramfw' else 0x15000
+        out[moff:moff + len(marker)] = marker
+    return bytes(out)
+
+
 def _flip_byte(data, offset=0x0C, mask=0x01):
     out = bytearray(data)
     out[offset] ^= mask
@@ -275,6 +295,36 @@ class LoadInputTests(FirmwareImageTestBase):
             firmware_image.load_timing_source(b'')
         with self.assertRaises(firmware_image.ImageToolError):
             firmware_image.load_timing_source(b'\x00' * 16)
+
+    def test_load_gpu_flash_regular_and_onestage(self):
+        gpu = build_gpu_flash(self.lp5_dual, layout='gpu_ramfw', markers=False)
+        loaded = firmware_image.load_timing_source(gpu, path='gpu_flash.bin')
+        self.assertEqual(loaded['timing_data'], self.lp5_dual)
+        src = loaded['source']
+        self.assertEqual(src['container_kind'], 'gpu_flash')
+        self.assertEqual(src['timing_payload_kind'], 'gpu_timing_table')
+        self.assertEqual(src['selected_table'], 'gpu_timing_table')
+        self.assertEqual(src['selected_table_absolute_offset'], 0x7000)
+        self.assertEqual(src['selected_table_size'], 0x1000)
+        self.assertEqual(src['gpu']['layout'], 'gpu_ramfw')
+        self.assertEqual(src['gpu']['timing_offset'], 0x7000)
+        self.assertFalse(src['gpu']['has_runtime_parser'])
+        self.assertTrue(any('runtime DDR parser' in w for w in src['warnings']))
+
+        marked = build_gpu_flash(self.lp5_dual, layout='gpu_ramfw', markers=True)
+        loaded_marked = firmware_image.load_timing_source(marked, path='gpu_marked.bin')
+        self.assertTrue(loaded_marked['source']['gpu']['has_runtime_parser'])
+        self.assertEqual(loaded_marked['source']['warnings'], [])
+
+        onestage = build_gpu_flash(self.lp5_dual, layout='gpu_onestage',
+                                   markers=True, size=0x20000)
+        loaded_onestage = firmware_image.load_timing_source(
+            onestage, path='gpu_onestage.bin')
+        self.assertEqual(loaded_onestage['timing_data'], self.lp5_dual)
+        self.assertEqual(loaded_onestage['source']['container_kind'], 'gpu_flash')
+        self.assertEqual(loaded_onestage['source']['selected_table_absolute_offset'],
+                         0x12000)
+        self.assertEqual(loaded_onestage['source']['gpu']['layout'], 'gpu_onestage')
 
 
 class FipFwpkValidationTests(FirmwareImageTestBase):
@@ -536,6 +586,47 @@ class ReplacementTests(FirmwareImageTestBase):
                 fip, b'\0' * 4096, allow_incompatible=True)
         self.assertTrue(cm.exception.report['compatibility']['fatal_errors'])
 
+    def test_replace_gpu_flash_regular_and_onestage(self):
+        new = _flip_byte(self.lp5_dual, 0x0C, 0x02)
+        for layout, offset, size in (
+                ('gpu_ramfw', 0x7000, 0x40000),
+                ('gpu_onestage', 0x12000, 0x20000)):
+            gpu = build_gpu_flash(self.lp5_dual, layout=layout,
+                                  markers=True, size=size)
+            out, report = firmware_image.replace_timing_in_bytes(gpu, new)
+            self.assertEqual(len(out), len(gpu))
+            self.assertEqual(out[offset:offset + 0x1000], new)
+            self.assertEqual(out[:offset], gpu[:offset])
+            self.assertEqual(out[offset + 0x1000:], gpu[offset + 0x1000:])
+            self.assertTrue(report['success'])
+            self.assertEqual(report['input']['container_kind'], 'gpu_flash')
+            self.assertEqual(report['input']['gpu']['layout'], layout)
+            self.assertEqual(report['input']['gpu']['timing_offset'], offset)
+            self.assertEqual(report['target']['absolute_offset'], offset)
+            self.assertEqual(report['target']['size'], 0x1000)
+            self.assertTrue(report['output']['verified_unchanged_outside_target'])
+            reparsed = firmware_image.load_timing_source(out, path='out.bin')
+            self.assertEqual(reparsed['timing_data'], new)
+            self.assertEqual(reparsed['source']['container_kind'], 'gpu_flash')
+            self.assertEqual(reparsed['source']['gpu']['layout'], layout)
+
+    def test_replace_gpu_flash_size_incompatible_and_noop(self):
+        gpu = build_gpu_flash(self.lp5_dual, markers=True)
+        with self.assertRaises(firmware_image.ImageToolError):
+            firmware_image.replace_timing_in_bytes(gpu, self.lp5_dual[:-1])
+        with self.assertRaises(firmware_image.ReplacementRejected):
+            firmware_image.replace_timing_in_bytes(gpu, self.lp4_single)
+        out, report = firmware_image.replace_timing_in_bytes(
+            gpu, self.lp4_single, allow_incompatible=True)
+        self.assertEqual(out[0x7000:0x8000], self.lp4_single)
+        self.assertEqual(out[:0x7000], gpu[:0x7000])
+        self.assertEqual(out[0x8000:], gpu[0x8000:])
+        self.assertTrue(report['compatibility']['allow_incompatible'])
+        out_same, report_same = firmware_image.replace_timing_in_bytes(
+            gpu, self.lp5_dual)
+        self.assertEqual(out_same, gpu)
+        self.assertTrue(report_same['output']['noop'])
+
     def test_timing_only_compatibility_degrades_to_warning(self):
         timing_only = bytearray(self.lp5_single)
         timing_only[0x800:] = b'\0' * (len(timing_only) - 0x800)
@@ -656,6 +747,141 @@ class CliTests(FirmwareImageTestBase):
             self.assertFalse(bad['success'])
             self.assertIn('report', bad)
             self.assertFalse(os.path.exists(p_bad))
+
+
+class GpuCliAndGuiTests(FirmwareImageTestBase):
+    def _run(self, *args):
+        return subprocess.run(
+            [sys.executable, os.path.join(ROOT, 'ddr_image_tool.py')] + list(args),
+            capture_output=True, text=True)
+
+    def test_cli_gpu_flash_parse_extract_replace(self):
+        gpu = build_gpu_flash(self.lp5_dual, markers=True)
+        new = _flip_byte(self.lp5_dual, 0x0C, 0x02)
+        with tempfile.TemporaryDirectory() as td:
+            p_gpu = os.path.join(td, 'gpu_flash.bin')
+            p_new = os.path.join(td, 'new.bin')
+            p_ext = os.path.join(td, 'timing.bin')
+            p_out = os.path.join(td, 'gpu_flash_new.bin')
+            for p, d in ((p_gpu, gpu), (p_new, new)):
+                with open(p, 'wb') as f:
+                    f.write(d)
+            r = self._run('parse', p_gpu, '--json')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            parsed = json.loads(r.stdout)
+            self.assertEqual(parsed['data']['source']['container_kind'], 'gpu_flash')
+            self.assertEqual(parsed['data']['source']['gpu']['timing_offset'], 0x7000)
+            r = self._run('extract', p_gpu, '--output', p_ext, '--json')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(p_ext, 'rb') as f:
+                self.assertEqual(f.read(), self.lp5_dual)
+            r = self._run('replace', '--input', p_gpu, '--timing', p_new,
+                          '--output', p_out, '--json')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads(r.stdout)['report']
+            self.assertEqual(rep['input']['container_kind'], 'gpu_flash')
+            self.assertEqual(rep['target']['absolute_offset'], 0x7000)
+            with open(p_out, 'rb') as f:
+                out = f.read()
+            self.assertEqual(out[0x7000:0x8000], new)
+            self.assertEqual(out[:0x7000], gpu[:0x7000])
+            self.assertEqual(out[0x8000:], gpu[0x8000:])
+
+    def test_gui_path_endpoints_gpu_flash(self):
+        gpu = build_gpu_flash(self.lp5_dual, markers=True)
+        new = _flip_byte(self.lp5_dual, 0x0C, 0x02)
+        srv = gui.ReuseAddrTCPServer(('127.0.0.1', 0), gui.DDRHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever)
+        th.daemon = True
+        th.start()
+        try:
+            def post(path, payload):
+                req = urllib.request.Request(
+                    'http://127.0.0.1:%d%s' % (port, path),
+                    data=json.dumps(payload).encode(),
+                    headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return json.loads(resp.read().decode())
+            with tempfile.TemporaryDirectory() as td:
+                p_gpu = os.path.join(td, 'gpu_flash.bin')
+                p_new = os.path.join(td, 'new.bin')
+                p_out = os.path.join(td, 'gpu_flash_new.bin')
+                for p, d in ((p_gpu, gpu), (p_new, new)):
+                    with open(p, 'wb') as f:
+                        f.write(d)
+                a = post('/analyze', {'file_path': p_gpu,
+                                      'dram_type_override': 'auto'})
+                self.assertTrue(a['success'], a)
+                self.assertEqual(a['data']['source']['container_kind'], 'gpu_flash')
+                self.assertEqual(a['data']['source']['gpu']['layout'], 'gpu_ramfw')
+                r = post('/replace-timing', {
+                    'input_path': p_gpu, 'timing_path': p_new,
+                    'output_path': p_out})
+                self.assertTrue(r['success'], r)
+                self.assertEqual(r['report']['input']['container_kind'], 'gpu_flash')
+                self.assertTrue(r['report']['written'])
+                with open(p_out, 'rb') as f:
+                    out = f.read()
+                self.assertEqual(out[0x7000:0x8000], new)
+                self.assertEqual(out[:0x7000], gpu[:0x7000])
+                self.assertEqual(out[0x8000:], gpu[0x8000:])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=2)
+
+    def test_gui_upload_endpoints_gpu_flash(self):
+        import base64
+        gpu = build_gpu_flash(self.lp5_dual, markers=True)
+        new = _flip_byte(self.lp5_dual, 0x0C, 0x02)
+        srv = gui.ReuseAddrTCPServer(('127.0.0.1', 0), gui.DDRHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever)
+        th.daemon = True
+        th.start()
+        try:
+            def post(path, payload):
+                req = urllib.request.Request(
+                    'http://127.0.0.1:%d%s' % (port, path),
+                    data=json.dumps(payload).encode(),
+                    headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return json.loads(resp.read().decode())
+            a = post('/api/analyze-upload', {
+                'name': 'gpu_flash.bin',
+                'data_b64': base64.b64encode(gpu).decode(),
+                'dram_type_override': 'auto',
+            })
+            self.assertTrue(a['success'], a)
+            self.assertEqual(a['data']['source']['container_kind'], 'gpu_flash')
+            self.assertEqual(a['data']['source']['gpu']['layout'], 'gpu_ramfw')
+            r = post('/api/replace-upload', {
+                'input_name': 'gpu_flash.bin',
+                'input_b64': base64.b64encode(gpu).decode(),
+                'timing_name': 'new_timing.bin',
+                'timing_b64': base64.b64encode(new).decode(),
+            })
+            self.assertTrue(r['success'], r)
+            self.assertEqual(r['report']['input']['container_kind'], 'gpu_flash')
+            self.assertEqual(r['output_name'], 'gpu_flash.new.bin')
+            out = base64.b64decode(r['output_b64'])
+            self.assertEqual(len(out), len(gpu))
+            self.assertEqual(out[0x7000:0x8000], new)
+            self.assertEqual(out[:0x7000], gpu[:0x7000])
+            self.assertEqual(out[0x8000:], gpu[0x8000:])
+            bad = post('/api/replace-upload', {
+                'input_name': 'gpu_flash.bin',
+                'input_b64': base64.b64encode(gpu).decode(),
+                'timing_name': 'lp4.bin',
+                'timing_b64': base64.b64encode(self.lp4_single).decode(),
+            })
+            self.assertFalse(bad['success'])
+            self.assertIn('report', bad)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=2)
 
 
 class GuiEndpointTests(FirmwareImageTestBase):

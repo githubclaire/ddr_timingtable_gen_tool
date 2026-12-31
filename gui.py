@@ -4,14 +4,21 @@ DDR Timing Table Generator - Web GUI
 Runs locally without internet using Python standard library.
 """
 
-import http.server
-import socketserver
+import base64
+import binascii
 import ctypes
+import gzip
+import hashlib
+import http.server
 import json
 import os
+import socketserver
 import struct
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 import firmware_image
 
@@ -186,6 +193,28 @@ def _derive_lp5_set(cfg, dram_type, level):
 
 
 PORT = 5010
+TOOL_VERSION = os.environ.get('DDR_GUI_VERSION', '2026-12-31')
+MAX_REQUEST_BYTES = int(os.environ.get('DDR_GUI_MAX_BODY_MB', '32')) * 1024 * 1024
+GENERATE_LOCK = threading.Lock()
+
+
+def is_public_mode():
+    return os.environ.get('DDR_GUI_PUBLIC', '').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+
+
+def _decode_b64_field(value, field):
+    if not isinstance(value, str) or not value:
+        raise ValueError('%s is required' % field)
+    if len(value) > (MAX_REQUEST_BYTES * 4 // 3 + 64):
+        raise ValueError('%s exceeds maximum upload size' % field)
+    try:
+        data = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError('invalid base64 in %s: %s' % (field, exc))
+    if len(data) > MAX_REQUEST_BYTES:
+        raise ValueError('%s exceeds maximum upload size' % field)
+    return data
 
 
 def get_mrr_byte_lane(dq_width):
@@ -596,30 +625,27 @@ def analyze_timing_data(data, file_path='<memory>', file_size=None, source=None,
     return result
 
 
-def analyze_binary_file(file_path, dram_type_override=None, two_channel_override=None,
+def analyze_binary_data(input_data, filename='<upload>',
+                        dram_type_override=None, two_channel_override=None,
                         table=None):
-    """Analyze a raw timing table, FWPK container, FIP or FWU_FIP image.
+    """Analyze uploaded/raw timing table, FWPK, FIP/FWU_FIP or GPU flash bytes.
 
     Input format is detected by content.  For FIP/FWU_FIP, the
     ``scp-timing`` entry is extracted (recursively supporting an inner FWPK
-    container); ``table`` may select ``lpddr4``/``lpddr5`` or a full table
-    name for multi-table containers.
+    container); for GPU mode flash images the 4 KiB timing slot at 0x7000
+    (regular) or 0x12000 (onestage) is extracted.  ``table`` may select
+    ``lpddr4``/``lpddr5`` or a full table name for multi-table containers.
     """
-    if not os.path.exists(file_path):
-        return {'success': False, 'message': f'File not found: {file_path}'}
-    try:
-        with open(file_path, 'rb') as f:
-            input_data = f.read()
-    except Exception as e:
-        return {'success': False, 'message': f'Error reading file: {str(e)}'}
+    if not input_data:
+        return {'success': False, 'message': 'Input image is empty'}
     try:
         loaded = firmware_image.load_timing_source(
-            input_data, path=file_path, table=table)
+            input_data, path=filename, table=table)
     except firmware_image.ImageToolError as e:
         return {'success': False, 'message': str(e)}
     return analyze_timing_data(
         loaded['timing_data'],
-        file_path=file_path,
+        file_path=filename,
         file_size=len(input_data),
         source=loaded['source'],
         dram_type_override=dram_type_override,
@@ -627,13 +653,33 @@ def analyze_binary_file(file_path, dram_type_override=None, two_channel_override
     )
 
 
+def analyze_binary_file(file_path, dram_type_override=None, two_channel_override=None,
+                        table=None):
+    """Analyze a raw timing table, FWPK, FIP/FWU_FIP or GPU flash image."""
+    if not os.path.exists(file_path):
+        return {'success': False, 'message': f'File not found: {file_path}'}
+    try:
+        with open(file_path, 'rb') as f:
+            input_data = f.read()
+    except Exception as e:
+        return {'success': False, 'message': f'Error reading file: {str(e)}'}
+    return analyze_binary_data(
+        input_data, filename=file_path,
+        dram_type_override=dram_type_override,
+        two_channel_override=two_channel_override,
+        table=table,
+    )
 
 
-def build_generate_cmd(params):
+def build_generate_cmd(params, workdir=None, absolute_script=False,
+                       write_json=True):
     """Build the gen_timing_params command list from GUI params.
 
     Returns (cmd, orbit_json_path) where cmd is a list of strings
     and orbit_json_path is the path to the generated JSON override file.
+    When ``workdir`` is given, outputs and override JSON are isolated there
+    (used by the public upload API so concurrent requests do not overwrite
+    the repository working files).
     """
     def to_int(val):
         if val is None or val == '':
@@ -644,7 +690,13 @@ def build_generate_cmd(params):
             return None
 
     dram_type = params.get('dram-type', 'lpddr4')
-    cmd = [sys.executable, 'gen_timing_params']
+    if dram_type not in ('lpddr4', 'lpddr5'):
+        raise ValueError('invalid dram-type: %r' % (dram_type,))
+    script = 'gen_timing_params'
+    if workdir is not None or absolute_script:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              'gen_timing_params')
+    cmd = [sys.executable, script]
     cmd.extend(['--dram-type', dram_type])
     cmd.extend(['--phy-name', params.get('phy-name', 'sphy-v9r8')])
     cmd.extend(['--speed-bin', params.get('speed-bin', '4266')])
@@ -828,89 +880,273 @@ def build_generate_cmd(params):
     orbit_json['dq_width'] = to_int(params.get('dq-width')) or 16
     cmd.extend(['--orbit-rank-interleaving', str(orbit_json['rank_interleaving'])])
 
-    json_path = os.path.join(os.path.dirname(__file__), 'orbit_config_override.json')
-    with open(json_path, 'w') as f:
-        json.dump(orbit_json, f)
+    json_path = os.path.join(workdir if workdir is not None
+                             else os.path.dirname(os.path.abspath(__file__)),
+                             'orbit_config_override.json')
+    if write_json:
+        with open(json_path, 'w') as f:
+            json.dump(orbit_json, f)
 
     cmd.extend(['--orbit-config-json', json_path])
     cmd.extend(['--orbit-config-use-python'])
 
-    periods = params.get('periods', '471 938 1631 2500').split()
+    periods_raw = params.get('periods', '471 938 1631 2500')
+    if isinstance(periods_raw, (list, tuple)):
+        period_tokens = [str(x) for x in periods_raw]
+    else:
+        period_tokens = str(periods_raw).split()
+    if not period_tokens:
+        raise ValueError('periods must not be empty')
+    periods = []
+    for token in period_tokens:
+        try:
+            value = int(token)
+        except (TypeError, ValueError):
+            raise ValueError('invalid period value: %r' % (token,))
+        if value <= 0:
+            raise ValueError('period must be positive: %r' % (token,))
+        periods.append(str(value))
     cmd.extend(periods)
 
     return cmd, json_path
 
 
 class DDRHandler(http.server.BaseHTTPRequestHandler):
+    def _send_json(self, obj, status=200):
+        payload = json.dumps(obj).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(payload)))
+        self.send_header('Cache-Control', 'no-store, max-age=0')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _read_body(self):
+        try:
+            size = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            raise ValueError('invalid Content-Length')
+        if size < 0:
+            raise ValueError('invalid Content-Length')
+        if size > MAX_REQUEST_BYTES:
+            raise ValueError('request body too large (max %d bytes)' %
+                             MAX_REQUEST_BYTES)
+        return self.rfile.read(size) if size else b''
+
+    def _read_json(self):
+        raw = self._read_body()
+        if not raw:
+            return {}
+        params = json.loads(raw.decode('utf-8'))
+        if not isinstance(params, dict):
+            raise ValueError('JSON body must be an object')
+        return params
+
+    def _handle_analyze_upload(self):
+        params = self._read_json()
+        name = os.path.basename(str(params.get('name') or 'upload.bin')) or 'upload.bin'
+        data = _decode_b64_field(params.get('data_b64'), 'data_b64')
+        result = analyze_binary_data(
+            data, filename=name,
+            dram_type_override=params.get('dram_type_override', 'auto'),
+            two_channel_override=params.get('two_channel_override'),
+            table=params.get('table') or None)
+        self._send_json(result)
+
+    def _handle_api_generate(self):
+        params = self._read_json()
+        with tempfile.TemporaryDirectory(prefix='ddr_gui_gen_') as td:
+            try:
+                cmd, _ = build_generate_cmd(params, workdir=td)
+                result = subprocess.run(cmd, cwd=td, capture_output=True,
+                                        text=True, timeout=120)
+            except Exception as exc:
+                self._send_json({'success': False,
+                                 'message': 'Error running gen_timing_params: %s' % exc})
+                return
+            if result.returncode != 0:
+                tail = ((result.stderr or '') + '\n' + (result.stdout or '')).strip()
+                self._send_json({'success': False,
+                                 'message': 'gen_timing_params failed: ' + tail[-2000:]})
+                return
+            bin_path = os.path.join(td, 'ddr_timing_table.bin')
+            if not os.path.isfile(bin_path):
+                self._send_json({'success': False,
+                                 'message': 'gen_timing_params did not produce ddr_timing_table.bin'})
+                return
+            with open(bin_path, 'rb') as f:
+                data = f.read()
+            digest = hashlib.md5(data).hexdigest()
+            self._send_json({
+                'success': True,
+                'message': 'Generated ddr_timing_table.bin (%d bytes, MD5 %s)' %
+                           (len(data), digest),
+                'filename': 'ddr_timing_table.bin',
+                'binary_b64': base64.b64encode(data).decode('ascii'),
+                'binary_md5': digest,
+                'binary_size': len(data),
+                'log': '\n'.join((result.stdout or '').splitlines()[-20:]),
+            })
+
+    def _handle_replace_upload(self):
+        params = self._read_json()
+        input_name = os.path.basename(str(params.get('input_name') or 'firmware.bin')) or 'firmware.bin'
+        timing_name = os.path.basename(str(params.get('timing_name') or 'timing.bin')) or 'timing.bin'
+        input_data = _decode_b64_field(params.get('input_b64'), 'input_b64')
+        timing_data = _decode_b64_field(params.get('timing_b64'), 'timing_b64')
+        table = params.get('table') or None
+        allow_incompatible = bool(params.get('allow_incompatible', False))
+        dry_run = bool(params.get('dry_run', False))
+        force = bool(params.get('force', False))
+        try:
+            old_src = firmware_image.load_timing_source(
+                input_data, path=input_name, table=table)
+            target_table = old_src['source'].get('selected_table')
+            new_src = firmware_image.load_timing_source(
+                timing_data, path=timing_name,
+                table=target_table or table)
+            out_bytes, report = firmware_image.replace_timing_in_bytes(
+                input_data, new_src['timing_data'],
+                table=target_table or table,
+                allow_incompatible=allow_incompatible)
+            report['dry_run'] = dry_run
+            result = {'success': True, 'report': report}
+            if dry_run:
+                report['written'] = False
+            elif report['output']['noop'] and not force:
+                report['written'] = False
+                report['note'] = 'no-op: new timing table is identical; output not generated'
+            else:
+                report['written'] = True
+                out_name = os.path.basename(str(params.get('output_name') or ''))
+                if not out_name:
+                    stem = os.path.splitext(input_name)[0] or 'firmware'
+                    out_name = stem + '.new.bin'
+                result.update({
+                    'output_name': out_name,
+                    'output_b64': base64.b64encode(out_bytes).decode('ascii'),
+                    'output_md5': report['output']['md5'],
+                    'output_size': len(out_bytes),
+                })
+            self._send_json(result)
+        except firmware_image.ReplacementRejected as exc:
+            self._send_json({'success': False, 'message': str(exc),
+                             'report': exc.report})
+        except firmware_image.ImageToolError as exc:
+            self._send_json({'success': False, 'message': str(exc)})
+
     def do_GET(self):
-        if self.path == '/' or self.path == '/index.html':
+        path = self.path.split('?', 1)[0]
+        if path == '/' or path == '/index.html':
             html_path = os.path.join(os.path.dirname(__file__), 'templates', 'gui.html')
             if os.path.exists(html_path):
-                self.send_response(200)
-                self.send_header('Content-type', 'text/html')
-                self.end_headers()
                 with open(html_path, 'rb') as f:
-                    self.wfile.write(f.read())
+                    raw = f.read()
+                use_gzip = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+                data = gzip.compress(raw, compresslevel=6) if use_gzip else raw
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'no-store, max-age=0')
+                self.send_header('Vary', 'Accept-Encoding')
+                if use_gzip:
+                    self.send_header('Content-Encoding', 'gzip')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('X-Frame-Options', 'SAMEORIGIN')
+                self.end_headers()
+                try:
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             else:
                 self.send_error(404, 'GUI template not found')
+        elif path == '/healthz':
+            self._send_json({
+                'status': 'ok',
+                'service': 'ddr-timing-table-gen-tool',
+                'version': TOOL_VERSION,
+                'public_mode': is_public_mode(),
+            })
+        elif path == '/api/config':
+            self._send_json({
+                'success': True,
+                'version': TOOL_VERSION,
+                'public_mode': is_public_mode(),
+                'max_upload_bytes': MAX_REQUEST_BYTES,
+            })
+        elif path == '/favicon.ico':
+            self.send_response(204)
+            self.end_headers()
         else:
             self.send_error(404)
-    
+
     def do_POST(self):
-        if self.path == '/generate':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        path = self.path.split('?', 1)[0]
+        try:
+            if is_public_mode() and path in (
+                    '/generate', '/analyze', '/replace-timing', '/browse',
+                    '/save-json', '/load-json-path'):
+                self._send_json({
+                    'success': False,
+                    'message': 'filesystem path API is disabled in public mode; '
+                               'use browser upload/download endpoints',
+                }, 403)
+                return
+            if path == '/api/analyze-upload':
+                self._handle_analyze_upload()
+                return
+            if path == '/api/generate':
+                self._handle_api_generate()
+                return
+            if path == '/api/replace-upload':
+                self._handle_replace_upload()
+                return
+        except Exception as exc:
+            self._send_json({'success': False, 'message': str(exc)}, 400)
+            return
+        if path == '/generate':
+            params = self._read_json()
 
             message = []
             success = True
 
-            cmd, _ = build_generate_cmd(params)
-
-            message.append(f"Running: {' '.join(cmd)}")
-
-            output_path = params.get('output_path', '')
-
-            try:
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-                if result.returncode != 0:
-                    message.append(f"gen_timing_params failed: {result.stderr}")
-                    success = False
-                else:
-                    default_bin = 'ddr_timing_table.bin'
-                    if output_path and os.path.abspath(output_path) != os.path.abspath(default_bin):
-                        import shutil
-                        shutil.copy2(default_bin, output_path)
-                        message.append(f"Binary saved to {output_path}")
-                    else:
-                        message.append(f"Binary saved to {os.path.abspath(default_bin)}")
-            except Exception as e:
-                message.append(f"Error running gen_timing_params: {e}")
-                success = False
-            
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps({'success': success, 'message': '\n'.join(message)}).encode())
-        
-        elif self.path == '/preview-cmd':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
-            try:
+            with GENERATE_LOCK:
                 cmd, _ = build_generate_cmd(params)
+                message.append(f"Running: {' '.join(cmd)}")
+                output_path = params.get('output_path', '')
+                try:
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                    if result.returncode != 0:
+                        message.append(f"gen_timing_params failed: {result.stderr}")
+                        success = False
+                    else:
+                        default_bin = 'ddr_timing_table.bin'
+                        if output_path and os.path.abspath(output_path) != os.path.abspath(default_bin):
+                            import shutil
+                            shutil.copy2(default_bin, output_path)
+                            message.append(f"Binary saved to {output_path}")
+                        else:
+                            message.append(f"Binary saved to {os.path.abspath(default_bin)}")
+                except Exception as e:
+                    message.append(f"Error running gen_timing_params: {e}")
+                    success = False
+            self._send_json({'success': success, 'message': '\n'.join(message)})
+
+        elif path == '/preview-cmd':
+            params = self._read_json()
+            try:
+                cmd, _ = build_generate_cmd(params, write_json=False)
                 result = {'success': True, 'command': ' '.join(cmd)}
             except Exception as e:
                 result = {'success': False, 'message': str(e)}
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
-        elif self.path == '/analyze':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        elif path == '/analyze':
+            params = self._read_json()
 
             file_path = params.get('file_path', 'ddr_timing_table.bin')
             dram_type_override = params.get('dram_type_override', 'auto')
@@ -919,15 +1155,10 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             result = analyze_binary_file(
                 file_path, dram_type_override, two_channel_override, table=table)
 
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
-        elif self.path == '/replace-timing':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        elif path == '/replace-timing':
+            params = self._read_json()
             input_path = params.get('input_path', '')
             timing_path = params.get('timing_path', '')
             output_path = params.get('output_path', '')
@@ -975,15 +1206,10 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 result = {'success': False, 'message': str(e)}
 
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
-        elif self.path == '/browse':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        elif path == '/browse':
+            params = self._read_json()
             dir_path = params.get('path', os.getcwd())
             file_filter = params.get('filter', '')  # e.g. '.json', '.bin'
 
@@ -1006,15 +1232,10 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 result = {'success': False, 'message': str(e)}
 
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
-        elif self.path == '/save-json':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        elif path == '/save-json':
+            params = self._read_json()
             file_path = params.get('file_path', 'ddr_config.json')
             data = params.get('data', {})
 
@@ -1025,15 +1246,10 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 result = {'success': False, 'message': str(e)}
 
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
-        elif self.path == '/load-json-path':
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
-            params = json.loads(body)
+        elif path == '/load-json-path':
+            params = self._read_json()
             file_path = params.get('file_path', '')
 
             try:
@@ -1043,23 +1259,24 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 result = {'success': False, 'message': str(e)}
 
-            self.send_response(200)
-            self.send_header('Content-type', 'application/json')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
+            self._send_json(result)
 
         else:
             self.send_error(404)
 
 
-class ReuseAddrTCPServer(socketserver.TCPServer):
+class ReuseAddrTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 
 def run_server():
-    with ReuseAddrTCPServer(('', PORT), DDRHandler) as httpd:
+    host = os.environ.get('DDR_GUI_HOST', '')
+    port = int(os.environ.get('DDR_GUI_PORT', str(PORT)))
+    with ReuseAddrTCPServer((host, port), DDRHandler) as httpd:
         print(f"DDR Timing Table Generator")
-        print(f"Open http://localhost:{PORT} in your browser")
+        print(f"Open http://localhost:{port} in your browser (bind={host or '0.0.0.0'}, "
+              f"public_mode={is_public_mode()})")
         print(f"Press Ctrl+C to stop")
         try:
             httpd.serve_forever()

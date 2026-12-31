@@ -6,12 +6,17 @@ Supported inputs (content-detected, extension-independent):
   * FWPK container (ddr_timing_table.bin)
   * FIP image (fip.bin)
   * FWU FIP image (fwu_fip.bin)
+  * GPU mode full flash image (gpu_flash_*.bin, timing table at 0x7000;
+    onestage image timing table at 0x12000)
 
 Examples:
   ddr_image_tool.py parse fip.bin --json
   ddr_image_tool.py parse fwu_fip.bin --json
+  ddr_image_tool.py parse gpu_flash.bin --json
   ddr_image_tool.py parse ddr_timing_table.bin --table lpddr5 --json
   ddr_image_tool.py extract fip.bin --table lpddr5 --output timing_lp5.bin
+  ddr_image_tool.py replace --input gpu_flash.bin --timing new_lp5.bin \\
+      --output gpu_flash_new.bin --json --report-json report.json
   ddr_image_tool.py replace --input fip.bin --timing new_lp5.bin \\
       --table lpddr5 --output fip_new.bin --json --report-json report.json
 """
@@ -71,6 +76,12 @@ def _source_summary(data):
                      (src.get('fip', {}).get('fip_kind'),
                       ent.get('offset', 0), ent.get('size', 0),
                       src.get('timing_payload_kind')))
+    if src.get('container_kind') == 'gpu_flash':
+        gpu = src.get('gpu') or {}
+        lines.append('gpu: layout=%s timing_offset=0x%x timing_size=0x%x '
+                     'runtime_parser=%s' %
+                     (gpu.get('layout'), gpu.get('timing_offset', 0),
+                      gpu.get('timing_size', 0), gpu.get('has_runtime_parser')))
     if src.get('fwpk'):
         fwpk = src['fwpk']
         lines.append('fwpk: default=%s tables=%s' %
@@ -115,6 +126,11 @@ def _report_summary(report):
                   report.get('input', {}).get('timing_entry_offset'),
                   report.get('input', {}).get('timing_entry_size'),
                   report.get('input', {}).get('md5')))
+    gpu = (report.get('input') or {}).get('gpu')
+    if gpu:
+        lines.append('gpu: layout=%s timing_offset=0x%x timing_size=0x%x runtime_parser=%s' %
+                     (gpu.get('layout'), gpu.get('timing_offset', 0),
+                      gpu.get('timing_size', 0), gpu.get('has_runtime_parser')))
     target = report.get('target') or {}
     lines.append('target: table=%s offset=%s size=%s old_md5=%s new_md5=%s' %
                  (target.get('table_name'), target.get('absolute_offset'),
@@ -237,10 +253,11 @@ def cmd_replace(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description='Inspect and replace timing tables in Arise2 FIP/FWU_FIP/FWPK images')
+        description='Inspect and replace timing tables in Arise2 '
+                    'FIP/FWU_FIP/FWPK/GPU flash images')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p = sub.add_parser('parse', help='parse timing table / FWPK / FIP / FWU_FIP')
+    p = sub.add_parser('parse', help='parse timing table / FWPK / FIP / FWU_FIP / GPU flash')
     p.add_argument('input', help='input file')
     p.add_argument('--table', default=None,
                    help='table name for FWPK/FIP (lpddr4, lpddr5, or full name)')
@@ -261,8 +278,9 @@ def build_parser():
     p.add_argument('--json', action='store_true', help='print JSON result')
     p.set_defaults(func=cmd_extract)
 
-    p = sub.add_parser('replace', help='replace timing table in FIP/FWU_FIP/FWPK')
-    p.add_argument('--input', '-i', required=True, help='input FIP/FWU_FIP/FWPK')
+    p = sub.add_parser('replace', help='replace timing table in FIP/FWU_FIP/FWPK/GPU flash')
+    p.add_argument('--input', '-i', required=True,
+                   help='input FIP/FWU_FIP/FWPK/GPU flash image')
     p.add_argument('--timing', '-t', required=True,
                    help='new timing table (raw 4 KiB or FWPK container)')
     p.add_argument('--table', default=None,

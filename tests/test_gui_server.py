@@ -3,12 +3,15 @@
 These exercise the same code paths the browser uses: preview command,
 generate, analyze, save/load JSON, and file browsing.
 """
+import base64
+import hashlib
 import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,6 +94,49 @@ class GuiServerTest(unittest.TestCase):
             listing = self._post('/browse', {'path': td, 'filter': '.json'})
             self.assertTrue(listing['success'])
             self.assertIn('cfg.json', [e['name'] for e in listing['entries']])
+
+    def test_api_generate_analyze_upload_and_public_mode(self):
+        health = json.loads(self._get('/healthz'))
+        self.assertEqual(health['status'], 'ok')
+        config = json.loads(self._get('/api/config'))
+        self.assertIn('public_mode', config)
+        params = base_params('lpddr4')
+        params['dfs-lvl-t-ck-0'] = '938'
+        params['dfs-lvl-t-ck-1'] = '1631'
+        params['dfs-lvl-t-ck-2'] = '2500'
+        gen = self._post('/api/generate', params)
+        self.assertTrue(gen['success'], gen)
+        self.assertEqual(gen['filename'], 'ddr_timing_table.bin')
+        data = base64.b64decode(gen['binary_b64'])
+        self.assertEqual(len(data), 0x1000)
+        self.assertEqual(gen['binary_md5'], hashlib.md5(data).hexdigest())
+
+        analyzed = self._post('/api/analyze-upload', {
+            'name': 'generated.bin',
+            'data_b64': gen['binary_b64'],
+            'dram_type_override': 'auto',
+        })
+        self.assertTrue(analyzed['success'], analyzed)
+        self.assertEqual(analyzed['data']['dram_type'], 'lpddr4')
+        self.assertEqual(analyzed['data']['source']['container_kind'], 'timing_table')
+
+        old_public = os.environ.get('DDR_GUI_PUBLIC')
+        os.environ['DDR_GUI_PUBLIC'] = '1'
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                self._post('/browse', {'path': '.'})
+            self.assertEqual(cm.exception.code, 403)
+            self.assertIn('id="paramsForm"', self._get('/'))
+            still = self._post('/api/analyze-upload', {
+                'name': 'generated.bin',
+                'data_b64': gen['binary_b64'],
+            })
+            self.assertTrue(still['success'], still)
+        finally:
+            if old_public is None:
+                os.environ.pop('DDR_GUI_PUBLIC', None)
+            else:
+                os.environ['DDR_GUI_PUBLIC'] = old_public
 
 
 if __name__ == '__main__':

@@ -1,8 +1,8 @@
-"""Arise2 firmware image (FIP / FWU_FIP / FWPK) timing-table adapter.
+"""Arise2 firmware image (FIP / FWU_FIP / FWPK / GPU flash) timing adapter.
 
 This module is intentionally pure Python (stdlib only) so customers do not
 need the TF-A ``fiptool`` binary or its shared-library dependencies to inspect
-a firmware image or replace its ``scp-timing`` payload.
+a firmware image or replace its timing table.
 
 Supported input shapes (detected by content, never by filename):
 
@@ -11,6 +11,9 @@ Supported input shapes (detected by content, never by filename):
 * TF-A FIP image (including FWU / provisioning images) whose
   ``UUID_MEM_TIMING_BINARY`` entry contains either a raw timing table or an
   FWPK container
+* Arise2 GPU mode full flash image (``gpu_flash_*.bin`` from ``build/gpu.mk``)
+  whose 4 KiB timing-table slot is at ``0x7000`` (regular ROM+RAM image) or
+  ``0x12000`` (onestage image), with ROM/signed RAM bytes preserved
 """
 import hashlib
 import os
@@ -34,6 +37,23 @@ FWPK_TOC_ENTRY_SIZE = struct.calcsize(FWPK_TOC_ENTRY_FORMAT)
 # Maximum total DDR capacity addressable by the fixed DRAM0 (2 GiB) + DRAM1
 # (30 GiB, ending at PCIE1_ECM_BASE = 64 GiB) windows.
 MAX_RUNTIME_DDR_MB = 32768
+
+# Arise2 GPU mode flash image layouts (build/gpu.mk):
+#   regular gpu_flash_*.bin: ROM at 0x0, 4 KiB timing table at 0x7000,
+#                            signed RAM image at 0x8000
+#   onestage image:         onestage firmware at 0x0, 4 KiB timing table at
+#                            0x12000, image at 0x15000
+GPU_TIMING_TABLE_SIZE = 0x1000
+GPU_FLASH_TIMING_OFFSET = 0x7000
+GPU_ONESTAGE_TIMING_OFFSET = 0x12000
+GPU_TIMING_LAYOUTS = (
+    ('gpu_ramfw', GPU_FLASH_TIMING_OFFSET),
+    ('gpu_onestage', GPU_ONESTAGE_TIMING_OFFSET),
+)
+GPU_RUNTIME_MARKERS = (
+    b'[DDR_RT] table accepted',
+    b'[DMC] invalid DDR timing table, halting GPU boot',
+)
 
 # Raw bytes of UUID_MEM_TIMING_BINARY (firmware_image_package.h).  Match the
 # raw 16 bytes; string renderings of UUID arrays can differ by endianness.
@@ -303,8 +323,45 @@ def select_fwpk_table(fwpk, table=None, dram_type=None):
         (name, ', '.join(t['name'] for t in fwpk['tables'])))
 
 
+def _probe_gpu_flash(data):
+    """Detect a GPU-mode full flash image and locate its 4 KiB timing slot.
+
+    Detection is content-based: the input must be larger than the timing slot
+    and the 4 KiB block at a known GPU layout offset must parse as a valid
+    timing table with an orbit_config prefix.  FIP/FWPK/raw-table inputs are
+    handled before this probe.
+    """
+    for layout, offset in GPU_TIMING_LAYOUTS:
+        if offset + GPU_TIMING_TABLE_SIZE > len(data):
+            continue
+        table = data[offset:offset + GPU_TIMING_TABLE_SIZE]
+        if not any(table):
+            continue
+        try:
+            import gui  # lazy import to avoid module import cycle
+            result = gui.analyze_timing_data(
+                table, file_path='<gpu flash timing table>')
+        except Exception:
+            continue
+        if not result.get('success'):
+            continue
+        analysis = result.get('data') or {}
+        if not analysis.get('orbit_available'):
+            continue
+        entries = (analysis.get('timing_entries') or {}).get('entries') or []
+        if not entries:
+            continue
+        return {
+            'layout': layout,
+            'offset': offset,
+            'timing': table,
+            'analysis': analysis,
+        }
+    return None
+
+
 def load_timing_source(data, path=None, table=None, dram_type=None):
-    """Load raw/FWPK/FIP/FWU_FIP bytes and extract one timing table.
+    """Load raw/FWPK/FIP/FWU_FIP/GPU-flash bytes and extract one timing table.
 
     Returns ``{'timing_data': bytes, 'source': metadata_dict}``.  The input
     type is detected from content only.
@@ -401,6 +458,46 @@ def load_timing_source(data, path=None, table=None, dram_type=None):
             'fip': None,
             'fwpk': fwpk,
             'warnings': [],
+        }
+        return {'timing_data': timing, 'source': source}
+
+    # Arise2 GPU mode full flash image (ROM + timing slot + signed RAM image)
+    gpu_probe = _probe_gpu_flash(data)
+    if gpu_probe is not None:
+        timing = gpu_probe['timing']
+        offset = gpu_probe['offset']
+        has_parser = all(marker in data for marker in GPU_RUNTIME_MARKERS)
+        warnings = []
+        if not has_parser:
+            warnings.append(
+                'GPU flash image does not contain runtime DDR parser markers '
+                '([DDR_RT] table accepted / halting GPU boot); replacing its '
+                'timing table cannot enable runtime capacity/OMC selection on '
+                'legacy GPU firmware')
+        source = {
+            'input_path': input_path,
+            'file_size': len(data),
+            'container_kind': 'gpu_flash',
+            'timing_payload_kind': 'gpu_timing_table',
+            'timing_payload_offset': offset,
+            'timing_payload_size': GPU_TIMING_TABLE_SIZE,
+            'timing_payload_md5': _md5(timing),
+            'selected_table': 'gpu_timing_table',
+            'selected_table_offset': None,
+            'selected_table_absolute_offset': offset,
+            'selected_table_size': GPU_TIMING_TABLE_SIZE,
+            'extracted_timing_md5': _md5(timing),
+            'fip': None,
+            'fwpk': None,
+            'gpu': {
+                'layout': gpu_probe['layout'],
+                'timing_offset': offset,
+                'timing_size': GPU_TIMING_TABLE_SIZE,
+                'has_runtime_parser': has_parser,
+                'dram_type': gpu_probe['analysis'].get('dram_type'),
+                'two_channel': gpu_probe['analysis'].get('two_channel'),
+            },
+            'warnings': warnings,
         }
         return {'timing_data': timing, 'source': source}
 
@@ -696,7 +793,8 @@ def replace_timing_in_bytes(input_data, new_table_bytes, table=None,
     source = src['source']
     if source['container_kind'] == 'timing_table':
         raise ImageToolError(
-            'replacement input must be a FIP/FWU_FIP or FWPK container, not a raw timing table')
+            'replacement input must be a FIP/FWU_FIP, FWPK or GPU flash image, '
+            'not a raw timing table')
     old_table = src['timing_data']
     target_name = source.get('selected_table')
     target_abs = source.get('selected_table_absolute_offset')
@@ -717,15 +815,18 @@ def replace_timing_in_bytes(input_data, new_table_bytes, table=None,
             'allowed incompatible replacement: %s' % err
             for err in compat['errors'])
 
+    input_report = {
+        'file_size': len(input_data),
+        'md5': _md5(input_data),
+        'container_kind': source['container_kind'],
+        'timing_payload_kind': source['timing_payload_kind'],
+        'timing_entry_offset': source['timing_payload_offset'],
+        'timing_entry_size': source['timing_payload_size'],
+    }
+    if source.get('gpu'):
+        input_report['gpu'] = source['gpu']
     report_base = {
-        'input': {
-            'file_size': len(input_data),
-            'md5': _md5(input_data),
-            'container_kind': source['container_kind'],
-            'timing_payload_kind': source['timing_payload_kind'],
-            'timing_entry_offset': source['timing_payload_offset'],
-            'timing_entry_size': source['timing_payload_size'],
-        },
+        'input': input_report,
         'target': {
             'table_name': target_name,
             'absolute_offset': target_abs,

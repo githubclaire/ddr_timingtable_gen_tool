@@ -1,0 +1,17 @@
+[Unit]
+Description=DDR Timing Table Generator web service (public browser upload/download mode)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/se/git/ddr_timingtable_gen_tool
+Environment=DDR_GUI_PUBLIC=1
+Environment=DDR_GUI_HOST=127.0.0.1
+Environment=DDR_GUI_PORT=5010
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/se/git/ddr_timingtable_gen_tool/gui.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

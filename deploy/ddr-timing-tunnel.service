@@ -1,0 +1,15 @@
+[Unit]
+Description=HTTPS tunnel (localhost.run) for DDR Timing Table Generator web service
+After=ddr-timing-web.service
+Wants=ddr-timing-web.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/se/git/ddr_timingtable_gen_tool
+Environment=DDR_GUI_PORT=5010
+ExecStart=/usr/bin/python3 /home/se/git/ddr_timingtable_gen_tool/deploy/tunnel.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
