@@ -242,11 +242,11 @@
             border-color: var(--border-focus);
             box-shadow: 0 0 0 2px var(--primary-light);
         }
-        .field input.field-error {
+        .field input.field-error, .field select.field-error {
             border-color: var(--error);
             box-shadow: 0 0 0 2px var(--error-bg);
         }
-        .field input.field-valid {
+        .field input.field-valid, .field select.field-valid {
             border-color: var(--success);
         }
         .field .field-error-msg {
@@ -255,7 +255,8 @@
             margin-top: 2px;
             display: none;
         }
-        .field input.field-error ~ .field-error-msg { display: block; }
+        .field input.field-error ~ .field-error-msg,
+        .field select.field-error ~ .field-error-msg { display: block; }
         .field input[readonly] {
             background: var(--surface);
             color: var(--text-muted);
@@ -817,8 +818,8 @@
                                 <input type="text" name="phy-name" value="sphy-v9r8">
                             </div>
                             <div class="field">
-                                <label title="Data width per channel (DQ bits)">DQ Width</label>
-                                <select name="dq-width" onchange="updateMrrByteLane(); updateConfigSummary();">
+                                <label title="Per-device physical DQ width (4/8/16/32). Drives Byte Mode automatically: DQ Width 8 means x8 / byte_mode=1; all other widths mean x16 / byte_mode=0. Also determines chip size and the default MRR Byte Lane mask.">DQ Width</label>
+                                <select name="dq-width" onchange="onDqWidthChange()">
                                     <option value="4">4</option>
                                     <option value="8">8</option>
                                     <option value="16" selected>16</option>
@@ -1021,12 +1022,23 @@
                                     <option value="16" selected>16</option>
                                 </select>
                             </div>
-                            <div class="field">
-                                <label title="Byte mode: x16 (0) or x8 (1)">Byte Mode</label>
-                                <select name="orbit-byte-mode" onchange="updateConfigSummary()">
-                                    <option value="0" selected>x16</option>
-                                    <option value="1">x8</option>
+                            <div class="field" id="orbit-byte-mode-field">
+                                <label title="Byte mode: 0=x16, 1=x8. Linked to DQ Width: must be 1 (x8) when DQ Width=8, otherwise 0 (x16). Changing DQ Width updates this automatically; a loaded JSON/binary with a mismatch is flagged and blocks Generate until re-selected.">Byte Mode <span class="param-name">(linked to DQ Width)</span></label>
+                                <select name="orbit-byte-mode" onchange="onByteModeChange()">
+                                    <option value="0" selected>x16 (0)</option>
+                                    <option value="1">x8 (1)</option>
                                 </select>
+                                <span class="field-error-msg" id="dq-byte-mode-error"></span>
+                            </div>
+                            <div class="field">
+                                <label title="MRR byte-lane select mask (mrr_byte_lane, 8-bit 0x00-0xFF). Board/package routing dependent: selects which byte lane(s) return MRR data. Default is derived from DQ Width (32->0x11, 8->0xFF, 16/4->0x55). Firmware compiled with DDR_BIT_SW=1 on non-HH boards currently overrides this mapping at runtime; byte_lane_inversion is always applied from the table.">MRR Byte Lane <span class="param-name">(mrr_byte_lane, hex)</span></label>
+                                <input type="text" name="mrr-byte-lane" id="mrr-byte-lane" value="0x55" spellcheck="false" autocomplete="off" oninput="validateSwapMaskField(this)">
+                                <span class="field-error-msg"></span>
+                            </div>
+                            <div class="field">
+                                <label title="MRR byte-lane bit-inversion mask (byte_lane_inversion, 8-bit 0x00-0xFF). Hardware PCB/package routing dependent: bitmask of byte lanes whose bit order is reversed (bit1..bit8 swapped). 0x00 = no inversion. Written to ORBIT_BYTE_LANE_INVERSION by orbit_init.">Byte Lane Inversion <span class="param-name">(byte_lane_inversion, hex)</span></label>
+                                <input type="text" name="byte-lane-inversion" id="byte-lane-inversion" value="0x00" spellcheck="false" autocomplete="off" oninput="validateSwapMaskField(this)">
+                                <span class="field-error-msg"></span>
                             </div>
                             <div class="field">
                                 <label title="Number of ranks (1 or 2)">Ranks</label>
@@ -1348,8 +1360,6 @@
                     </div>
                 </div><!-- /card-grid -->
 
-                <!-- MRR (auto-calculated, hidden) -->
-                <input type="hidden" name="mrr-byte-lane" value="0x55" id="mrr-byte-lane">
             </div><!-- /content -->
 
             <div class="buttons">
@@ -1736,10 +1746,76 @@ function updatePeriodsLabel() {
     document.getElementById('periods-limit-hint').textContent = dramType === 'lpddr5' ? '5' : '6';
 }
 
+function getRequiredByteMode(dqWidth) {
+    return String(dqWidth === 8 ? 1 : 0);
+}
+
+function parseFlexibleInt(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    const s = String(raw).trim();
+    if (/^0x[0-9a-f]+$/i.test(s)) return parseInt(s, 16);
+    if (/^[0-9]+$/.test(s)) return parseInt(s, 10);
+    return NaN;
+}
+
+function validateSwapMaskField(field) {
+    if (!field) return true;
+    const errMsg = field.parentElement.querySelector('.field-error-msg');
+    const val = parseFlexibleInt(field.value);
+    const ok = !isNaN(val) && val >= 0 && val <= 255;
+    field.classList.toggle('field-error', !ok);
+    field.classList.toggle('field-valid', ok);
+    if (errMsg) {
+        errMsg.textContent = ok ? '' : 'Valid: 0-255 decimal or 0x00-0xFF hex';
+        errMsg.style.display = ok ? 'none' : 'block';
+    }
+    return ok;
+}
+
+function validateDqByteMode() {
+    const dqField = document.querySelector('select[name="dq-width"]');
+    const bmField = document.querySelector('select[name="orbit-byte-mode"]');
+    if (!dqField || !bmField) return true;
+    const dqWidth = parseInt(dqField.value, 10);
+    const expected = getRequiredByteMode(dqWidth);
+    const ok = String(bmField.value) === expected;
+    dqField.classList.toggle('field-error', !ok);
+    bmField.classList.toggle('field-error', !ok);
+    dqField.classList.toggle('field-valid', ok);
+    bmField.classList.toggle('field-valid', ok);
+    const msgEl = document.getElementById('dq-byte-mode-error');
+    if (msgEl) {
+        if (!ok) {
+            msgEl.textContent = `Linked to DQ Width: DQ Width ${dqWidth} requires Byte Mode ${expected} (${expected === '1' ? 'x8' : 'x16'})`;
+            msgEl.style.display = 'block';
+        } else {
+            msgEl.textContent = '';
+            msgEl.style.display = 'none';
+        }
+    }
+    return ok;
+}
+
 function updateMrrByteLane() {
-    const dqWidth = parseInt(document.querySelector('select[name="dq-width"]').value);
+    const dqWidth = parseInt(document.querySelector('select[name="dq-width"]').value, 10);
     const map = {32: '0x11', 16: '0x55', 8: '0xFF', 4: '0x55'};
-    document.getElementById('mrr-byte-lane').value = map[dqWidth] || '0x55';
+    const field = document.getElementById('mrr-byte-lane');
+    if (field) field.value = map[dqWidth] || '0x55';
+    validateSwapMaskField(field);
+}
+
+function onDqWidthChange() {
+    updateMrrByteLane();
+    const dqWidth = parseInt(document.querySelector('select[name="dq-width"]').value, 10);
+    const bm = document.querySelector('select[name="orbit-byte-mode"]');
+    if (bm) bm.value = getRequiredByteMode(dqWidth);
+    validateDqByteMode();
+    updateConfigSummary();
+}
+
+function onByteModeChange() {
+    validateDqByteMode();
+    updateConfigSummary();
 }
 
 function updateSpeedBin() {
@@ -2658,6 +2734,10 @@ function setupBlurValidation() {
             updateDualReadout(field.name);
         });
     });
+    document.querySelectorAll('input[name="mrr-byte-lane"], input[name="byte-lane-inversion"]').forEach(field => {
+        field.addEventListener('blur', () => validateSwapMaskField(field));
+        field.addEventListener('input', () => validateSwapMaskField(field));
+    });
 }
 
 // ============================================================
@@ -3280,6 +3360,9 @@ function fillGuiFromAnalysis(data) {
         setFieldValue('t-refipb', data.orbit.t_refipb);
         setFieldValue('t-zqcal', data.orbit.t_zqcal);
         setFieldValue('mrr-byte-lane', data.orbit.mrr_byte_lane);
+        if (data.orbit.byte_lane_inversion !== undefined && data.orbit.byte_lane_inversion !== null) {
+            setFieldValue('byte-lane-inversion', data.orbit.byte_lane_inversion);
+        }
 
         toggleZqCalibration();
         togglePeriodicTraining();
@@ -3294,6 +3377,9 @@ function fillGuiFromAnalysis(data) {
     } else {
         updateDfsLevelDefaults();
     }
+    validateDqByteMode();
+    validateSwapMaskField(document.querySelector('input[name="mrr-byte-lane"]'));
+    validateSwapMaskField(document.querySelector('input[name="byte-lane-inversion"]'));
     updateFieldRanges();
     updateConfigSummary();
     updateAllDualReadouts();
@@ -3633,6 +3719,21 @@ function validateTimingRanges() {
         }
     }
 
+    // --- DQ Width <-> Byte Mode linkage + board swap masks ---
+    if (!validateDqByteMode()) {
+        const dqField = document.querySelector('select[name="dq-width"]');
+        const bmField = document.querySelector('select[name="orbit-byte-mode"]');
+        const dqWidth = dqField ? parseInt(dqField.value, 10) : NaN;
+        const expected = getRequiredByteMode(dqWidth);
+        errors.push(`orbit-byte-mode=${bmField ? bmField.value : '?'} does not match dq-width=${dqWidth} (must be ${expected}: byte_mode=1 iff dq_width=8)`);
+    }
+    ['mrr-byte-lane', 'byte-lane-inversion'].forEach(name => {
+        const field = document.querySelector(`input[name="${name}"]`);
+        if (field && !validateSwapMaskField(field)) {
+            errors.push(`${name}: ${field.value || '(empty)'} (valid: 0-255 decimal or 0x00-0xFF hex)`);
+        }
+    });
+
     // === LP5 cross-field constraints ===
     if (isLp5) {
         // 1. SPHY-V9R8 WCK always-on constraint:
@@ -3948,7 +4049,22 @@ function applyLoadedParams(params) {
     updatePeriodsLabel();
     toggleDsmEn();
     toggleDefaultCh();
-    updateMrrByteLane();
+    if (params['mrr-byte-lane'] === undefined || params['mrr-byte-lane'] === null || params['mrr-byte-lane'] === '') {
+        // Old JSON files predate the swap fields: fill defaults from DQ width.
+        updateMrrByteLane();
+    }
+    if (params['byte-lane-inversion'] === undefined || params['byte-lane-inversion'] === null || params['byte-lane-inversion'] === '') {
+        const inv = document.getElementById('byte-lane-inversion');
+        if (inv) inv.value = '0x00';
+    }
+    if (params['orbit-byte-mode'] === undefined || params['orbit-byte-mode'] === null || params['orbit-byte-mode'] === '') {
+        const dqField = document.querySelector('select[name="dq-width"]');
+        const bmField = document.querySelector('select[name="orbit-byte-mode"]');
+        if (dqField && bmField) bmField.value = getRequiredByteMode(parseInt(dqField.value, 10));
+    }
+    validateDqByteMode();
+    validateSwapMaskField(document.querySelector('input[name="mrr-byte-lane"]'));
+    validateSwapMaskField(document.querySelector('input[name="byte-lane-inversion"]'));
     togglePeriodicTraining();
     toggleTempSensing();
     toggleZqCalibration();
@@ -4269,6 +4385,7 @@ function guideShowDetail(nodeId) {
 // ============================================================
 buildFieldRanges();
 updateMrrByteLane();
+validateDqByteMode();
 renderPeriods();
 setupTimingUnitToggle();
 setupBlurValidation();

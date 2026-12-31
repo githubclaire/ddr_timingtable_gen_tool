@@ -92,6 +92,10 @@ payload conversion (`convertTimingParamsToPs`). `test_ddr_config_init` /
 `test_gui_validation` also cover the 0..7 PHY ODT range, backend/CLI
 rejection of out-of-range values, HTML default sync with `ddr_config_init`,
 and browser smoke covers the main-tCK training gate and MR/ODT help text.
+Additional coverage includes the DQ Width <-> Byte Mode linkage (UI auto-sync
+and mismatch rejection at UI/API/CLI/C-template level), `mrr_byte_lane` /
+`byte_lane_inversion` 0..0xFF validation and round-trip, and rich-document
+HTML rendering.
 
 ### 2.5 Firmware Image Parsing and Replacement
 

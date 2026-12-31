@@ -194,6 +194,22 @@ class DefaultsAndOverrides(unittest.TestCase):
             ddr_config_init(cfg, dram_type='lpddr5', dynamic_self_refresh_threshold=65536)
         with self.assertRaises(ValueError):
             ddr_config_init(cfg, dram_type='lpddr5', dynamic_power_down_threshold=65536)
+        # byte_mode is linked to dq_width (x8 iff dq_width == 8).
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', dq_width=8, byte_mode=0)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', dq_width=16, byte_mode=1)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', byte_mode=2)
+        # Board swap fields are 8-bit masks.
+        ddr_config_init(cfg, dram_type='lpddr5', mrr_byte_lane=0xA5,
+                        byte_lane_inversion=0x03)
+        self.assertEqual(cfg.mrr_byte_lane, 0xA5)
+        self.assertEqual(cfg.byte_lane_inversion, 0x03)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', mrr_byte_lane=0x100)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg, dram_type='lpddr5', byte_lane_inversion=-1)
 
     def test_phy_odt_3bit_range_and_cli_validation(self):
         cfg = create_orbit_config('lpddr5', False)
@@ -219,6 +235,39 @@ class DefaultsAndOverrides(unittest.TestCase):
             text=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('phy_odt=8', proc.stderr + proc.stdout)
+
+    def test_dq_width_byte_mode_link_and_swap_cli(self):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        common = [
+            '--dram-type', 'lpddr5', '--phy-name', 'sphy-v9r8',
+            '--speed-bin', '6400', '--wire-length', '10',
+            '--cpipe-depth', '1', '--dpipe-depth', '1',
+            '--omc-freq-ratio', '1', '--phy-freq-ratio', '1',
+            '--orbit-config-density', '16', '--orbit-config-use-python',
+            '314', '418', '628', '2500']
+
+        def run_with(dq_args):
+            return subprocess.run(
+                [sys.executable, os.path.join(root, 'gen_timing_params')] +
+                common[:6] + dq_args + common[6:],
+                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True)
+
+        # Explicit mismatch is rejected.
+        proc = run_with(['--dq-width', '8', '--orbit-byte-mode', '0'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('mismatch', (proc.stdout + proc.stderr).lower())
+        # Omitted --orbit-byte-mode is derived from --dq-width.
+        proc = run_with(['--dq-width', '8'])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Board swap masks: valid hex accepted; out-of-range rejected.
+        proc = run_with(['--dq-width', '16', '--orbit-mrr-byte-lane', '0xA5',
+                         '--orbit-byte-lane-inversion', '0x03'])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = run_with(['--dq-width', '16', '--orbit-mrr-byte-lane', '256'])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('mrr_byte_lane=256', proc.stdout + proc.stderr)
 
 
 class Serialization(unittest.TestCase):

@@ -39,8 +39,23 @@ class OrbitField:
 FIELDS: List[OrbitField] = [
     OrbitField("byte_mode", "--orbit-byte-mode", "orbit-byte-mode",
                default=0, choices=(0, 1),
-               help="Byte mode for LPDDR4 (0=x16, 1=x8)",
+               help="Byte mode (0=x16, 1=x8); must match dq_width: "
+                    "byte_mode=1 iff dq_width==8",
                dram_types=("lpddr4",)),
+    OrbitField("mrr_byte_lane", "--orbit-mrr-byte-lane", "mrr-byte-lane",
+               default=0x55,
+               help="MRR byte-lane select mask (0..0xFF; board/package lane "
+                    "swap dependent; default from dq_width: 32->0x11, "
+                    "8->0xFF, else 0x55)",
+               jedec_min=0, jedec_max=0xFF,
+               jedec_ref="8-bit MRR byte-lane mask; board byte-lane swap; "
+                         "SCP/GPU DDR_BIT_SW=1 may override at runtime"),
+    OrbitField("byte_lane_inversion", "--orbit-byte-lane-inversion",
+               "byte-lane-inversion", default=0,
+               help="MRR byte-lane bit-inversion mask (0..0xFF; board routing "
+                    "where bit order inside a byte lane is reversed)",
+               jedec_min=0, jedec_max=0xFF,
+               jedec_ref="8-bit byte-lane inversion mask; board bit order"),
     OrbitField("mixed", "--orbit-mixed", "orbit-mixed",
                default=0, choices=(0, 1),
                help="Mixed rank density flag"),
@@ -217,7 +232,14 @@ def validate_orbit_values(values):
         if f is None or raw is None:
             continue
         try:
-            val = int(raw)
+            if isinstance(raw, str):
+                s = raw.strip()
+                try:
+                    val = int(s, 0)
+                except ValueError:
+                    val = int(s, 10)
+            else:
+                val = int(raw)
         except (TypeError, ValueError):
             errors.append("%s=%r is not an integer" % (name, raw))
             continue

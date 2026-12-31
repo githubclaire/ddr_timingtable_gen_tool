@@ -52,9 +52,10 @@
 | 修改 Periods（tWCK/tCK 列表） | 支持，但必须在 memcfg/JEDEC 范围内 | LP5 最大 5 条存储、LP4 最大 6 条存储；有效 `timingtable_size` 仍 ≤4 |
 | 修改 Density | 支持（限定列表内） | GUI/API 接受 LP4 2/3/4/6/8/12/16，LP5 2/3/4/6/8/12/16/24/32；需同步 `density_code` 与 density 数组 |
 | 修改 Ranks（1/2） | 支持 | `num_rank` 仅 1 或 2；rank2 才可使用 rank interleaving / mixed |
-| 修改 Byte Mode（x16/x8） | 支持 | 影响 chip `num_row`；应与 `dq-width` 物理配置保持语义一致 |
+| 修改 Byte Mode（x16/x8） | 支持（与 DQ Width 联动） | 影响 chip `num_row`；**强制要求 `byte_mode=1 ⇔ dq_width=8`**，其他 DQ 宽度为 0；UI 改 DQ Width 自动同步，不一致时拒绝生成 |
 | 修改 Mixed Mode | 支持（rank2 下 rank1 密度 ×2） | `orbit_update_chips()` 已按每个 rank 的实际 density 计算 `chip[i].size`，rank1 mixed 为 2×；仍仅支持两 rank 与 2× 规则 |
-| 修改 DQ Width（4/8/16/32） | 支持但需与板级一致 | 影响 `chip[i].size`、`mrr_byte_lane`，以及 timing 生成中的 byte mode 计算 |
+| 修改 DQ Width（4/8/16/32） | 支持但需与板级一致 | 影响 `chip[i].size`、默认 `mrr_byte_lane`，以及 timing 生成中的 byte mode 计算；自动联动 Byte Mode（8→x8/1，其他→x16/0） |
+| 修改板级 MRR byte lane / bit inversion | 支持（0..0xFF） | `mrr_byte_lane`（默认按 DQ width 派生）/ `byte_lane_inversion`（默认 0）；用于客户 PCB/封装 lane 扭转；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前仍硬编码覆盖 `mrr_byte_lane`，`DDR_BIT_SW` 编译期开关尚未开放 |
 | 修改 1ch 下的 Default OMC（OMC0/OMC1） | 支持（编译期二选一，OMC0/OMC1 均已实板验证，含 4K 桌面） | `DDR_DEFAULT_CH=0/1` 同时传入 SCP 编译与 `gen_ddr_config`；`config_cmn600.c` 将两个 HN-F 节点映射到对应 DMC；`VMM_HASH/VMEM_HASH +0xC` 按通道写 0/1（见第 3/9 节） |
 | 从 1ch 切到 2ch（同一固件） | 不支持 | 结构体布局/编译期宏不同，必须换 2ch 固件 |
 | 从 LP4 切到 LP5（同一固件） | 不支持 | `DRAM_TYPE` 编译宏决定 layout 和 timing entry 格式，必须换固件 |
@@ -643,8 +644,9 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 3. **Orbit 字段/硬件固定项**
    - `ctrl_dq_width=16`、`ch_intr_size=CH_256`、`reqq_depth=40`、`int_cpipe_depth=1`、`dram_boot=BY_MC` 等为当前默认/硬件假设；
    - `half_dq_en` 固定 0，不支持 half DQ；
-   - `mrr_byte_lane` 按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），与物理板级 lane 映射需一致；
-   - `phy_odt` 默认 5（3-bit 范围 0..7），SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/PMIC/21A/24A/unknown=5，未知板型当前不采用 timing table 值；GPU 用表值）；OTD/CA ODT/训练选项与 MR 映射详见 `training-odt-constraints.md`；
+   - `dq_width` 与 `byte_mode` 强制联动（`dq_width=8` ⇔ `byte_mode=1`，其他 DQ 宽度必须 `byte_mode=0`）；`byte_mode` 改变 chip `num_row` 且 timing 引擎按 `dq_width==8` 计算 byte-mode 时序；
+   - `mrr_byte_lane` 默认按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），`byte_lane_inversion` 默认 0；两者可在 UI/CLI/JSON 覆盖（0..0xFF），与物理板级 lane 映射/bit 顺序有关；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前仍硬编码覆盖 `mrr_byte_lane`；
+   - `phy_odt` 默认 5（3-bit 范围 0..7），SoC chip 已识别板型按板型覆盖（20A3=6/Laptop=7/PMIC/21A/24A=5），**未知/else 板型保留 timing table 值**（默认表仍为 5）；GPU 用表值；OTD/CA ODT/训练选项与 MR 映射详见 `training-odt-constraints.md`；
    - `periodic_training_period` 是 uint16；SCP 源码字面量 164000 us 写入二进制为 32928，当前 UI/registry/CLI 默认统一为有效值 32928，范围 1000..65535（>65535 报错）；
    - `dynamic_*_threshold` 硬件 16-bit 上限 65535；`zq_calibration_period` 硬件建议 <=160000 us；
    - `two_channel` 时 `region_start/end` 减半，`default_ch` 被忽略；`num_of_ch[r]=2` 固定。

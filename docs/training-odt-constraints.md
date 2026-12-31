@@ -8,7 +8,7 @@
 
 1. **Training 选项写入 timing table，但不是所有位都能自由控制训练行为**：存在频率门控、前置条件、冷/热启动差异和 wck_on 档临时屏蔽。
 2. **`PHY ODT` 是 3-bit 编码，合法范围 0..7**（不是 0..15）；由 PHY `zq_con6.ZQ_DS0/DS1_TERM` 及 DVFS0/1 副本使用。
-3. **当前 SoC chip 固件会在运行时按板型覆盖 `phy_odt`（以及 `otd_ck/cs/ca`）**；未知板型走 else 分支固定为 5，因此当前速度表里的 `phy_odt` 在 SoC 实板上不生效。GPU mode 没有该板级覆盖，使用 timing table 中的值。
+3. **SoC chip 固件会在运行时按板型覆盖 `phy_odt`（以及 `otd_ck/cs/ca`）**；已识别板型会覆盖表值，未知/识别失败板型当前保留 timing table 中的 `phy_odt`/`otd_*`（默认表仍是 5/1/1/1）。GPU mode 没有该板级覆盖，使用 timing table 中的值。
 4. **`otd_ck/cs/ca` 只有 LP5 路径使用（MR17 OP[3]/[4]/[5]）**；LP4 路径当前使用编译期常量 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA`（MR22 OP[3]/[4]/[5]），timing table 里的 `otd_*` 值被忽略。
 5. **UI/CLI/JSON 对 ODT/MR 相关参数做范围/枚举校验，超过范围报错**（前端字段级/Generate 校验 + 后端 `orbit_field_registry.validate_orbit_values` / `ddr_config_init` / `gen_timing_params`）。
 6. **主频变化会动态门控 CBT / CA Vref Training**：UI 根据当前 Main Frequency 自动禁用/清零不满足条件的 `command_bus_training` 和 `ca_vref_training`，并显示提示；切回合法主频时恢复之前的选择。
@@ -47,11 +47,13 @@ RZQ 典型值为 240Ω，ODT code N 通常表示 `RZQ / N`（具体以 PHY/DRAM 
 
 | UI 字段 / 字段名 | 类型与范围 | 最终位置 / MR 定义 | 当前代码 / 约束 |
 |---|---|---|---|
-| `PHY ODT` / `orbit-phy-odt` / `phy_odt` | 整型 **0..7**（3-bit） | SPHY-V9R8 `zq_con6.ZQ_DS0_TERM`（bits[5:3]）、`ZQ_DS1_TERM`（bits[13:11]），以及 DVFS0/1 bank 的 `ZQ_DS0/1_TERM`（bits[18:16]/[26:24]） | Code 1=240Ω、2=120Ω、3=80Ω、4=60Ω、5=48Ω、6=40Ω、7≈34Ω；0 按 PHY/DRAM spec 为关闭/Hi-Z。**SoC chip 覆盖表**：PMIC/21A/24A/unknown=5，20A3=6，Laptop=7（同时覆盖 `otd_ck/cs/ca`）。GPU 无覆盖，使用表值（DDR6400 调优默认 6，LP5 应与 MR17 SOC_ODT=6 匹配）。GUI 原 0..15 已收紧为 0..7；越界前后端均报错 |
+| `PHY ODT` / `orbit-phy-odt` / `phy_odt` | 整型 **0..7**（3-bit） | SPHY-V9R8 `zq_con6.ZQ_DS0_TERM`（bits[5:3]）、`ZQ_DS1_TERM`（bits[13:11]），以及 DVFS0/1 bank 的 `ZQ_DS0/1_TERM`（bits[18:16]/[26:24]） | Code 1=240Ω、2=120Ω、3=80Ω、4=60Ω、5=48Ω、6=40Ω、7≈34Ω；0 按 PHY/DRAM spec 为关闭/Hi-Z。**SoC chip 覆盖表**：PMIC/21A/24A=5，20A3=6，Laptop=7（同时覆盖 `otd_ck/cs/ca`）；unknown/else 保留表值（默认表为 5/1/1/1）。GPU 无覆盖，使用表值（DDR6400 调优默认 6，LP5 应与 MR17 SOC_ODT=6 匹配）。GUI 原 0..15 已收紧为 0..7；越界前后端均报错 |
 | `OTD CK` / `orbit-otd-ck` / `otd_ck` | 0/1 | LP5：MR17 OP[3] `ODTD_CK`（CK ODT termination disable）；LP4：MR22 OP[3] 使用编译期 `LPDDR4_ODTE_CK`（当前 0） | LP5 由 `cfg->otd_ck` 写入；LP4 路径当前不使用 `cfg->otd_ck`。SoC 板型可能运行时覆盖 |
 | `OTD CS` / `orbit-otd-cs` / `otd_cs` | 0/1 | LP5：MR17 OP[4] `ODTD_CS`；LP4：MR22 OP[4] 使用编译期 `LPDDR4_ODTE_CS`（当前 0） | 同上；LP4 当前不使用 `cfg->otd_cs` |
 | `OTD CA` / `orbit-otd-ca` / `otd_ca` | 0/1 | LP5：MR17 OP[5] `ODTD_CA`；LP4：MR22 OP[5] 使用编译期 `LPDDR4_ODTD_CA`（当前 0） | 同上；LP4 当前不使用 `cfg->otd_ca` |
 | `CA ODT` / `orbit-ca-odt` / `ca_odt` | 0/1 | 使能时写 MR11 OP[6:4] CA ODT 码：LP4 `LPDDR4_CA_ODT=2`（120Ω）、LP5 `LPDDR5_CA_ODT=2`（120Ω）；0 关闭 | ODT code 是 `mr_config.h` 编译期常量，不能在 timing table 单独改阻抗码 |
+| `MRR Byte Lane` / `orbit-mrr-byte-lane` / `mrr_byte_lane` | **0..0xFF**（8-bit mask） | `ORBIT_MRR_BYTE_LANE` 寄存器 `0x120`：field0 (SW) 与 field1 都写入 masked 后的 mask；用于板级/封装 byte lane 扭转时选择 MRR 返回数据的 byte lane | 默认随 `dq_width` 派生：32→`0x11`、8→`0xFF`、16/4→`0x55`；可手工覆盖用于客户自定义板级布线。**SCP/GPU 编译 `DDR_BIT_SW=1` 的非 HH 板当前在 `orbit_init.c` 中硬编码 0x101/0x202 并覆盖此字段**；`DDR_BIT_SW=0` 或 HH mini-PC 路径使用表值。`DDR_BIT_SW` 本身仍是编译期宏，不在 timing table 中 |
+| `Byte Lane Inversion` / `orbit-byte-lane-inversion` / `byte_lane_inversion` | **0..0xFF**（8-bit mask） | `ORBIT_BYTE_LANE_INVERSION` 寄存器 `0x124`；标记哪些 byte lane 的 8 bit 引脚顺序在板级/封装上被反转（1st↔8th, ...） | 默认 `0x00`；`orbit_init.c` 无条件按表写入（所有板型/DRAM 类型）；硬件布线相关，错误设置会导致 MRR/训练读回错误 |
 | `Write ODT` / `write-odt-upto` | LP4 **0..1249 ps**；LP5 **0..10000 ps** | 逐 period 阈值 `write_odt = (threshold >= period)`；启用时写 MR11 OP[2:0] DQ_ODT：LP4 `LPDDR4_DQ_ODT=3`（80Ω）、LP5 `LPDDR5_DQ_ODT=5`（48Ω） | 这是阈值不是阻抗码；LP4 后端旧行为会把 >1249 钳位到 1249，Web UI/新校验应报范围错误；支持 ps 或 MT/s 显示（`MT/s = 2,000,000 / ps`） |
 | `NT-ODT` / `nt-odt-upto` | LP5 **0..10000 ps** | 逐 period 阈值 `nt_odt = (threshold >= period)`；启用时 MR11 OP[3] NT_ODT_EN=1，MR41 OP[7:5] = `LPDDR5_NT_DQ_ODT=3`（80Ω） | LP5 only；MR41 code 写入在 `proc_cbt` 路径跳过；需 DRAM 支持 NT-ODT |
 | `Enhanced NT-ODT` / `enhanced-nt-odt` | 0/1（checkbox） | timing 参数 `LPDDR5_ENHANCED_NT_ODT`；设备能力对应 MR0 OP[0] | LP5 only；`orbit_init.c` 中 MR0 OP[0] 校验当前被注释掉，不匹配不会被固件拒绝，需按颗粒 spec 确认 |
@@ -73,13 +75,17 @@ RZQ 典型值为 240Ω，ODT code N 通常表示 `RZQ / N`（具体以 PHY/DRAM 
 
 1. **前端**（`templates/gui.html`）：
    - `orbit-phy-odt`、`write-odt-upto`、`nt-odt-upto`、`wck-*`、`*-lecc-upto`、DBI、RPSTE/WPSTE、校准周期等所有数值字段均在 `FIELD_RANGES` 中定义范围；
+   - `mrr-byte-lane`、`byte-lane-inversion` 按 `0..255` / `0x00..0xFF` 校验（`validateSwapMaskField`），非法输入失焦/输入即显示 `Valid: 0-255 decimal or 0x00-0xFF hex`；
+   - `DQ Width` 与 `Byte Mode` 由 `validateDqByteMode` 强制联动检查，修改 DQ Width 自动同步 Byte Mode 并重置默认 MRR Byte Lane；手工/加载造成不一致时显示 `Linked to DQ Width...` 错误并阻止 Generate；
    - 输入框失焦即显示对应字段的 `field-error-msg`（如 `Valid: 0-7 code` / `Valid: 0-1249 ps`）；
-   - 点击 **Generate Binary** 时 `validateTimingRanges()` 会重新校验所有数值字段（包括折叠卡片内字段），任一超范围会在状态区列出字段名、当前值、合法范围并拒绝生成。
+   - 点击 **Generate Binary** 时 `validateTimingRanges()` 会重新校验所有数值字段、swap mask 与 DQ/Byte 联动（包括折叠卡片内字段），任一错误会在状态区列出字段名、当前值、合法范围并拒绝生成。
 2. **后端**（`orbit_field_registry.py` + `ddr_config_init.py` + `gen_timing_params`）：
-   - `validate_orbit_values()` 统一检查 `choices`、`jedec_min`、`jedec_max`；
-   - `gen_timing_params` 在解析 CLI/`--config` 后、以及合并 `--orbit-config-json` 后都执行校验，失败退出并打印 `orbit_config validation failed: ...`；
-   - `ddr_config_init()` 直接调用方（含 GUI/Web/API）传入非法范围也会抛出 `ValueError`；
-   - `firmware_image.replace_timing_in_bytes()` 的兼容性检查**不专门校验** training/ODT/MR 位，替换报告只做既有拓扑/容量/类型检查和字节级验证；修改这些位后仍需自行验证。
+   - `validate_orbit_values()` 统一检查 `choices`、`jedec_min`、`jedec_max`（支持十进制/`0x` 十六进制字符串）；
+   - `mrr_byte_lane` / `byte_lane_inversion` 限制 `0..0xFF`；`dq_width`/`byte_mode` 强制 `byte_mode == (1 if dq_width==8 else 0)`；
+   - `gen_timing_params` 在解析 CLI/`--config` 后、以及合并 `--orbit-config-json` 后都执行校验，失败退出并打印 `orbit_config validation failed: ...`；CLI 省略 `--orbit-byte-mode` 时自动按 `dq_width` 推导，显式不一致直接报错；`--orbit-mrr-byte-lane`/`--orbit-byte-lane-inversion` 自定义需 `--orbit-config-use-python`；
+   - `ddr_config_init()` 直接调用方（含 GUI/Web/API）传入非法范围或不一致 `dq_width`/`byte_mode` 也会抛出 `ValueError`；
+   - `gen_ddr_config` / C `ddr_config.h` 模板与 SCP `ddr_config.h` 同步校验 DQ width/byte mode 关系；
+   - `firmware_image.replace_timing_in_bytes()` 的兼容性检查**不专门校验** training/ODT/MR/swap 位，替换报告只做既有拓扑/容量/类型检查和字节级验证；修改这些位后仍需自行验证。
 
 ### 3.2 默认值与代码同步
 
@@ -94,12 +100,41 @@ UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py` / SCP `ddr_config.
 | `zq_calibration_period` | 160000 us | **160000** | uint32 us；1000..10000000（注释建议约 <=160000） |
 | `phy_idle_cnt_th` | 128 | **128** | uint16；0..65535 |
 | `t_refiab` / `t_refipb` / `t_zqcal` | 3904000 / 488000 / 1000000 | **3904000 / 488000 / 1000000** | uint32；按 registry 范围校验 |
+| `dq_width` / `byte_mode` | 16 / 0 | **16 / 0**（`byte_mode = 1` 当且仅当 `dq_width=8`） | DQ width 4/8/16/32；byte mode 0/1 强制联动 |
+| `mrr_byte_lane` / `byte_lane_inversion` | 由 DQ width 派生 / 0 | **0x55 / 0x00**（DQ 16 默认） | 0..0xFF 板级 lane swap/bit inversion mask |
 | `phy_odt` | 5 | **5**（SoC；GPU DDR6400 调优版 6） | 3-bit；0..7 |
 | `ca_odt` / `otd_ck` / `otd_cs` / `otd_ca` | 1 | **1 / 1 / 1 / 1** | 0/1 |
 | training 开关 / `periodic_training` | 1 | **全部 1** | 0/1 |
 
 - **`periodic_training_period` 说明**：SCP 源码字面量 `164000` 赋给 `uint16_t` 字段，实际存储为 `32928`；旧版 UI 显示 `164000` 容易让客户误以为写入的是 164000。当前 UI 与 `ddr_config_init.py`/`gen_timing_params`/registry 默认值统一为有效值 **32928**，并把范围收紧到 `1000..65535`，越界前后端报错。
 - UI 默认值定义在 `templates/gui.html`（与 `orbit_field_registry.py` 的 `default`、`ddr_config_init.py` 对应），后续代码默认值改变时需同步修改并跑 `tests.test_ui_roundtrip` / `tests.test_ddr_config_init` / `tests.test_gui_matrix`。
+
+### 3.3 DQ Width 与 Byte Mode 的联动约束
+
+`dq_width` 与 `byte_mode` 在硬件/固件语义上必须一致：
+
+- `dq_width` 是**单颗 DRAM die 的物理 DQ 宽度**（4/8/16/32）；仅 `dq_width=8` 表示 x8 die。
+- `byte_mode=1` 表示 x8 byte mode；`byte_mode=0` 表示 x16。二者必须满足：**`dq_width == 8` ⇔ `byte_mode == 1`**；其余 DQ 宽度（4/16/32）必须为 `byte_mode=0`。
+- 代码依据：
+  - 生成 timing 参数时 `GenTimingParam.__init__` 直接使用 `self.byte_mode = (args.dq_width == 8)`，影响 RL/nWR/写恢复等时序计算；
+  - `orbit_update_chips()` 在 `byte_mode=1` 时给 `chip[i].num_row` 加 1（x8 行地址）；
+  - SCP `orbit_init.c` 的 CBT/CA Vref 逻辑使用 `cfg->dq_width == 8` 选择 byte-mode 流程；`orbit_config` 本身不存 `byte_mode` 字段，只通过 chip 行地址体现。
+- 若二者不一致，timing entries 按 x16 计算而 orbit chip geometry 按 x8 计算（或反之），会造成容量/行地址/训练不一致，属于必须拦截的错误配置。
+
+当前工具的联动/校验：
+
+- **Web UI**：修改 `DQ Width` 时自动同步 `Byte Mode`（DQ=8→x8/1，其他→x16/0），并同时刷新默认 `MRR Byte Lane`；手工把 Byte Mode 改成与 DQ Width 不一致时，字段显示红色错误并在 `Generate Binary` 时拒绝；加载旧 JSON/二进制含不一致值时保留原值并显示错误，要求重新选择后才会生成（不静默改写）。
+- **CLI/JSON/后端**：`gen_timing_params`/`gen_ddr_config`/`ddr_config_init.py` 均拒绝显式不一致的 `dq-width`/`byte_mode`（CLI 未指定 `--orbit-byte-mode` 时自动按 `dq_width==8` 推导；显式不一致返回错误）；C 模板与 SCP `ddr_config.h` 也加入 `#error` 编译期检查；`gui.build_generate_cmd` 在 Web API 路径同样校验。
+- **测试**：`tests/test_ui_roundtrip.py`、`tests/test_ui_param_coverage.py`、`tests/test_ddr_config_init.py`、`tests/test_c_python_parity.py` 覆盖联动值与拒绝路径。
+
+### 3.4 板级 Swap / Byte Lane 选择
+
+用户可以按单板硬件设计选择的是 **MRR byte lane / bit inversion**（即上表新增的两个显式字段）；但它们**不是完整的任意 DQ 物理 swap 引擎**：
+
+- `mrr_byte_lane` 只控制 MRR（Mode Register Read）数据从哪个 byte lane 返回，用于 PCB/封装存在 byte lane 扭转时寻找正确的 MRR 返回通道；`byte_lane_inversion` 只标记单个 byte lane 内 8 位引脚顺序是否反转。它们不改变正常读写数据的 PHY/DQ 训练映射。
+- 两者均已在 UI/CLI/JSON/timing table 暴露，范围 `0..0xFF`（UI 支持十进制或 `0x00..0xFF` 十六进制，失焦/Generate 报错；后端 registry/ddr_config_init 同样校验）。
+- **注意 firmware 覆盖**：SCP/GPU 在 `DDR_BIT_SW=1` 且非 HH mini-PC 的构建里，`orbit_init.c` 仍会用硬编码 `0x101`/`0x202` 写 `ORBIT_MRR_BYTE_LANE`，并在 `sphy_v9r8_dcm_training()` 中对 PHY1/PHY3 做 MRR opcode byte swap；此时表里的 `mrr_byte_lane` 不生效。`byte_lane_inversion` 始终按表写入。`DDR_BIT_SW` 是编译期板级宏（SCP LP5 arise-chip 强制 1、LP4 默认 0；GPU LP5 默认 1、LP4 0），**目前不能通过 timing table 修改**；若要开放给客户选择，必须新增显式表字段并在固件中同时替换 `DDR_BIT_SW` 的 MRR lane 与 DCM PHY1/3 swap 路径，且需要实板验证。
+- 因此当前开放的是“MRR lane/inversion 微调”；真正的板级 `DDR_BIT_SW` 选择仍属于固件编译/板级配置项，不应在文档中误称为已开放。
 
 ---
 
@@ -120,33 +155,22 @@ UI 中所有 `orbit_config` 默认值与 `ddr_config_init.py` / SCP `ddr_config.
 
 | 板型 | `phy_odt` | `otd_ck/cs/ca` |
 |---|---:|---|
-| PMIC / 21A / 24A / 未知/识别失败（else） | 5 | 1 / 1 / 1 |
+| PMIC / 21A / 24A | 5 | 1 / 1 / 1 |
 | 20A3 | 6 | 0 / 0 / 0 |
 | Laptop | 7 | 0 / 0 / 0 |
 | HH_MINIPC | 6 | 0 / 0 / 0 |
+| **未知/识别失败（else）** | **保留 timing table 值**（默认表为 5） | **保留 timing table 值**（默认表为 1/1/1） |
 
 因此：
 
-- **已识别板型**：SoC chip 实板上 timing table 的 `phy_odt` 以及 `otd_ck/cs/ca` 会被上述值覆盖，不能依靠 timing table 改变这些参数。
-- **未知/识别失败板型**：当前 else 分支仍然强制 `phy_odt=5`、`otd=1/1/1`，所以 **timing table 设置也不会生效**（仅打印 `Get Power-Board Type Fail`）。
+- **已识别板型**：SoC chip 实板上 timing table 的 `phy_odt` 以及 `otd_ck/cs/ca` 会被上述板型值覆盖，不能依靠 timing table 改变这些参数。
+- **未知/识别失败板型**：`mod_arise2_omc.c::arise2_omc_start()` 的 else 分支已改为**保留 timing table 中的 `phy_odt` 与 `otd_ck/cs/ca`**，并打印 `Get Power-Board Type Fail: keep timing-table phy_odt=... otd=...` 日志。工厂默认 timing table 本身就是 `phy_odt=5`、`otd=1/1/1`，因此未修改表的默认行为不变；客户为未知板型生成自定义表后可以直接调试这些参数。
 - **GPU mode**（`arise2_gpu` `gpu_ramfw/gpu_onestagefw`）：无板级覆盖，`orbit_init()` 直接读取 timing table 中的 `phy_odt`；默认表值为 6（DDR6400 调优值），客户修改后生效但需满足 0..7 和 MR17 SOC_ODT/SI 约束。
 
-### 5.1 更方便客户调试的固件修改建议（尚未修改固件时）
+### 5.1 安全边界
 
-推荐在未知板型分支保留 timing table 值而不是写死 5，同时保留明确日志（默认表仍是 5，客户未改表时行为不变，改了表即可调试）：
-
-```c
-else
-{
-    /* Unknown board: keep timing-table phy_odt/otd_* values for debugging.
-     * Factory default table already contains phy_odt=5, otd_ck/cs/ca=1. */
-    FWK_LOG_CRIT("Get Power-Board Type Fail: keep timing-table phy_odt=%u otd=%u/%u/%u",
-                 omc_config->phy_odt, omc_config->otd_ck,
-                 omc_config->otd_cs, omc_config->otd_ca);
-}
-```
-
-如需严格区分“生产安全默认”和“调试放开”，可再加编译期开关（默认生产 fallback 5；调试构建用 `-DARISE2_UNKNOWN_BOARD_KEEP_TABLE_ODT=1` 保留表值），或仅对未知板型启用表值。GPU mode 已经按表值工作，无需该修改。
+- 未知板型保留表值依赖 `mod_arise2_omc.c` 的新 else 分支；旧固件仍会强制 5/1/1/1。客户替换 timing table 到旧固件时不会获得该项调试能力，需要配套新固件。
+- 已识别板型（PMIC/21A/24A/20A3/Laptop/HH_MINIPC）仍按上表覆盖，保证量产板信号完整性/ODT 行为不变。
 
 ---
 
@@ -170,6 +194,12 @@ else
 4. **实板验证**：MR 参数错误可能导致无法启动/训练失败/信号完整性问题，必须有安全恢复路径和板测矩阵。
 5. **短期替代**：需要调整固定 MR 常量（如 DQ/CA ODT 电阻码、SOC_ODT、Vref、DFE 等）时，直接修改 `mr_config.h` 并重编固件（SCP / arise2_gpu），而不是只改 timing table。
 
+**当前未直接实现任意 MR 覆盖的原因（继续推进前需先解决）：**
+
+- SCP `orbit_config` 位于 `EMMC_CM4_DDR_CONG_BASE`（0x1800 = 6144 B）；双通道 ctypes/固件结构已占 5912 B，剩余约 232 B，无法直接加入覆盖 64 个 MR 的完整 `mask/value` 表；需要扩大 DDR_CONG 区域或设计独立版本化 timing-table container，同时调整 memory map，风险高且需要板测。
+- 现有 FIP/FWPK `scp-timing` 槽位是裸 4 KiB 表，没有版本/CRC 头；旧固件会静默忽略新增字段，若工具生成 MR 覆盖表但烧录到旧固件，客户会误以为覆盖生效。必须先有可校验的版本/能力标识，并让替换工具在目标不支持时明确拒绝。
+- MR 初始化与 DFS MR 队列（`orbit_dfs_command`）、CBT/FSP 动态 MR16/18/12/14/15 路径耦合；任意覆盖必须区分一次性初始值、每频点值、DFL/FSP 位和训练结果写回，否则可能训练失败或 DFS 切频后配置丢失。需要在固件中实现白名单 + 位域校验 + 实板恢复方案后再开放。
+
 ### 6.3 当前已可通过 timing table 影响 MR 的字段汇总
 
 - ODT/CA ODT/ODT 开关：`ca_odt`、`otd_ck/cs/ca`（仅 LP5）、`phy_odt`（GPU 或非覆盖固件）、`write-odt-upto`、`nt-odt-upto`。
@@ -177,6 +207,7 @@ else
 - Post-amble/PST/频率模式：`rpste-upto`、`wpste-upto`（LP4）、`bg-mode-upto`、`wck-1to4-upto`、`wck-hf-upto`、`wck-always-on-from/upto`、`wck-pst1/2-upto`、`rdqs-pst1/2-upto`。
 - ZQ：`zq_bg_mode`（LP5，MR28 ZQ 模式）。
 - 训练相关 orbit 字段见第 2 节。
+- 板级 MRR lane/inversion：`mrr_byte_lane`、`byte_lane_inversion`（已暴露于 UI/CLI/JSON，限制 0..0xFF；详见第 3.4 节）。“MR 寄存器开放”仍指任意 MR override（如 MR11/MR17 的任意 bit/电阻码/Vref），与上述 lane/inversion 字段不同；后者只影响 MRR 返回 lane/bit 顺序，不改变 MR 寄存器编程值。
 
 ---
 

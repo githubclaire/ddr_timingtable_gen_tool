@@ -108,6 +108,7 @@ ALT = {
     'rdqs-pst2-upto': '800',
     'enhanced-nt-odt': '1',
     'mrr-byte-lane': '0x11',
+    'byte-lane-inversion': '0x03',
     'timing-unit': 'MTs',
 }
 
@@ -128,7 +129,8 @@ def check_exact(case, p, data):
         actual = orbit[field]
         if isinstance(actual, str):
             actual = int(actual, 16)
-        case.assertEqual(actual, int(p[name]), '%s -> %s' % (name, field))
+        case.assertEqual(actual, int(str(p[name]), 0),
+                         '%s -> %s' % (name, field))
 
 
 class EveryUiParameter(unittest.TestCase):
@@ -144,12 +146,15 @@ class EveryUiParameter(unittest.TestCase):
                 dt = 'lpddr5'
             p = base_params(dt)
             p[name] = ALT[name]
+            if name == 'dq-width':
+                # Keep the linked byte-mode consistent with DQ width.
+                p['orbit-byte-mode'] = '1' if ALT[name] == '8' else '0'
             try:
                 data = run(p)
                 actual = data['orbit'][field]
                 if isinstance(actual, str):
                     actual = int(actual, 16)
-                self.assertEqual(actual, int(p[name]),
+                self.assertEqual(actual, int(str(p[name]), 0),
                                  '%s -> %s' % (name, field))
                 executed.add(name)
             except Exception as e:
@@ -162,7 +167,9 @@ class EveryUiParameter(unittest.TestCase):
             ('orbit-freq-level', 'lpddr5', {'orbit-freq-level': '2',
                                              'periods': '364 418 628 2500',
                                              'dram-tck': '1456'}),
-            ('orbit-byte-mode', 'lpddr5', {'orbit-byte-mode': '1'}),
+            ('orbit-byte-mode', 'lpddr5', {
+                'dq-width': '8', 'orbit-byte-mode': '1',
+                'mrr-byte-lane': '0xFF'}),
             ('orbit-mixed', 'lpddr5',
              {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
             ('dfs-lvl-t-ck-0', 'lpddr5', {
@@ -274,7 +281,7 @@ class EveryUiParameter(unittest.TestCase):
                      'phy-freq-ratio', 'wdqs-ctrl-mode', 'variable-trrd',
                      'txsr-as-1st-ed', 'enhanced-nt-odt',
                      'wck-pst1-upto', 'wck-pst2-upto',
-                     'rdqs-pst1-upto', 'rdqs-pst2-upto', 'mrr-byte-lane'):
+                     'rdqs-pst1-upto', 'rdqs-pst2-upto'):
             dt = 'lpddr4' if name in ('wdqs-ctrl-mode', 'variable-trrd',
                                       'txsr-as-1st-ed', 'rpste-upto',
                                       'wpste-upto') else 'lpddr5'
@@ -407,6 +414,14 @@ class EveryUiParameter(unittest.TestCase):
             with self.subTest(control=name, value=value):
                 p = base_params(dt)
                 p[name] = value
+                if name == 'dq-width':
+                    p['orbit-byte-mode'] = '1' if int(value) == 8 else '0'
+                    p['mrr-byte-lane'] = {
+                        4: '0x55', 8: '0xFF', 16: '0x55', 32: '0x11'
+                    }[int(value)]
+                elif name == 'orbit-byte-mode':
+                    p['dq-width'] = '8' if int(value) == 1 else '16'
+                    p['mrr-byte-lane'] = '0xFF' if int(value) == 1 else '0x55'
                 # Keep dependent frequency-plan fields consistent.
                 if name == 'orbit-freq-level':
                     table = level_table(dt, value)

@@ -21,6 +21,13 @@
   #define ORBIT_DQ_WIDTH 16
 #endif
 
+/* Byte mode is tied to the per-device DQ width: x8 devices (DQ width 8)
+ * require byte mode 1; all other DQ widths use byte mode 0. */
+#if ((ORBIT_DQ_WIDTH == 8) && (ORBIT_BYTE_MODE != 1)) || \
+    ((ORBIT_DQ_WIDTH != 8) && (ORBIT_BYTE_MODE != 0))
+  #error "ORBIT_BYTE_MODE must be 1 iff ORBIT_DQ_WIDTH == 8"
+#endif
+
 #ifndef ORBIT_DENSITY
   #define ORBIT_DENSITY 16
 #endif

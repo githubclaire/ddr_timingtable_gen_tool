@@ -608,6 +608,7 @@ def analyze_timing_data(data, file_path='<memory>', file_size=None, source=None,
                 't_refipb': orbit.get('t_refipb', 488000),
                 't_zqcal': orbit.get('t_zqcal', 1000000),
                 'mrr_byte_lane': hex(orbit.get('mrr_byte_lane', 0x55)),
+                'byte_lane_inversion': hex(orbit.get('byte_lane_inversion', 0)),
                 'phy_low_power': orbit.get('phy_low_power', 0),
                 'phy_idle_cnt_th': orbit.get('phy_idle_cnt_th', 128),
                 'dynamic_power_down': orbit.get('dynamic_power_down', 1),
@@ -685,10 +686,18 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
     def to_int(val):
         if val is None or val == '':
             return None
+        if isinstance(val, bool):
+            return int(val)
+        if isinstance(val, int):
+            return val
+        text = str(val).strip()
         try:
-            return int(float(val))
-        except (ValueError, TypeError):
-            return None
+            return int(text, 0)
+        except ValueError:
+            try:
+                return int(float(text))
+            except (ValueError, TypeError):
+                return None
 
     dram_type = params.get('dram-type', 'lpddr4')
     if dram_type not in ('lpddr4', 'lpddr5'):
@@ -701,8 +710,14 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
     cmd.extend(['--dram-type', dram_type])
     cmd.extend(['--phy-name', params.get('phy-name', 'sphy-v9r8')])
     cmd.extend(['--speed-bin', params.get('speed-bin', '4266')])
-    dq_width = params.get('dq-width', '16')
-    cmd.extend(['--dq-width', dq_width])
+    dq_width_raw = params.get('dq-width', '16')
+    dq_width_int = to_int(dq_width_raw)
+    if dq_width_int is None:
+        raise ValueError('invalid dq-width: %r' % (dq_width_raw,))
+    if dq_width_int not in (4, 8, 16, 32):
+        raise ValueError('dq-width must be one of 4, 8, 16, 32 (got %r)'
+                         % (dq_width_int,))
+    cmd.extend(['--dq-width', str(dq_width_int)])
 
     cpipe = to_int(params.get('cpipe-depth'))
     dpipe = to_int(params.get('dpipe-depth'))
@@ -801,8 +816,15 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
     if orbit_density:
         cmd.extend(['--orbit-config-density', str(orbit_density)])
     byte_mode = to_int(params.get('orbit-byte-mode'))
-    if byte_mode is not None:
-        cmd.extend(['--orbit-byte-mode', str(byte_mode)])
+    expected_byte_mode = 1 if dq_width_int == 8 else 0
+    if byte_mode is None:
+        byte_mode = expected_byte_mode
+    elif byte_mode != expected_byte_mode:
+        raise ValueError(
+            'orbit-byte-mode=%d does not match dq-width=%d '
+            '(byte_mode must be %d: x8 iff dq-width is 8)'
+            % (byte_mode, dq_width_int, expected_byte_mode))
+    cmd.extend(['--orbit-byte-mode', str(byte_mode)])
     mixed = to_int(params.get('orbit-mixed'))
     if mixed is not None:
         cmd.extend(['--orbit-mixed', str(mixed)])
@@ -821,6 +843,8 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
         ('orbit-reboot-with-mrw', '--orbit-reboot-with-mrw', 'reboot_with_mrw', 1, 'check'),
         ('orbit-rfm-en', '--orbit-rfm-en', 'rfm_en', 1, 'check'),
         ('orbit-ca-odt', '--orbit-ca-odt', 'ca_odt', 1, 'check'),
+        ('mrr-byte-lane', '--orbit-mrr-byte-lane', 'mrr_byte_lane', None, 'int'),
+        ('byte-lane-inversion', '--orbit-byte-lane-inversion', 'byte_lane_inversion', 0, 'int'),
         ('orbit-phy-odt', '--orbit-phy-odt', 'phy_odt', 5, 'int'),
         ('orbit-otd-ck', '--orbit-otd-ck', 'otd_ck', 1, 'check'),
         ('orbit-otd-cs', '--orbit-otd-cs', 'otd_cs', 1, 'check'),
@@ -867,7 +891,10 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
         else:
             value = to_int(params.get(gui_name))
             if value is None:
-                value = default
+                if gui_name == 'mrr-byte-lane':
+                    value = get_mrr_byte_lane(dq_width_int)
+                else:
+                    value = default
         cmd.extend([cli_flag, str(value)])
         orbit_json[json_key] = value
 
@@ -882,7 +909,8 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
         ]
     if dram_tck is not None:
         orbit_json['dram_t_ck'] = dram_tck
-    orbit_json['dq_width'] = to_int(params.get('dq-width')) or 16
+    orbit_json['dq_width'] = dq_width_int
+    orbit_json['byte_mode'] = byte_mode
     cmd.extend(['--orbit-rank-interleaving', str(orbit_json['rank_interleaving'])])
 
     json_path = os.path.join(workdir if workdir is not None

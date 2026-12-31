@@ -80,7 +80,9 @@ All original `gen_timing_params` arguments supported:
 
 ### Orbit Configuration (New)
 - `--two-channel`: Enable two-channel mode
-- `--orbit-byte-mode`: Byte mode for LPDDR4 (0=x16, 1=x8)
+- `--orbit-byte-mode`: Byte mode (0=x16, 1=x8); linked to `--dq-width` (`dq-width=8` requires 1, others 0; omitted derives)
+- `--orbit-mrr-byte-lane`: MRR byte-lane select mask (0..0xFF; default derived from `--dq-width`: 32->0x11, 8->0xFF, else 0x55; board routing dependent; Python orbit path for override)
+- `--orbit-byte-lane-inversion`: MRR byte-lane bit-inversion mask (0..0xFF; default 0; board routing dependent; Python orbit path for override)
 - `--orbit-mixed`: Mixed rank density flag
 - `--orbit-rank-interleaving`: Rank interleaving enable
 - `--orbit-num-rank`: Number of ranks (max 2, default 1)
@@ -143,7 +145,7 @@ Features:
 - All CLI parameters exposed in categorized sections
 - Fixed-point frequency plan UI in customer-friendly **MT/s / Gbps** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s/Gbps prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
 - ps / **MT/s** unit toggle for editable timing thresholds (MT/s = 2,000,000 / period_ps; fixed frequency dropdowns/auto Periods stay in ps internally)
-- Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions (see `docs/training-odt-constraints.md`)
+- Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions; DQ Width <-> Byte Mode linked (DQ8=x8/1, others=x16/0); board MRR byte-lane/inversion fields exposed with 0..0xFF validation (see `docs/training-odt-constraints.md`)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)

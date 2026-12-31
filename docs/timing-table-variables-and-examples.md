@@ -42,7 +42,7 @@
 | 频率点 | `periods`（位置参数，单位 ps） | 每条 `timing_param.t_ck`（LP5 为 `tWCK * wck_ratio`） | 存储最多 LP4 6 / LP5 5 条，但 orbit 只搜索前 4 条（`MAXSIZEOF_TIMINGTAB=4`）；LP5 输入是 tWCK（如 314/418/628/2500），LP4 输入是 tCK；必须精确包含 orbit 主频/DFS 的 `t_ck` 且无重复内部 `t_ck`；每个 period >= `--min-dram-tck` |
 | Boot/DFS 档位 | `--orbit-freq-level {0..4}`（构建变量 `DDR_FREQ_LEVEL`） | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | LP5：0=6400 `{1256,1672,2512,5000}`、1=6000 `{1332,...}`、2=5500 `{1456,...}`、3=4800 `{1672,2512,5000}`、4=3200 `{2512,5000}`；LP4：0/1=`{471,938,1631,2500}`、2=`{938,1631,2500}`、3=`{1631,2500}`、4=`{2500}`。修改 Freq Level 会联动主频/DFS/Periods preset；`--orbit-lp5-freq-set` 已废弃/忽略 |
 | 颗粒密度 | `--densities`、`--orbit-config-density` / JSON `density` | timing 密度数组；orbit `density`、`density_code`、`chip[].size/num_row` | 位置编码：LP4 列表 `[2,3,4,6,8,12,16]`（16→code 6），LP5 `[1,2,3,4,6,8,12,16,24,32]`（16→code 7）；同时影响 timing 几何输入与 orbit geometry |
-| DQ 宽度 | `--dq-width {4,8,16,32}` | timing 计算 + orbit `dq_width` / `mrr_byte_lane` | 与 `byte_mode` 语义需匹配（x8↔dq8，x16↔dq16）；当前未强制联动，需自行保证 |
+| DQ 宽度 | `--dq-width {4,8,16,32}` | timing 计算 + orbit `dq_width` / 默认 `mrr_byte_lane` | **与 `byte_mode` 强制联动**：`dq_width=8` ⇔ `byte_mode=1`（x8），其他 DQ 宽度必须 `byte_mode=0`（x16）；UI 改 DQ Width 自动同步 Byte Mode，CLI/JSON/后端和 C 模板均校验拒绝不一致；详见 `training-odt-constraints.md` 第 3.3 节 |
 | 速率等级 | `--speed-bin` | timing 计算 | 例如 LP5 `6400`、LP4 `4266`，影响 memcfg/timing 周期 |
 | PHY 名称 | `--phy-name` | PHY 调整表（如 `sphy-v9r8`） | 与固件 PHY 匹配 |
 | 工程/输出 | `--project-name`、`-o/--output` | 输出头文件/产物 | `-l c` 默认 |
@@ -65,10 +65,12 @@
 | `--two-channel` | `omc_channel=2`、4 组 base addr、region 地址 `/2`、prefix 408B | 关=1ch | **编译期固件属性**；替换表时必须与固件 1ch/2ch 一致；`firmware_image.py` 对 `two_channel` 不一致硬拒绝 |
 | `--orbit-default-ch {0,1}` | 1ch `omc_channel=0/1`、`base_addr`/`phy_base_addr` 选择 OMC0/OMC1 | 0 | 1ch 固件同一 FIP 可在运行时切换 OMC0/OMC1；2ch 时忽略并固定 2 |
 | `--orbit-config-density`（或 JSON `density`） | `density`、`density_code`、`chip[]` | 16（常用；未给时取 `--densities` 第一个或默认 16） | 影响 `chip[i].size` 与 geometry；`density/dq_width` 组合必须产生有效 `chip size` |
-| `--dq-width` | `dq_width`、`mrr_byte_lane`、`chip[].size` | 16 | 与 byte mode 共同决定每颗 die 容量/行地址 |
+| `--dq-width` | `dq_width`、默认 `mrr_byte_lane`、`chip[].size` | 16 | 与 byte mode 强制联动（DQ8↔byte1，其他↔byte0）；共同决定每颗 die 容量/行地址；可选 `--orbit-mrr-byte-lane` 覆盖默认 MRR lane mask（需 Python orbit 路径） |
 | `--orbit-num-rank {1,2}` | `num_rank`、`chip[0..rank-1]` | 1 | 只允许 1/2；rank=2 才能使用 mixed/interleaving |
 | `--orbit-mixed {0,1}` | `mixed`、rank1 `density*2`、chip size | 0 | 仅 rank=2 生效；容量推导 rank_factor=3 |
-| `--orbit-byte-mode {0,1}` | byte mode 行地址调整（x8 时 `num_row+1`） | 0 | 硬件上应与 `--dq-width 8/16` 一致 |
+| `--orbit-byte-mode {0,1}` | byte mode 行地址调整（x8 时 `num_row+1`） | 由 `--dq-width` 推导（8→1，其他→0） | 与 `--dq-width` 强制联动：显式不一致会报错；UI 中 DQ Width 变化自动同步 Byte Mode，加载 JSON/二进制不一致时阻止生成 |
+| `--orbit-mrr-byte-lane 0..0xFF` | `mrr_byte_lane` | 由 `dq_width` 派生（32→0x11、8→0xFF、16/4→0x55） | 板级 MRR byte-lane 选择 mask（0..255）；可在 UI 十六进制输入/JSON/Python 路径覆盖；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前运行时会硬编码覆盖 `0x101/0x202`，详见 `training-odt-constraints.md` 第 3.4 节 |
+| `--orbit-byte-lane-inversion 0..0xFF` | `byte_lane_inversion` | 0x00 | 板级 byte-lane 内 bit 顺序反转 mask（0..255）；`orbit_init.c` 按表写入；UI 支持十进制或 `0x00..0xFF` 输入 |
 | `--orbit-rank-interleaving {0,1}` | `rank_interleaving` | 1 | 仅 rank=2 有意义 |
 | `--target-ddr-size MB` | `num_of_region`、`region_start[2]`、`region_end[2]` | 由拓扑推导；可显式覆盖 | 运行时总容量：`1024 <= MB <= min(颗粒 geometry, 32768)` 且 MB 对齐；`>2048MB` 生成两个 region（region0 `0x80000000..0xFFFFFFFF`，region1 `DRAM1_BASE..`），`<=2048MB` 只生成 region0；2ch 存储地址 `/2`；固件还会对照实际物理 geometry、编译容量上限 `TARGET_DDRSIZE` 校验 |
 | `--orbit-freq-level {0..4}` | `dram_t_ck`、`dfs_lvl_t_ck[3]`、`timingtable_size`、LP4 `lpddr4_rpre` | 0 | 频率集合必须都在 timing 半区前 4 行按精确 `t_ck` 找到；JSON `dfs_lvl_t_ck` 可手工指定 DFS 列表（0 为空槽；有效项连续、严格递增、位于支持 PLL/rate-map 列表；`timingtable_size=1+有效 DFS 数`）；`--dram-tck`/JSON `dram_t_ck` 可覆盖主频；当前支持点：LP5 `1256/1332/1428/1456/1672/2224/2512/5000`（ratio 4；5000 用 ratio 2），LP4 `471/938/1631/2500`（ratio 2） |
@@ -108,7 +110,7 @@
 `gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`；C 路径不解析 JSON 覆盖）。除上述 CLI 对应字段外，还可覆盖例如：
 
 - `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`、从 Level 0 连续、严格递增、唯一且每个值都精确存在于 timing table 前 4 行；仅支持 SCP PLL/rate-map 点；未用槽位填 0，`timingtable_size` 按有效非零项数量推导）；`dram_t_ck` 可在 JSON 中显式覆盖主频（同样必须满足精确匹配与支持频点约束）；
-- `link_err_cnt_th`、`byte_lane_inversion` 等 registry 中暴露的标量字段；
+- `link_err_cnt_th`、`mrr_byte_lane`、`byte_lane_inversion` 等 registry 中暴露的标量字段（后两者已在 UI/CLI 暴露；`mrr_byte_lane`/`byte_lane_inversion` 范围 0..255）；
 - 数组/结构体字段（如 `chip[]`、`region_start/end`）建议不要直接在 JSON 手写：`ddr_config_init` 会跳过大部分数组类型，容量/geometry 请通过 `--target-ddr-size`/`--orbit-config-density`/`--orbit-num-rank` 等标准参数生成，保证 region 与 geometry 自洽；
 - GUI（`python3 gui.py`）提供对应控件、Load/Save JSON、Load Binary、Analyze 和 Replace Timing。
 

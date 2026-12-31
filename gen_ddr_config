@@ -27,6 +27,16 @@ def compile_test_c(ddr_type: str, two_channel: str, density: int, exec_file: str
                    lp5_freq_set: str = "6000", num_rank: int = 1,
                    target_ddr_size: int = None) -> bool:
 
+    if dq_width not in (4, 8, 16, 32):
+        print(f"error: unsupported dq_width={dq_width} (must be 4/8/16/32)")
+        return False
+    expected_byte_mode = 1 if dq_width == 8 else 0
+    if int(byte_mode) != expected_byte_mode:
+        print("error: byte_mode=%s does not match dq_width=%s "
+              "(byte_mode must be %d: x8 iff dq_width=8)" %
+              (byte_mode, dq_width, expected_byte_mode))
+        return False
+
     if not os.path.exists("ddr_config_bin.c"):
         print("error: ddr_config_bin.c not found in current directory")
         return False
@@ -106,8 +116,9 @@ def main():
                         help="DDR_FREQ_LEVEL (0=6400, 1=6000, 2=5500, 3=4800, 4=3200 for LP5)")
     parser.add_argument("--default-ch", type=int, default=0, choices=[0, 1],
                         help="single-channel default OMC (0 or 1)")
-    parser.add_argument("--byte-mode", type=int, default=0, choices=[0, 1],
-                        help="orbit byte mode (0=x16, 1=x8)")
+    parser.add_argument("--byte-mode", type=int, default=None, choices=[0, 1],
+                        help="orbit byte mode (0=x16, 1=x8); must match "
+                             "--dq-width (8->1, otherwise 0); omitted derives")
     parser.add_argument("--mixed", type=int, default=0, choices=[0, 1],
                         help="mixed rank density flag")
     parser.add_argument("--dq-width", type=int, default=16, choices=[4, 8, 16, 32],
@@ -121,6 +132,15 @@ def main():
     parser.add_argument("--clean", action="store_true", help="remove the executable after running")
 
     args = parser.parse_args()
+
+    expected_byte_mode = 1 if args.dq_width == 8 else 0
+    if args.byte_mode is None:
+        args.byte_mode = expected_byte_mode
+    elif args.byte_mode != expected_byte_mode:
+        parser.error(
+            '--byte-mode %d does not match --dq-width %d '
+            '(byte_mode must be %d: x8 iff dq_width=8)'
+            % (args.byte_mode, args.dq_width, expected_byte_mode))
 
     if not check_gcc_installed():
         print("error: gcc not found; please install it (e.g. sudo apt install gcc)")

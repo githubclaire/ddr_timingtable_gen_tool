@@ -69,6 +69,30 @@ class BrowserApiTests(unittest.TestCase):
                          'timing_table')
         self.assertEqual(len(analyzed['data']['timing_entries']['entries']), 4)
 
+    def test_generate_dq_byte_link_and_swap_fields(self):
+        params = base_params('lpddr5')
+        params['dq-width'] = '8'
+        params['orbit-byte-mode'] = '0'
+        bad = self._call(web_browser_api.generate, params)
+        self.assertFalse(bad['success'])
+        self.assertIn('does not match dq-width', bad.get('message', ''))
+
+        params['orbit-byte-mode'] = '1'
+        params['mrr-byte-lane'] = '0xA5'
+        params['byte-lane-inversion'] = '0x03'
+        gen = self._call(web_browser_api.generate, params)
+        self.assertTrue(gen['success'], gen)
+        analyzed = self._call(web_browser_api.analyze_upload, {
+            'name': 'generated.bin',
+            'data_b64': gen['binary_b64'],
+            'dram_type_override': 'lpddr5',
+        })
+        self.assertTrue(analyzed['success'], analyzed)
+        orbit = analyzed['data']['orbit']
+        self.assertEqual(orbit['dq_width'], 8)
+        self.assertEqual(int(orbit['mrr_byte_lane'], 16), 0xA5)
+        self.assertEqual(int(orbit['byte_lane_inversion'], 16), 0x03)
+
     def test_analyze_soc_and_gpu_images(self):
         fwpk = tfi.build_fwpk([
             ('timing_table_lpddr4', self.lp4_single),

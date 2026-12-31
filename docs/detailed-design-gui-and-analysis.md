@@ -139,6 +139,13 @@ Main sections/cards:
     source/download copies. Defaults for temp sensing / periodic training /
     self-refresh thresholds are synced with effective code values
     (`periodic_training_period` UI default = 32928 = 164000 & 0xffff).
+  - DQ Width <-> Byte Mode linkage: changing DQ Width updates Byte Mode
+    (`dq_width==8` -> x8/1, other widths -> x16/0) and resets the default MRR
+    byte lane; mismatched values (manual edit or loaded JSON/binary) show an
+    inline error and block Generate; backend/CLI/C template reject mismatches.
+  - Board swap fields: `mrr-byte-lane` and `byte-lane-inversion` are visible
+    0..0xFF uppercase/lowercase hex or decimal inputs with field-level
+    validation; UI fills defaults from DQ width and `0x00`.
 - Frequency selection cannot be arbitrary: `freq_plan.py` and the matching
   frontend validation enforce supported points, exact Periods conversion,
   Main/DFS ordering/continuity/uniqueness and maximum 4 active points.

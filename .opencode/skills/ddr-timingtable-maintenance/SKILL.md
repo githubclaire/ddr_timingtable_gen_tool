@@ -217,10 +217,12 @@ Full guide: `docs/training-odt-constraints.md`. Key invariants:
   validates (`orbit_field_registry.validate_orbit_values`, `ddr_config_init`,
   `gen_timing_params`). **SoC chip board override** in
   `mod_arise2_omc.c::arise2_omc_start()` overwrites `phy_odt` and
-  `otd_ck/cs/ca`: PMIC/21A/24A=5, 20A3=6, Laptop=7, HH_MINIPC=6, unknown/else=5
-  (so timing-table value does NOT take effect on SoC chip, including unknown
-  board today). GPU mode has no board override and uses table value (DDR6400
-  tuned default 6; LP5 should match MR17 SOC_ODT=6).
+  `otd_ck/cs/ca` for recognized boards: PMIC/21A/24A=5, 20A3=6, Laptop=7,
+  HH_MINIPC=6; **unknown/else keeps timing-table values** (logs
+  `keep timing-table phy_odt=...`, factory default table still 5/1/1/1).
+  Older firmware without that change still forces 5/1/1/1 on unknown boards.
+  GPU mode has no board override and uses table value (DDR6400 tuned default
+  6; LP5 should match MR17 SOC_ODT=6).
 - **ODT / MR mappings**:
   - `otd_ck/cs/ca` (0/1) -> LP5 MR17 OP[3]/[4]/[5] ODTD_CK/CS/CA; LP4 path
     uses compile-time `LPDDR4_ODTE_CK/CS`, `LPDDR4_ODTD_CA` constants
@@ -248,15 +250,36 @@ Full guide: `docs/training-odt-constraints.md`. Key invariants:
   selections and restores when eligible); `initial_training=0` warning;
   `orbit-phy-odt` error span with `Valid: 0-7 code`; all numeric inputs get
   field error spans (`ensureFieldErrorSpans`) and are validated even in
-  collapsed cards. Defaults match `ddr_config_init.py`/SCP `ddr_config.h`
-  effective values (`periodic_training_period` UI default 32928 = 164000 & 0xffff;
-  temp sensing 32000, zq calibration 160000, SR threshold 32768, PD threshold
-  65535, phy idle 128, t_refiab/t_refipb/t_zqcal unchanged).
-- **Unknown-board debug proposal**: current SCP chip else branch forces
-  `phy_odt=5`; recommended change (documented, not applied) is to keep
-  timing-table `phy_odt/otd_*` in unknown-board branch with explicit log
-  (optional compile switch for production safe fallback), preserving default
-  behavior when table is default.
+  collapsed cards; DQ Width auto-syncs Byte Mode (`validateDqByteMode`,
+  `onDqWidthChange`) and swap hex fields use `validateSwapMaskField`; loaded
+  mismatches never silently rewrite and block Generate. Defaults match
+  `ddr_config_init.py`/SCP `ddr_config.h` effective values
+  (`periodic_training_period` UI default 32928 = 164000 & 0xffff; temp sensing
+  32000, zq calibration 160000, SR threshold 32768, PD threshold 65535,
+  phy idle 128, t_refiab/t_refipb/t_zqcal unchanged).
+- **Unknown-board `phy_odt/otd`**: SCP chip else branch now keeps timing-table
+  `phy_odt` + `otd_ck/cs/ca` (logs `Get Power-Board Type Fail: keep
+  timing-table ...`); factory default table is still 5/1/1/1 so default
+  behavior is unchanged, while custom tables now take effect on unknown boards.
+  Recognized boards still override (PMIC/21A/24A=5, 20A3=6, Laptop=7,
+  HH_MINIPC=6). Old firmware without this change still forces 5/1/1/1.
+- **DQ Width <-> Byte Mode linkage**: enforce `byte_mode == (1 if dq_width==8
+  else 0)`. UI DQ Width change auto-syncs Byte Mode and default MRR lane;
+  manual/loaded mismatches show field error and block Generate; backend
+  `ddr_config_init` / `gui.build_generate_cmd` / `gen_timing_params` (omitted
+  `--orbit-byte-mode` derives; explicit mismatch errors) / `gen_ddr_config`
+  and C `ddr_config.h` `#error` all reject mismatches. Tests cover mismatch
+  rejection and CTests parity.
+- **Board swap / lane mapping**: `mrr_byte_lane` (0..0xFF, default 32→0x11,
+  8→0xFF, else 0x55) and `byte_lane_inversion` (0..0xFF, default 0) are now
+  visible UI/CLI/JSON fields with range validation (`--orbit-mrr-byte-lane`,
+  `--orbit-byte-lane-inversion` require Python orbit path when overridden).
+  They are hardware-routing dependent MRR lane selection / intra-byte bit
+  inversion, not arbitrary DQ swap. SCP/GPU `DDR_BIT_SW=1` non-HH builds still
+  hardcode `0x101/0x202` for `mrr_byte_lane` and PHY1/3 DCM opcode swap;
+  `byte_lane_inversion` is always applied. `DDR_BIT_SW` itself remains
+  compile-time and is not table-selectable yet (would need explicit field +
+  firmware changes + board validation).
 
 ## Firmware image (FIP / FWU_FIP / FWPK / GPU flash) parsing and replacement
 
@@ -529,8 +552,10 @@ python3 tools/refresh_golden_refs.py
   content-based and raw timing input must never be accepted for replacement.
 - Forgetting to copy new customer docs into static Pages build (`_site/docs/`).
 - Setting `phy_odt` outside 0..7 (3-bit PHY field masks wrap) or assuming it
-  takes effect on SoC chip without accounting for board-type overrides; on
-  unknown SoC boards the else branch still forces 5.
+  takes effect on recognized SoC boards (board-type override still forces
+  their values); unknown/else now keeps table values in new SCP firmware,
+  old firmware still forces 5. Also note `mrr_byte_lane` is still overridden
+  on `DDR_BIT_SW=1` non-HH firmware; `DDR_BIT_SW` is compile-time only.
 - Assuming `otd_ck/cs/ca` affect LP4 (LP4 uses compile-time constants), or
   trying to configure arbitrary MR registers through the runtime `lp4_mr*`/
   `lp5_mr*` shadow fields.

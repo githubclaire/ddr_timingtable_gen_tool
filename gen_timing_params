@@ -690,7 +690,12 @@ def parse_args():
 
     orbit_grp = parser.add_argument_group(title="Orbit configuration", description="Parameters for orbit_config binary generation")
     orbit_grp.add_argument('--two-channel', action='store_true', help='Enable two-channel mode (DDR_TWO_CHANNEL=1)')
-    orbit_grp.add_argument('--orbit-byte-mode', type=int, default=0, choices=[0,1], help='Byte mode for LPDDR4 (0=x16, 1=x8)')
+    orbit_grp.add_argument('--orbit-byte-mode', type=int, default=None, choices=[0,1],
+                           help='Byte mode (0=x16, 1=x8); must match --dq-width (8->1, otherwise 0); omitted derives from --dq-width')
+    orbit_grp.add_argument('--orbit-mrr-byte-lane', type=lambda s: int(s, 0), default=None,
+                           help='MRR byte-lane select mask 0..0xFF (default derived from --dq-width: 32->0x11, 8->0xFF, else 0x55); board lane swap dependent; requires --orbit-config-use-python when overridden')
+    orbit_grp.add_argument('--orbit-byte-lane-inversion', type=lambda s: int(s, 0), default=None,
+                           help='MRR byte-lane bit-inversion mask 0..0xFF (default 0); board bit order dependent; requires --orbit-config-use-python when overridden')
     orbit_grp.add_argument('--orbit-mixed', type=int, default=0, choices=[0,1], help='Mixed rank density flag')
     orbit_grp.add_argument('--orbit-rank-interleaving', type=int, default=1, choices=[0,1], help='Rank interleaving enable')
     orbit_grp.add_argument('--orbit-num-rank', type=int, default=1, choices=[1,2], help='Number of ranks (max 2)')
@@ -780,6 +785,16 @@ def parse_args():
             sys.exit("error: failed to load --config %s: %s" % (_cfg_path, _e))
 
     args = parser.parse_args()
+    # DQ width and byte mode are linked: the timing engine treats dq_width==8
+    # as x8 byte mode, and orbit_update_chips() applies the matching row-bit.
+    _expected_byte_mode = 1 if int(args.dq_width) == 8 else 0
+    if args.orbit_byte_mode is None:
+        args.orbit_byte_mode = _expected_byte_mode
+    elif int(args.orbit_byte_mode) != _expected_byte_mode:
+        parser.error(
+            'orbit byte mode mismatch: --dq-width %d requires '
+            '--orbit-byte-mode %d (byte_mode=1 iff dq_width=8)'
+            % (int(args.dq_width), _expected_byte_mode))
     _cfg_keys = {str(k).replace('-', '_') for k in _cfg_data}
     args.frequency_plan_explicit = bool(
         any(tok == '--orbit-freq-level' or
@@ -974,6 +989,8 @@ def generate_orbit_config_bin(args):
         # implementation byte-identical to the C path.
         field_map = {
             'orbit_byte_mode': 'byte_mode',
+            'orbit_mrr_byte_lane': 'mrr_byte_lane',
+            'orbit_byte_lane_inversion': 'byte_lane_inversion',
             'orbit_mixed': 'mixed',
             'orbit_rank_interleaving': 'rank_interleaving',
             'orbit_num_rank': 'num_rank',
@@ -1023,6 +1040,10 @@ def generate_orbit_config_bin(args):
             if not hasattr(args, arg_name):
                 continue
             value = getattr(args, arg_name)
+            # Optional args use None to mean "let ddr_config_init derive the
+            # default from dq_width" (mrr_byte_lane) or zero (inversion).
+            if arg_name in ('orbit_mrr_byte_lane', 'orbit_byte_lane_inversion') and value is None:
+                continue
             # LP4 rpre uses -1 as "automatic"; do not force it into the struct.
             if arg_name == 'orbit_lpddr4_rpre' and value is not None and value >= 0:
                 overrides[field_name] = value
@@ -1107,6 +1128,11 @@ def generate_orbit_config_bin(args):
         # Use original C implementation via gen_ddr_config
         import subprocess
         import shutil
+        if (getattr(args, 'orbit_mrr_byte_lane', None) is not None or
+                getattr(args, 'orbit_byte_lane_inversion', None) is not None):
+            sys.exit(
+                '--orbit-mrr-byte-lane / --orbit-byte-lane-inversion require '
+                '--orbit-config-use-python (or pass them via JSON)')
         if getattr(args, 'dram_tck', None) is not None:
             from freq_plan import level_table
             if int(args.dram_tck) != level_table(

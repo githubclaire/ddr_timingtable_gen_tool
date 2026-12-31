@@ -75,6 +75,8 @@ EXACT_ORBIT = {
     'orbit-rfm-en': 'rfm_en',
     'orbit-dsm-en': 'dsm_en',
     'orbit-ca-odt': 'ca_odt',
+    'mrr-byte-lane': 'mrr_byte_lane',
+    'byte-lane-inversion': 'byte_lane_inversion',
     'orbit-phy-odt': 'phy_odt',
     'orbit-otd-ck': 'otd_ck',
     'orbit-otd-cs': 'otd_cs',
@@ -121,7 +123,6 @@ DERIVED = {
     'dfs-lvl-t-ck-0': 'orbit.dfs_lvl_t_ck[0]',
     'dfs-lvl-t-ck-1': 'orbit.dfs_lvl_t_ck[1]',
     'dfs-lvl-t-ck-2': 'orbit.dfs_lvl_t_ck[2]',
-    'mrr-byte-lane': 'orbit.mrr_byte_lane (computed from dq-width)',
     'omc-freq-ratio': 'orbit.omc_freq_ratio (fixed by DRAM type)',
     'phy-freq-ratio': 'orbit.phy_freq_ratio (fixed by DRAM type)',
 }
@@ -292,6 +293,8 @@ class FullRoundTrip(unittest.TestCase):
             'regional-clock-gating': '0', 'dram-clock-gating': '0',
             'phy-clock-gating': '1',
             'dq-width': '8',
+            'mrr-byte-lane': '0xFF',
+            'byte-lane-inversion': '0x03',
         })
         data = generate_and_analyze(p)
         orbit = data['orbit']
@@ -302,7 +305,7 @@ class FullRoundTrip(unittest.TestCase):
             actual = orbit[field]
             if isinstance(actual, str):
                 actual = int(actual, 16)
-            self.assertEqual(actual, int(expected),
+            self.assertEqual(actual, int(str(expected), 0),
                              '%s -> %s mismatch' % (gui_name, field))
 
         self.assertTrue(data['two_channel'])
@@ -311,6 +314,7 @@ class FullRoundTrip(unittest.TestCase):
         self.assertEqual(orbit['dram_t_ck'], 1256)  # 6400 set level 0
         self.assertEqual(list(orbit['dfs_lvl_t_ck']), [1672, 2512, 5000])
         self.assertEqual(int(orbit['mrr_byte_lane'], 16), 0xFF)
+        self.assertEqual(int(orbit['byte_lane_inversion'], 16), 0x03)
 
         # byte mode / mixed inferred from chip geometry
         rows = _expected_rows('lpddr5', 16, 1, 1, 2)
@@ -334,7 +338,9 @@ class IndividualFields(unittest.TestCase):
                     'periods': '364 418 628 2500', 'dram-tck': '1456'}),
         ('lpddr5', {'orbit-freq-level': '4',
                     'periods': '628 2500', 'dram-tck': '2512'}),
-        ('lpddr5', {'orbit-byte-mode': '1'}),
+        ('lpddr5', {'dq-width': '8', 'orbit-byte-mode': '1',
+                    'mrr-byte-lane': '0xFF'}),
+        ('lpddr5', {'mrr-byte-lane': '0x11', 'byte-lane-inversion': '0x05'}),
         ('lpddr5', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
         ('lpddr5', {'orbit-phy-odt': '7'}),
         ('lpddr5', {'orbit-otd-ck': '0'}),
@@ -353,7 +359,8 @@ class IndividualFields(unittest.TestCase):
                     'dfs-lvl-t-ck-2': '2512'}),
         ('lpddr4', {'orbit-config-density': '4'}),
         ('lpddr4', {'orbit-default-ch': '1'}),
-        ('lpddr4', {'orbit-byte-mode': '1'}),
+        ('lpddr4', {'dq-width': '8', 'orbit-byte-mode': '1',
+                    'mrr-byte-lane': '0xFF'}),
         ('lpddr4', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
     ]
 
@@ -372,7 +379,7 @@ class IndividualFields(unittest.TestCase):
                     actual = orbit[field]
                     if isinstance(actual, str):
                         actual = int(actual, 16)
-                    expected = int(p[gui_name])
+                    expected = int(str(p[gui_name]), 0)
                     if field == 'periodic_training_period':
                         expected &= 0xFFFF  # uint16 struct field
                     self.assertEqual(actual, expected,

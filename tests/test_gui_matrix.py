@@ -67,6 +67,8 @@ def base_params(dram_type='lpddr4', **overrides):
         'orbit-reboot-with-mrw': '1',
         'orbit-rfm-en': '1',
         'orbit-ca-odt': '1',
+        'mrr-byte-lane': '0x55',
+        'byte-lane-inversion': '0x00',
         'orbit-phy-odt': '5',
         'orbit-otd-ck': '1',
         'orbit-otd-cs': '1',
@@ -222,6 +224,14 @@ def run_case(case, params):
     case.assertEqual(orbit['omc_channel'],
                      2 if two_channel else int(params['orbit-default-ch']))
     case.assertEqual(orbit['phy_odt'], int(params['orbit-phy-odt']))
+    mrr_actual = orbit['mrr_byte_lane']
+    if isinstance(mrr_actual, str):
+        mrr_actual = int(mrr_actual, 16)
+    case.assertEqual(mrr_actual, int(params['mrr-byte-lane'], 0))
+    inv_actual = orbit['byte_lane_inversion']
+    if isinstance(inv_actual, str):
+        inv_actual = int(inv_actual, 16)
+    case.assertEqual(inv_actual, int(params['byte-lane-inversion'], 0))
 
     boot, _ = _levels(params)
     case.assertEqual(orbit['dram_t_ck'], boot)
@@ -294,8 +304,10 @@ class GuiCaseMatrix(unittest.TestCase):
 
     def test_lp4_dual_byte_mixed_rank2(self):
         p = base_params('lpddr4', **{
-            'two-channel': '1', 'orbit-byte-mode': '1', 'orbit-mixed': '1',
-            'orbit-num-rank': '2', 'orbit-config-density': '8',
+            'two-channel': '1', 'dq-width': '8', 'orbit-byte-mode': '1',
+            'orbit-mixed': '1', 'orbit-num-rank': '2',
+            'orbit-config-density': '8', 'mrr-byte-lane': '0xFF',
+            'byte-lane-inversion': '0x03',
         })
         run_case(self, p)
 

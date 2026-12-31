@@ -154,6 +154,27 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     except ImportError:
         pass
 
+    # Byte mode is not an independent physical choice: the timing engine
+    # derives x8 byte mode from dq_width==8, and orbit_update_chips() adds the
+    # x8 row bit when byte_mode==1.  Reject mismatches instead of generating a
+    # table whose timing geometry and chip geometry disagree.
+    dq_width_val = int(kwargs.get('dq_width', 16))
+    if dq_width_val not in (4, 8, 16, 32):
+        raise ValueError('dq_width must be one of 4, 8, 16, 32 (got %r)' % dq_width_val)
+    expected_byte_mode = 1 if dq_width_val == 8 else 0
+    try:
+        byte_mode_val = int(byte_mode)
+    except (TypeError, ValueError):
+        raise ValueError('byte_mode must be 0 or 1 (got %r)' % (byte_mode,))
+    if byte_mode_val not in (0, 1):
+        raise ValueError('byte_mode must be 0 or 1 (got %r)' % (byte_mode,))
+    if byte_mode_val != expected_byte_mode:
+        raise ValueError(
+            'byte_mode=%d does not match dq_width=%d (byte_mode must be %d: '
+            'x8 byte mode requires dq_width=8; all other DQ widths use '
+            'byte_mode=0)' % (byte_mode_val, dq_width_val,
+                              expected_byte_mode))
+
     # --- Clock / timingtable_size / DFS levels -----------------------------
     cfg.reboot = 0
     cfg.rclk_t_ck = 20000
@@ -272,7 +293,7 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.dram_boot = BY_MC
     cfg.reqq_depth = 40
     cfg.ctrl_dq_width = 16
-    cfg.dq_width = kwargs.get('dq_width', 16)
+    cfg.dq_width = dq_width_val
     cfg.ch_intr_size = CH_256
 
     dq_w = cfg.dq_width
@@ -282,8 +303,21 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
         default_lane = 0xFF
     else:
         default_lane = 0x55
-    cfg.mrr_byte_lane = kwargs.get('mrr_byte_lane', default_lane)
-    cfg.byte_lane_inversion = kwargs.get('byte_lane_inversion', 0)
+
+    def _mask_value(raw, default):
+        if raw is None:
+            return default
+        if isinstance(raw, str):
+            text = raw.strip()
+            try:
+                return int(text, 0)
+            except ValueError:
+                return int(text, 10)
+        return int(raw)
+
+    cfg.mrr_byte_lane = _mask_value(kwargs.get('mrr_byte_lane'), default_lane)
+    cfg.byte_lane_inversion = _mask_value(
+        kwargs.get('byte_lane_inversion'), 0)
     cfg.chip[0].size = cfg.density * cfg.ctrl_dq_width // cfg.dq_width
     cfg.chip[1].size = cfg.density * cfg.ctrl_dq_width // cfg.dq_width
     # N.B. orbit_update_chips() below updates each rank's size using the

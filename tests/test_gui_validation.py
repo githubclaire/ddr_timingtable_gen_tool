@@ -300,6 +300,11 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('MR17 OP[3]', self.html)
         self.assertIn('Enhanced NT-ODT', self.html)
         self.assertIn('ensureFieldErrorSpans', self.html)
+        self.assertIn('function validateDqByteMode', self.html)
+        self.assertIn('function onDqWidthChange', self.html)
+        self.assertIn('function validateSwapMaskField', self.html)
+        self.assertIn('name="byte-lane-inversion"', self.html)
+        self.assertIn('id="dq-byte-mode-error"', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):
@@ -561,6 +566,7 @@ class TestUiOverhaulHtml(unittest.TestCase):
             'wck-1to4-upto', 'nt-odt-upto', 'bg-mode-upto',
             'orbit-config-density', 'orbit-byte-mode', 'orbit-num-rank',
             'orbit-mixed', 'two-channel', 'mrr-byte-lane',
+            'byte-lane-inversion',
             'regional-clock-gating', 'dram-clock-gating', 'phy-clock-gating',
             'dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1', 'dfs-lvl-t-ck-2',
         ]
