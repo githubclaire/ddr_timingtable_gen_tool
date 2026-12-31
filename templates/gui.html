@@ -2332,6 +2332,18 @@ function handleTimingUnitChange(e) {
     updateAllDualReadouts();
 }
 
+// Loaded JSON and analyzed binary values are canonical ps. If the UI is
+// currently showing MT/s, convert existing fields back to ps first so the
+// incoming ps values are not misinterpreted.
+function ensureTimingUnitPs() {
+    const psRadio = document.querySelector('input[name="timing-unit"][value="ps"]');
+    const mtRadio = document.querySelector('input[name="timing-unit"][value="MTs"]');
+    if (psRadio && mtRadio && mtRadio.checked) {
+        psRadio.checked = true;
+        handleTimingUnitChange({target: psRadio});
+    }
+}
+
 // Dual readout display
 function updateDualReadout(fieldName) {
     const field = document.querySelector(`[name="${fieldName}"]`);
@@ -3019,6 +3031,7 @@ async function submitReplaceTiming() {
 }
 
 function fillGuiFromAnalysis(data) {
+    ensureTimingUnitPs();
     let loadedMainTck = null;
     let loadedDfs = null;
     let loadedPeriods = '';
@@ -3650,14 +3663,7 @@ async function generate() {
     if (!validateForm()) return;
     if (!validateTimingRanges()) return;
 
-    const form = document.getElementById('paramsForm');
-    const formData = new FormData(form);
-    const params = {};
-    for (let [key, value] of formData.entries()) params[key] = value;
-    params['dram-type'] = getDramType();
-    const checkboxes = form.querySelectorAll('input[type="checkbox"]');
-    checkboxes.forEach(cb => params[cb.name] = cb.checked ? '1' : '0');
-    convertTimingParamsToPs(params);
+    const params = collectFormParams();
 
     // Disable form during generation (Phase 4)
     const genBtn = document.getElementById('generateBtn');
@@ -3741,6 +3747,7 @@ async function loadJson() {
 }
 
 function applyLoadedParams(params) {
+    ensureTimingUnitPs();
     const freqKeys = {
         'dram-tck': true,
         'dfs-lvl-t-ck-0': true,

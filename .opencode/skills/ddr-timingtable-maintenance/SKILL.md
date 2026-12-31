@@ -404,8 +404,9 @@ python3 tools/refresh_golden_refs.py
 - Timing-only 4 KiB images (zero config area) must parse entries and report
   `orbit.available = false` instead of failing.
 - Customer UI must show fixed MT/s/Gbps dropdowns/derived Periods and keep
-  internal/JSON/API values canonical ps; unsupported loaded values must warn and
-  require re-selection, not silently rewrite.
+  internal/JSON/API values canonical ps (`ensureTimingUnitPs()` resets the unit
+  display to ps before loading JSON/analyzed binaries); unsupported loaded
+  values must warn and require re-selection, not silently rewrite.
 - `Load / Analyze Image...` and `Replace Timing...` must auto-detect SoC FIP/
   FWU_FIP/FWPK vs GPU flash by content; report GPU layout/offset and verify
   bytes outside target are unchanged.

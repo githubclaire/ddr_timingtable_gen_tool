@@ -116,6 +116,9 @@ Main sections/cards:
 - JSON/API/generator payloads are always canonical **ps**:
   `convertTimingParamsToPs()` converts MT/s threshold fields before saving JSON
   or POSTing generation requests; `timing-unit` is not stored in JSON.
+- Loading JSON or analyzing a binary supplies canonical ps values;
+  `ensureTimingUnitPs()` switches the display back to ps first so incoming ps
+  values are never misinterpreted as MT/s.
 - Frequency selection cannot be arbitrary: `freq_plan.py` and the matching
   frontend validation enforce supported points, exact Periods conversion,
   Main/DFS ordering/continuity/uniqueness and maximum 4 active points.

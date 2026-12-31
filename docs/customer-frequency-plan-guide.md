@@ -153,7 +153,7 @@
   - `Gbps = MT/s / 1000`；
   - LP5 内部 tCK = `tWCK × WCK ratio`（默认阈值 630 下 314/333/357/364/418/556/628 采用 ratio 4，2500 采用 ratio 2 → 内部 tCK 5000）；
   - 以上换算由工具自动完成，客户只需选择/确认 MT/s 档位。
-- **单位切换与双向读数**：Timing Thresholds 卡片的单位切换由 `ps / MHz` 改为 **`ps / MT/s`**。在 ps 模式下，每个可编辑阈值输入框下方会自动显示等效数据速率读数（`= 6369 MT/s (6.369 Gbps)` 形式）；切换到 MT/s 时，输入框及其单位标签切为 MT/s / Gbps 等效值，并显示对应的 ps 读数。换算统一使用 `MT/s = 2,000,000 / ps`（字段为 tWCK 或 tCK 周期，DDR 每周期 2 bit；LP5 内部 tCK 与 WCK ratio 由工具自动处理）。固定 MT/s 下拉和自动 Periods 保持内部 ps 提交，不受单位切换影响。Advanced 中的 `min-dram-tck` / `wck-1to4-upto` 仍以 ps 为基准语义，切换 MT/s 时也会按同一公式换算显示。
+- **单位切换与双向读数**：Timing Thresholds 卡片的单位切换由 `ps / MHz` 改为 **`ps / MT/s`**。在 ps 模式下，每个可编辑阈值输入框下方会自动显示等效数据速率读数（`= 6369 MT/s (6.369 Gbps)` 形式）；切换到 MT/s 时，输入框及其单位标签切为 MT/s / Gbps 等效值，并显示对应的 ps 读数。换算统一使用 `MT/s = 2,000,000 / ps`（字段为 tWCK 或 tCK 周期，DDR 每周期 2 bit；LP5 内部 tCK 与 WCK ratio 由工具自动处理）。固定 MT/s 下拉和自动 Periods 保持内部 ps 提交，不受单位切换影响。加载 JSON 或分析二进制时字段值为规范 ps，界面会自动切回 ps 模式显示，避免把 ps 值误当 MT/s。Advanced 中的 `min-dram-tck` / `wck-1to4-upto` 仍以 ps 为基准语义，切换 MT/s 时也会按同一公式换算显示。
 - **阈值方向**：`*-upto` 字段的语义是“周期 ≤ 阈值时启用”，换算成 MT/s 后等价于“数据速率 ≥ 显示值（MT/s）时启用”；阈值越大表示功能覆盖到越慢的频点（在 MT/s 模式下数值越小）。`wck-always-on-from/upto` 仍是周期窗口语义，填入 MT/s 时仅作为等效数据速率显示，后台始终按换算后的 ps 窗口判断。
 - 受支持档位使用软件 `rate map` 的标称 MT/s（与 `SwInfo`/`DdrFreqIdx` 及客户 datasheet 对标）；恰好位于 6400/5500 等边界的产品名与 PLL 实际频率可能有约 0.5% 差异（如 6400→实际约 6368 MT/s），这是原有 PLL/命名约定。Advanced 中添加的额外未使用 Period 行的 MT/s 为按公式计算的近似值（界面显示 `≈`）。
 

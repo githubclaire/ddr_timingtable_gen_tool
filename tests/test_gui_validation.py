@@ -282,7 +282,9 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('function MTsToPs', self.html)
         self.assertIn('2000000 / ps', self.html)
         self.assertIn('function convertTimingParamsToPs', self.html)
+        self.assertIn('function ensureTimingUnitPs', self.html)
         self.assertIn("key !== 'timing-unit'", self.html)
+        self.assertIn('ensureTimingUnitPs();', self.html)
         self.assertIn('firmware-timing-replace-guide.md', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
