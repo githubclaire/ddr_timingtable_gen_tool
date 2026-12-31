@@ -155,6 +155,10 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     t_ck_set = _t_ck_set(dram_type, ddr_freq_level, lp5_freq_set)
     cfg.timingtable_size = len(t_ck_set)
     cfg.dram_t_ck = t_ck_set[0]
+    # Optional explicit main-frequency override (GUI dram-tck / JSON
+    # dram_t_ck).  Applied before derived fields such as lpddr4_rpre.
+    if kwargs.get('dram_t_ck') is not None:
+        cfg.dram_t_ck = int(kwargs['dram_t_ck'])
     # Remaining (slower) points go into dfs_lvl_t_ck; unused slots stay zero.
     for i in range(MAXSIZEOF_TIMINGTAB - 1):
         cfg.dfs_lvl_t_ck[i] = t_ck_set[i + 1] if i + 1 < len(t_ck_set) else 0
@@ -344,11 +348,18 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     orbit_update_chips(cfg, byte_mode, mixed, dram_type)
 
     # --- DFS level override (GUI/JSON sends an explicit 3-entry list) ------
+    # ``dfs_lvl_t_ck`` uses 0 for unused trailing slots; timingtable_size is
+    # derived from the number of active nonzero DFS points plus the main.
+    # gen_timing_params validates contiguity/order/exact timing-entry match.
     dfs_override = kwargs.get('dfs_lvl_t_ck')
     if dfs_override is not None:
+        active_dfs = 0
         for i in range(MAXSIZEOF_TIMINGTAB - 1):
-            if i < len(dfs_override):
-                cfg.dfs_lvl_t_ck[i] = int(dfs_override[i])
+            value = int(dfs_override[i]) if i < len(dfs_override) else 0
+            cfg.dfs_lvl_t_ck[i] = value
+            if value != 0:
+                active_dfs += 1
+        cfg.timingtable_size = 1 + active_dfs
 
     # --- Additional scalar overrides (JSON / CLI) --------------------------
     # ctypes arrays/structures are skipped: assigning a scalar to them fails.

@@ -125,6 +125,8 @@ def _args_to_gui_params(dt, args, freqs, level, two_channel, default_ch):
             i += 1
 
     set_dfs_for_level(p)
+    from freq_plan import level_table
+    p['dram-tck'] = str(level_table(dt, level)[0])
     return p
 
 

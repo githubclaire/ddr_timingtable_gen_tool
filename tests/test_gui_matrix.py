@@ -56,7 +56,7 @@ def base_params(dram_type='lpddr4', **overrides):
         'write-lecc-upto': '625',
         'min-dram-tck': '314' if is_lp5 else '468',
         'dram-tck': '1256' if is_lp5 else '471',
-        'periods': '314 418 556 2500' if is_lp5 else '938 1631 2500',
+        'periods': '314 418 628 2500' if is_lp5 else '471 938 1631 2500',
         'orbit-config-density': '16',
         'orbit-byte-mode': '0',
         'orbit-mixed': '0',
@@ -104,9 +104,9 @@ def base_params(dram_type='lpddr4', **overrides):
     }
     if is_lp5:
         params.update({
-            'wck-1to4-upto': '625',
+            'wck-1to4-upto': '630',
             'wck-always-on-from': '0',
-            'wck-always-on-upto': '10000',
+            'wck-always-on-upto': '630',
             'nt-odt-upto': '625',
             'bg-mode-upto': '625',
             'wck-hf-upto': '625',
@@ -317,17 +317,24 @@ class GuiCaseMatrix(unittest.TestCase):
         run_case(self, p)
 
     def test_lp5_single_level1(self):
-        p = base_params('lpddr5', **{'orbit-freq-level': '1'})
+        p = base_params('lpddr5', **{
+            'orbit-freq-level': '1', 'periods': '333 418 628 2500',
+            'dram-tck': '1332',
+        })
         run_case(self, p)
 
     def test_lp5_single_level3(self):
         p = base_params('lpddr5', **{
             'orbit-freq-level': '3', 'orbit-config-density': '8',
+            'periods': '418 628 2500', 'dram-tck': '1672',
         })
         run_case(self, p)
 
     def test_lp5_single_level4(self):
-        run_case(self, base_params('lpddr5', **{'orbit-freq-level': '4'}))
+        run_case(self, base_params('lpddr5', **{
+            'orbit-freq-level': '4', 'periods': '628 2500',
+            'dram-tck': '2512',
+        }))
 
     def test_lp5_training_all_off(self):
         p = base_params('lpddr5', **{
@@ -342,9 +349,13 @@ class GuiCaseMatrix(unittest.TestCase):
         run_case(self, p)
 
     def test_lp5_custom_dfs_and_thresholds(self):
+        # Hmm custom DFS must be supported by SCP PLL lookup + rate map and
+        # present exactly in the timing entries: 1256 main + 1332/1672/2224
+        # DFS from tWCK 314/333/418/556 (4:1).
         p = base_params('lpddr5', **{
-            'dfs-lvl-t-ck-0': '1500', 'dfs-lvl-t-ck-1': '1700',
-            'dfs-lvl-t-ck-2': '2600',
+            'periods': '314 333 418 556',
+            'dfs-lvl-t-ck-0': '1332', 'dfs-lvl-t-ck-1': '1672',
+            'dfs-lvl-t-ck-2': '2224',
             'dynamic-power-down-threshold': '4096',
             'dynamic-self-refresh-threshold': '1024',
             'orbit-zq-bg-mode': '0', 'orbit-dsm-en': '1',

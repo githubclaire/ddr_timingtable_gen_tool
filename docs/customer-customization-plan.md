@@ -6,6 +6,8 @@
 > 实现状态（2026-12-30 更新）：在 2026-12-29 的容量派生/低容量布局基础上，**阶段 0/1 与阶段 2 的 1ch OMC 子集已实现并完成全量板测**（见第 11 节）：同一 1ch 固件仅替换 timing table 可运行时切换 OMC0/OMC1 与 1024/2048/4096 MB 容量；同一 2ch 固件仅替换 timing table 可运行时切换 2048/4096/8192 MB 容量；channel 数量（1ch/2ch）仍为编译期固件属性，错表被拒绝；负向表（512MB、超上限、非法 OMC/channel、region 损坏等）全部验证拒绝。**2026-12-30 续作已完成 32GB 上限守卫、非法表安全停机、错 channel 诊断、U-Boot 编译/DTS 板载启动（ACPI+DTS 双路径）以及真实 GNOME Shell 4K 截图验证/自动化矩阵脚本，见第 12 节；安全启动未验证。** 设计/实现明细、板测矩阵、分析、风险与最终板卡恢复见第 11/12 节。
 > 历史说明（2026-12-29）：`TARGET_DDRSIZE` 推导、低容量布局、2ch 8GB/1ch OMC0/OMC1 4GB 与仅替换 timing table 均已验证，相关记录见第 4/9 节。
 > 阅读提示：第 2-10 节保留原始需求/分析/规划原文，其中“容量/OMC 必须编译期固定、容量变化必须整套重编、U-Boot 未编译/未板测、非法表返回 FWK_E_DATA”等结论是当时的历史状态，**已被第 11/12 节及 `runtime-ddr-config-changes.md` 的最终实现取代**；请以最新实现状态和新增两份文档为准。
+> **2026-12-31 频率联动校验更新**：生成器/GUI/Web API 已强制校验频率计划（`freq_plan.py`）：`Freq Level` 预设同时联动 orbit `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` 与 `Periods`；自定义主频/DFS 必须精确匹配 Periods 换算出的内部 `t_ck`（前 4 条）、严格递增/唯一/连续，并且只能选择当前 SCP 固件 `pll_lookup_table` + `ddr_t_ck_rate_map` 支持的点（默认 `ORBIT_PLL_SOLVER_EN=0`）。当前 LP5 支持 1256/1332/1428/1456/1672/2224/2512/5000，LP4 支持 471/938/1631/2500；其他自定义频率需同步扩展固件频率表或启用 PLL solver 并重新板测。详见 `parameter-relationships.md` 第 3 节。
+
 > 相关文档：[timing-table-variables-and-examples.md](timing-table-variables-and-examples.md)（timing table 可控制变量与修改示例）、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 到运行时容量/1ch OMC 的改动、原因与 GPU mode 适配）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与 timing 替换工具方案）
 
 ---

@@ -826,13 +826,13 @@
                                 <input type="text" name="speed-bin" value="4266" onchange="updateMinDramTck(); updateConfigSummary();">
                             </div>
                             <div class="field field-unit">
-                                <label title="Base DRAM timing (tCK/tWCK) in ps. Range: 100-5000ps">dram_t_ck <span class="param-name">(dram-tck)</span></label>
+                                <label title="Orbit main/boot internal tCK (dram_t_ck). Linked to Freq Level preset; custom values must be a supported PLL/rate-map point and present in Periods. Range: 100-5000ps">Main tCK <span class="param-name">(dram-tck / orbit dram_t_ck)</span></label>
                                 <input type="number" name="dram-tck" value="471" step="1" min="100" max="5000" id="dram-tck">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="dram-tck-readout"></span>
                             </div>
                             <div class="field field-unit">
-                                <label title="Min tCK/tWCK in ps (max operating frequency). Range: 100-5000ps">Min tCK/tWCK <span class="param-name">(min-dram-tck)</span></label>
+                                <label title="Minimum tCK/tWCK period (max operating frequency constraint); every Period must be >= this value. Range: 100-5000ps">Min tCK/tWCK <span class="param-name">(min-dram-tck)</span></label>
                                 <input type="number" name="min-dram-tck" value="314" step="1" min="100" max="5000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="min-dram-tck-readout"></span>
@@ -917,7 +917,7 @@
                         </div>
                         <div class="card-body single-col">
                             <div class="field">
-                                <label title="Target tCK/tWCK periods in ps. Max: LP4=6, LP5=5">Periods (<span id="periods-unit">tCK</span>) <span class="param-name">&mdash; max <span id="periods-limit-hint">6</span></span></label>
+                                <label title="Target tCK/tWCK periods in ps. Max: LP4=6, LP5=5; active orbit main/DFS points must exactly match the converted internal tCK entries (first 4 rows).">Periods (<span id="periods-unit">tCK</span>) <span class="param-name">&mdash; max <span id="periods-limit-hint">6</span></span></label>
                                 <div id="periods-container" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
                                     <!-- Dynamic periods -->
                                 </div>
@@ -927,7 +927,7 @@
                             </div>
                             <div class="freq-viz" id="freqViz"></div>
                             <div class="field" style="margin-top:8px;">
-                                <label title="DFS timing levels in internal tCK (ps). Always internal tCK, even for LP5.">DFS Levels <span class="param-name">(always internal tCK, even for LP5)</span></label>
+                                <label title="DFS timing levels in internal tCK (ps). Always internal tCK, even for LP5. Must be strictly slower (larger tCK) than main tCK, contiguous from Level 0, supported by SCP PLL/rate map, and exactly present in Periods timing entries (first 4 rows).">DFS Levels <span class="param-name">(always internal tCK, even for LP5; 0 = unused)</span></label>
                                 <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
                                     <div class="field field-unit" style="flex:1; min-width:120px;">
                                         <label title="DFS level 0. Range: LP4 468-5000, LP5 938-5000">Level 0</label>
@@ -948,6 +948,15 @@
                                         <span class="dual-readout" id="dfs-lvl-t-ck-2-readout"></span>
                                     </div>
                                 </div>
+                            </div>
+                            <div style="margin-top:10px;font-size:12px;color:var(--text-secondary);line-height:1.6;">
+                                <strong>Linked parameters:</strong> selecting <em>Freq Level</em> applies the preset
+                                main <code>dram_t_ck</code>, DFS levels, <code>timingtable_size</code> and matching
+                                Periods together. Custom Main/DFS/Periods edits are allowed, but generation is rejected
+                                unless Main + active DFS exactly match Periods&#39; converted internal tCK entries
+                                (first 4 rows), are unique/strictly ordered (main fastest), and use points supported by
+                                the SCP PLL lookup + rate map (LP5: 1256/1332/1428/1456/1672/2224/2512/5000;
+                                LP4: 471/938/1631/2500). Max 4 active points (1 main + up to 3 DFS).
                             </div>
                         </div>
                     </div>
@@ -989,7 +998,7 @@
                                 </select>
                             </div>
                             <div class="field">
-                                <label title="DDR_FREQ_LEVEL selects the boot/DFS timing set: LP5 0=6400, 1=6000, 2=5500, 3=4800, 4=3200; LP4 0/1=4266 max set through 4=3200">Freq Level</label>
+                                <label title="DDR_FREQ_LEVEL preset: selects main tCK (dram_t_ck), DFS levels and timingtable_size; changing it also updates Frequency Plan Periods to the matching preset. Custom edits afterwards are allowed but validated against timing entries and SCP PLL/rate map.">Freq Level</label>
                                 <select name="orbit-freq-level" id="orbit-freq-level" onchange="updateDfsLevelDefaults()">
                                     <option value="0" selected>0 (LP5 6400 / LP4 max)</option>
                                     <option value="1">1 (LP5 6000 / LP4 max)</option>
@@ -1213,7 +1222,7 @@
                             <!-- LP5 fields -->
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="Max tWCK (ps) to enable WCK 1:4 mode. Range: 0-10000ps">WCK 1:4 <span class="param-name">(wck-1to4-upto)</span></label>
-                                <input type="number" name="wck-1to4-upto" value="10000" step="1" min="0" max="10000">
+                                <input type="number" name="wck-1to4-upto" value="630" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-1to4-upto-readout"></span>
                                 <span class="field-error-msg"></span>
@@ -1227,7 +1236,7 @@
                             </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="Lower tWCK bound for WCK always-on (0 = unbounded). Effective range is [upto, from].">WCK Always-On Upto / Lower <span class="param-name">(wck-always-on-upto)</span></label>
-                                <input type="number" name="wck-always-on-upto" value="5000" step="1" min="0" max="10000">
+                                <input type="number" name="wck-always-on-upto" value="630" step="1" min="0" max="10000">
                                 <span class="unit-label">ps</span>
                                 <span class="dual-readout" id="wck-always-on-upto-readout"></span>
                                 <span class="field-error-msg"></span>
@@ -1677,36 +1686,66 @@ function updateMinDramTck() {
     }
 }
 
-function updatePeriodsFromDefaults() {
-    const dramType = getDramType();
-    const periods = dramType === 'lpddr4'
-        ? ['471', '938', '1631', '2500']
-        : ['314', '418', '556', '2500'];
-    renderPeriodsFromString(periods.join(' '));
-}
-
-function updateDfsLevelDefaults() {
-    const dramType = getDramType();
-    const tables = dramType === 'lpddr5'
-        ? {
+// Built-in frequency presets, kept in lockstep with SCP-firmware ddr_config.h
+// t_ck_set and build/scp.mk TIMING_FREQS_DDR4/5 (internal tCK vs input period).
+const FREQ_PRESETS = {
+    lpddr5: {
+        tck: {
             0: [1256, 1672, 2512, 5000],
             1: [1332, 1672, 2512, 5000],
             2: [1456, 1672, 2512, 5000],
             3: [1672, 2512, 5000],
             4: [2512, 5000],
-        }
-        : {
+        },
+        periods: {
+            0: [314, 418, 628, 2500],
+            1: [333, 418, 628, 2500],
+            2: [364, 418, 628, 2500],
+            3: [418, 628, 2500],
+            4: [628, 2500],
+        },
+    },
+    lpddr4: {
+        tck: {
             0: [471, 938, 1631, 2500],
             1: [471, 938, 1631, 2500],
             2: [938, 1631, 2500],
             3: [1631, 2500],
             4: [2500],
-        };
+        },
+        periods: {
+            0: [471, 938, 1631, 2500],
+            1: [471, 938, 1631, 2500],
+            2: [938, 1631, 2500],
+            3: [1631, 2500],
+            4: [2500],
+        },
+    },
+};
+
+function getFreqLevel() {
     const levelSel = document.getElementById('orbit-freq-level');
-    const level = levelSel ? parseInt(levelSel.value) || 0 : 0;
-    const t_ck_set = tables[level] || tables[0];
-    // Entry 0 is the boot/main frequency; the remaining slower points fill
-    // dfs_lvl_t_ck.  Unused slots stay zero/disabled.
+    const level = levelSel ? parseInt(levelSel.value) : NaN;
+    return isNaN(level) ? 0 : level;
+}
+
+function updatePeriodsFromDefaults() {
+    const dramType = getDramType();
+    const presets = (FREQ_PRESETS[dramType] || FREQ_PRESETS.lpddr4).periods;
+    const periods = presets[getFreqLevel()] || presets[0];
+    renderPeriodsFromString(periods.join(' '));
+}
+
+function updateDfsLevelDefaults() {
+    const dramType = getDramType();
+    const presets = FREQ_PRESETS[dramType] || FREQ_PRESETS.lpddr4;
+    const level = getFreqLevel();
+    const t_ck_set = presets.tck[level] || presets.tck[0];
+    const period_preset = presets.periods[level] || presets.periods[0];
+    // Entry 0 is the boot/main frequency -> orbit dram_t_ck (Main tCK field).
+    const mainField = document.getElementById('dram-tck');
+    if (mainField) mainField.value = t_ck_set[0];
+    // Remaining slower points fill dfs_lvl_t_ck; unused slots stay zero/disabled.
     const remaining = t_ck_set.slice(1);
     for (let i = 0; i < 3; i++) {
         const field = document.querySelector(`[name="dfs-lvl-t-ck-${i}"]`);
@@ -1717,7 +1756,12 @@ function updateDfsLevelDefaults() {
         field.min = 0;
         field.max = 5000;
     }
+    // Selecting a Freq Level applies the whole frequency plan, including the
+    // Periods needed by the timing table to exactly match orbit main/DFS tCK.
+    renderPeriodsFromString(period_preset.join(' '));
+    updateFieldRanges();
     updateAllDualReadouts();
+    updateFreqViz();
 }
 
 // ============================================================
@@ -2968,6 +3012,110 @@ function validateTimingRanges() {
             errors.push(`rdqs-pst2-upto (${rdqsPst2Upto}ps) must be <= rdqs-pst1-upto (${rdqsPst1Upto}ps): PST2 is a subset of PST1`);
         }
     }
+
+    // === Frequency Plan linkage validation (mirrors freq_plan.py) ===
+    // Every active orbit main/DFS tCK must be an exact timing entry
+    // (in the first 4 rows searched by orbit_init), ordered/unique, and
+    // supported by SCP's table-only PLL lookup + ddr_t_ck_rate_map.
+    (function validateFrequencyPlan() {
+        const toPs = function(raw) {
+            let v = parseInt(raw);
+            if (isNaN(v)) return null;
+            if (isMhz && v > 0) v = Math.round(1000000 / v);
+            return v;
+        };
+        const entrySpecs = [];
+        periodFields.forEach(field => {
+            if (!field.value || field.offsetParent === null) return;
+            const val = toPs(field.value);
+            if (val === null || val <= 0) return;
+            let ratio = 2;
+            let tck = val;
+            if (isLp5) {
+                ratio = (wck1to4Upto !== null && wck1to4Upto >= val) ? 4 : 2;
+                tck = val * ratio;
+            }
+            entrySpecs.push({input: val, ratio: ratio, tck: tck});
+        });
+        const entryTcks = entrySpecs.map(e => e.tck);
+        const searchable = entryTcks.slice(0, 4);
+        const dupEntry = entryTcks.filter((v, idx) => entryTcks.indexOf(v) !== idx);
+        if (dupEntry.length) {
+            errors.push('Duplicate internal t_ck in Periods: ' + Array.from(new Set(dupEntry)).join(', '));
+        }
+
+        const minField = document.querySelector('[name="min-dram-tck"]');
+        const minPeriod = minField ? toPs(minField.value) : null;
+        if (minPeriod !== null) {
+            entrySpecs.forEach(e => {
+                if (e.input < minPeriod) {
+                    errors.push(`Period ${e.input}ps is below min-dram-tck ${minPeriod}ps (exceeds max operating frequency)`);
+                }
+            });
+        }
+
+        const mainField = document.querySelector('[name="dram-tck"]');
+        const mainTck = mainField ? toPs(mainField.value) : null;
+        if (mainTck === null || mainTck <= 0) {
+            errors.push('Main tCK (dram-tck) must be a positive value');
+        }
+
+        const dfsVals = [];
+        for (let i = 0; i < 3; i++) {
+            const f = document.querySelector(`[name="dfs-lvl-t-ck-${i}"]`);
+            if (!f || f.disabled || !f.value) { dfsVals.push(0); continue; }
+            const v = toPs(f.value);
+            dfsVals.push(v === null ? 0 : v);
+        }
+        let activeCount = 0;
+        let seenZero = false;
+        dfsVals.forEach((v, i) => {
+            if (v === 0) {
+                seenZero = true;
+            } else {
+                if (seenZero) {
+                    errors.push(`DFS slots must be contiguous from Level 0; got ${dfsVals.join(', ')}`);
+                }
+                activeCount++;
+            }
+        });
+        const activeDfs = dfsVals.filter(v => v > 0);
+        const activePoints = mainTck ? [mainTck].concat(activeDfs) : activeDfs.slice();
+        if (new Set(activePoints).size !== activePoints.length) {
+            errors.push('Main/DFS tCK values must be unique: ' + activePoints.join(', '));
+        }
+        for (let i = 0; i + 1 < activePoints.length; i++) {
+            if (activePoints[i] >= activePoints[i + 1]) {
+                errors.push('Main/DFS tCK must be strictly increasing (main fastest, DFS slower): ' + activePoints.join(', '));
+                break;
+            }
+        }
+
+        const LP5_SUPPORTED = [1256, 1332, 1428, 1456, 1672, 2224, 2512, 5000];
+        const LP4_SUPPORTED = [471, 938, 1631, 2500];
+        const LP5_PLL_PAIRS = {'1256': [4], '1332': [4], '1428': [4], '1456': [4], '1672': [4], '2224': [4], '2512': [4], '5000': [2, 4]};
+        const LP4_PLL_PAIRS = {'471': [2], '938': [2], '1631': [2], '2500': [2]};
+        const supported = isLp5 ? LP5_SUPPORTED : LP4_SUPPORTED;
+        const pllPairs = isLp5 ? LP5_PLL_PAIRS : LP4_PLL_PAIRS;
+        const checkActive = (label, val) => {
+            if (val === null) return;
+            if (entryTcks.indexOf(val) < 0) {
+                errors.push(`${label}=${val} is not present in converted timing entries [${entryTcks.join(', ')}]`);
+            } else if (searchable.indexOf(val) < 0) {
+                errors.push(`${label}=${val} is outside timing entries 0..3 searched by orbit_init`);
+            }
+            if (supported.indexOf(val) < 0) {
+                errors.push(`${label}=${val} is not a supported PLL/rate-map t_ck (${supported.join(', ')})`);
+                return;
+            }
+            const spec = entrySpecs.find(e => e.tck === val);
+            if (spec && pllPairs[String(val)] && pllPairs[String(val)].indexOf(spec.ratio) < 0) {
+                errors.push(`${label}=${val} uses WCK ratio ${spec.ratio}, not in SCP PLL table for this t_ck`);
+            }
+        };
+        if (mainTck !== null && mainTck > 0) checkActive('dram_t_ck', mainTck);
+        activeDfs.forEach((v, idx) => checkActive(`DFS Level ${idx}`, v));
+    })();
 
     if (errors.length > 0) {
         showStatus('<strong>Validation Error:</strong><br>' + errors.join('<br>'), 'error');

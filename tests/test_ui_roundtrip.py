@@ -289,8 +289,10 @@ class IndividualFields(unittest.TestCase):
         ('lpddr5', {'orbit-num-rank': '2', 'orbit-rank-interleaving': '0'}),
         ('lpddr5', {'two-channel': '1'}),
         ('lpddr5', {'orbit-default-ch': '1'}),
-        ('lpddr5', {'orbit-freq-level': '2'}),
-        ('lpddr5', {'orbit-freq-level': '4'}),
+        ('lpddr5', {'orbit-freq-level': '2',
+                    'periods': '364 418 628 2500', 'dram-tck': '1456'}),
+        ('lpddr5', {'orbit-freq-level': '4',
+                    'periods': '628 2500', 'dram-tck': '2512'}),
         ('lpddr5', {'orbit-byte-mode': '1'}),
         ('lpddr5', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
         ('lpddr5', {'orbit-phy-odt': '9'}),
@@ -305,8 +307,9 @@ class IndividualFields(unittest.TestCase):
         ('lpddr5', {'regional-clock-gating': '0'}),
         ('lpddr5', {'dram-clock-gating': '0'}),
         ('lpddr5', {'phy-clock-gating': '1'}),
-        ('lpddr5', {'dfs-lvl-t-ck-0': '1400', 'dfs-lvl-t-ck-1': '1800',
-                    'dfs-lvl-t-ck-2': '2700'}),
+        ('lpddr5', {'periods': '314 333 418 628',
+                    'dfs-lvl-t-ck-0': '1332', 'dfs-lvl-t-ck-1': '1672',
+                    'dfs-lvl-t-ck-2': '2512'}),
         ('lpddr4', {'orbit-config-density': '4'}),
         ('lpddr4', {'orbit-default-ch': '1'}),
         ('lpddr4', {'orbit-byte-mode': '1'}),
@@ -412,13 +415,12 @@ class TimingFlagsRoundTrip(unittest.TestCase):
 
     def test_lp5_wck_flags(self):
         thresholds = {
-            'wck-1to4-upto': 625,
-            'wck-hf-upto': 938,
+            'wck-1to4-upto': 630,
+            'wck-hf-upto': 500,
             'wck-always-on-from': 1000,
-            'wck-always-on-upto': 625,
+            'wck-always-on-upto': 630,
         }
         p = base_params('lpddr5')
-        p['periods'] = '625 938 2500'
         p.update({k: str(v) for k, v in thresholds.items()})
         data = generate_and_analyze(p)
         for entry in data['timing_entries']['entries']:

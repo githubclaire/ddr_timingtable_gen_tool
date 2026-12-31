@@ -92,6 +92,20 @@ All original `gen_timing_params` arguments supported:
   2=4800, 3=3200, 4=3200-only. Mirrors SCP-firmware `ddr_config.h`.
 - `--orbit-lp5-freq-set`: deprecated/ignored (kept for CLI compatibility);
   use `--orbit-freq-level` to choose the LPDDR5 boot set.
+- **Frequency-plan linkage / validation** (`freq_plan.py`): selecting a Freq Level
+  updates main `dram_t_ck`, DFS defaults, `timingtable_size`, and the matching
+  Periods preset in the UI. Before generating (GUI/Web API and CLI when an
+  explicit level / `--dram-tck` / JSON override is supplied), the tool verifies:
+  Periods converted to internal `t_ck` contain main + all active DFS exactly
+  (first 4 timing rows searched by `orbit_init`), main/DFS are unique and
+  strictly ordered (main fastest), active DFS slots are contiguous, total
+  active points <= 4, and every active point is supported by the current SCP
+  firmware's table-only PLL lookup + `ddr_t_ck_rate_map`
+  (LP5: 1256/1332/1428/1456/1672/2224/2512/5000; LP4: 471/938/1631/2500;
+  other custom frequencies require firmware PLL/rate-map updates or PLL solver).
+  `--dram-tck` overrides orbit `dram_t_ck` (custom values require
+  `--orbit-config-use-python`); `--min-dram-tck` enforces
+  `period >= min-dram-tck`.
 - `--orbit-initial-training`, `--orbit-command-bus-training`, `--orbit-ca-vref-training`,
   `--orbit-prbs-training`, `--orbit-reboot-with-training`: training controls (default 1)
 - `--orbit-phy-vref-trn-mode`, `--orbit-phy-duty-trn-mode`,
@@ -123,6 +137,7 @@ Features:
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
 - Generate binary with modified parameters (browser download)
+- Frequency Plan links `Freq Level` -> Main tCK (`dram_t_ck`) + DFS Levels + Periods preset; custom edits are validated against exact timing entries and SCP PLL/rate-map supported points before generation
 - Analyze generated binary / FIP / FWU_FIP / FWPK / GPU flash image (browser upload)
 - Replace timing table in FIP/FWU_FIP/FWPK/GPU flash image (browser upload + download)
 - zq_bg_mode field (LPDDR5)

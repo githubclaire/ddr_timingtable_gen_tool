@@ -872,11 +872,15 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
 
     orbit_json['rank_interleaving'] = 1 if is_checked(params.get('orbit-rank-interleaving')) else 0
     orbit_json['num_rank'] = num_rank or 1
-    orbit_json['dfs_lvl_t_ck'] = [
-        to_int(params.get('dfs-lvl-t-ck-0')) or 0,
-        to_int(params.get('dfs-lvl-t-ck-1')) or 0,
-        to_int(params.get('dfs-lvl-t-ck-2')) or 0,
-    ]
+    if any(k in params for k in ('dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1',
+                                 'dfs-lvl-t-ck-2')):
+        orbit_json['dfs_lvl_t_ck'] = [
+            to_int(params.get('dfs-lvl-t-ck-0')) or 0,
+            to_int(params.get('dfs-lvl-t-ck-1')) or 0,
+            to_int(params.get('dfs-lvl-t-ck-2')) or 0,
+        ]
+    if dram_tck is not None:
+        orbit_json['dram_t_ck'] = dram_tck
     orbit_json['dq_width'] = to_int(params.get('dq-width')) or 16
     cmd.extend(['--orbit-rank-interleaving', str(orbit_json['rank_interleaving'])])
 
@@ -907,6 +911,23 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
             raise ValueError('period must be positive: %r' % (token,))
         periods.append(str(value))
     cmd.extend(periods)
+
+    # Enforce the same frequency-plan linkage contract as the generator
+    # (main/DFS exact match with timing entries, supported PLL/rate-map
+    # points, ordered unique DVFS tiers, active timingtable_size <= 4).
+    from freq_plan import apply_plan_overrides, validate_frequency_plan
+    freq_main, freq_dfs, freq_size = apply_plan_overrides(
+        dram_type, freq_level if freq_level is not None else 0,
+        dfs_override=orbit_json.get('dfs_lvl_t_ck'),
+        dram_t_ck_override=dram_tck)
+    wck_1to4 = to_int(params.get('wck-1to4-upto')) if dram_type == 'lpddr5' else None
+    min_dram = to_int(params.get('min-dram-tck'))
+    freq_errors = validate_frequency_plan(
+        dram_type, periods, wck_1to4, freq_main, freq_dfs, freq_size,
+        min_dram_tck=min_dram)
+    if freq_errors:
+        raise ValueError('frequency plan validation failed: ' +
+                         '; '.join(freq_errors))
 
     return cmd, json_path
 
@@ -1115,7 +1136,11 @@ class DDRHandler(http.server.BaseHTTPRequestHandler):
             success = True
 
             with GENERATE_LOCK:
-                cmd, _ = build_generate_cmd(params)
+                try:
+                    cmd, _ = build_generate_cmd(params)
+                except Exception as e:
+                    self._send_json({'success': False, 'message': str(e)})
+                    return
                 message.append(f"Running: {' '.join(cmd)}")
                 output_path = params.get('output_path', '')
                 try:

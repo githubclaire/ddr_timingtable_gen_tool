@@ -417,8 +417,8 @@ class TestBuildGenerateCmd(unittest.TestCase):
             'dpipe-depth': '1',
             'omc-freq-ratio': '1',
             'phy-freq-ratio': '1',
-            'wck-1to4-upto': '2500',
-            'periods': '314 418 556 2500',
+            'wck-1to4-upto': '630',
+            'periods': '314 418 628 2500',
         }
         cmd, _ = build_generate_cmd(params)
         self.assertIn('lpddr5', cmd)

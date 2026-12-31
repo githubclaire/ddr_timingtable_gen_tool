@@ -67,7 +67,7 @@ class BrowserApiTests(unittest.TestCase):
         self.assertEqual(analyzed['data']['dram_type'], 'lpddr4')
         self.assertEqual(analyzed['data']['source']['container_kind'],
                          'timing_table')
-        self.assertEqual(len(analyzed['data']['timing_entries']['entries']), 3)
+        self.assertEqual(len(analyzed['data']['timing_entries']['entries']), 4)
 
     def test_analyze_soc_and_gpu_images(self):
         fwpk = tfi.build_fwpk([

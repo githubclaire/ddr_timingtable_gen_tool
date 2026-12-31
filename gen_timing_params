@@ -767,10 +767,12 @@ def parse_args():
         if tok.startswith("--config="):
             _cfg_path = tok.split("=", 1)[1]
             break
+    _cfg_data = {}
     if _cfg_path:
         try:
             from config_loader import load as _cfg_load, apply_to_parser as _cfg_apply
             _data = _cfg_load(_cfg_path)
+            _cfg_data = _data if isinstance(_data, dict) else {}
             _applied, _unknown = _cfg_apply(parser, _data)
             if _unknown:
                 print("[warn] --config: ignoring unknown keys: %s" % ", ".join(_unknown))
@@ -778,6 +780,15 @@ def parse_args():
             sys.exit("error: failed to load --config %s: %s" % (_cfg_path, _e))
 
     args = parser.parse_args()
+    _cfg_keys = {str(k).replace('-', '_') for k in _cfg_data}
+    args.frequency_plan_explicit = bool(
+        any(tok == '--orbit-freq-level' or
+            tok.startswith('--orbit-freq-level=') for tok in _pre) or
+        any(tok == '--dram-tck' or tok.startswith('--dram-tck=') for tok in _pre) or
+        any(tok == '--orbit-config-json' or
+            tok.startswith('--orbit-config-json=') for tok in _pre) or
+        bool(_cfg_keys & {'orbit_freq_level', 'dram_tck', 'orbit_config_json'})
+    )
 
     # --dram-type is effectively required; we relaxed the argparse-level
     # required=True so --config can supply it, but still enforce presence.
@@ -1035,6 +1046,10 @@ def generate_orbit_config_bin(args):
         # field; pass it explicitly so --dq-width reaches the Python path just
         # as it does the C path.  JSON overrides below may still replace it.
         overrides['dq_width'] = int(args.dq_width)
+        # Explicit main-frequency override from GUI/CLI (--dram-tck).  JSON
+        # overrides below can still override dram_t_ck if present.
+        if getattr(args, 'dram_tck', None) is not None:
+            overrides['dram_t_ck'] = int(args.dram_tck)
         
         # Additional overrides from JSON file
         if args.orbit_config_json:
@@ -1067,6 +1082,13 @@ def generate_orbit_config_bin(args):
         # Use original C implementation via gen_ddr_config
         import subprocess
         import shutil
+        if getattr(args, 'dram_tck', None) is not None:
+            from freq_plan import level_table
+            if int(args.dram_tck) != level_table(
+                    args.dram_type, args.orbit_freq_level)[0]:
+                sys.exit(
+                    'custom --dram-tck requires --orbit-config-use-python; '
+                    'the C orbit path only supports --orbit-freq-level presets')
         # ddr_config.h is generated from the checked-in template; it is
         # gitignored so a fresh checkout does not have it.
         template_path = os.path.join(os.path.dirname(__file__), 'ddr_config.h.template')
@@ -1103,6 +1125,22 @@ def generate_orbit_config_bin(args):
 
 if __name__ == '__main__':
     args = parse_args()
+    if getattr(args, 'frequency_plan_explicit', False):
+        from freq_plan import (effective_plan_from_generator_args,
+                               validate_frequency_plan)
+        json_overrides = {}
+        if getattr(args, 'orbit_config_use_python', False) and args.orbit_config_json:
+            with open(args.orbit_config_json, 'r') as _f:
+                json_overrides = json.load(_f)
+        main_tck, dfs, size = effective_plan_from_generator_args(
+            args, json_overrides)
+        wck_1to4 = args.wck_1to4_upto if args.dram_type == 'lpddr5' else None
+        freq_errors = validate_frequency_plan(
+            args.dram_type, args.periods, wck_1to4, main_tck, dfs, size,
+            min_dram_tck=args.min_dram_tck)
+        if freq_errors:
+            sys.exit('frequency plan validation failed:\n  - ' +
+                     '\n  - '.join(freq_errors))
     timing_param = GenTimingParam(args)
 
     # F2: optional JEDEC cross-check on the reference Timing values the

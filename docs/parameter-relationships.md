@@ -210,14 +210,61 @@ else:
 - LP5 level 4 需要 tWCK 628 得到 2512；SCP 构建使用 `--wck-1to4-upto 630`，故 628 仍按 ×4；若把阈值降到 625，628 会按 ×2 得到 1256，**无法匹配** level 4 的 `dram_t_ck=2512`。
 - LP5 慢点 `2500` 超过 1:4 上限，按 ×2 得到 5000（800M 档位）。
 
-### 3.4 GUI / 二进制解析中的推导规则
+### 3.4 GUI / 生成器联动与二进制解析规则（2026-12-31 更新）
 
-- GUI 的 `Freq Level` 下拉框值 0..4 对应上表；修改时会自动刷新 `DFS Levels` 输入框，但**不会改写 Periods**。
-- 生成时 GUI 将 `dfs_lvl_t_ck` 放进 JSON override；若用户手动改过 DFS，会覆盖 level 默认 DFS，因此必须保证这些 tCK 仍在 timing table 中。
+- **单一主频来源**：`dram_t_ck`（orbit 主频/启动频率）与 `dfs_lvl_t_ck[]`、
+  `timingtable_size` 联动。`Freq Level` 预设决定 `dram_t_ck`、DFS 默认值和
+  有效点数；GUI 修改 `Freq Level` 时会同时应用整套 Frequency Plan：
+  `Main tCK (dram-tck)`、`DFS Levels` 和 `Periods` preset 一起更新。
+  之后用户可以再手工定制（主频或 DFS 或 Periods），但生成/校验会强制检查一致性。
+- **GUI 的 `Main tCK (dram-tck)`** 现在真正对应 orbit `dram_t_ck`：GUI 通过
+  JSON override 的 `dram_t_ck`（以及 Python 路径的 `--dram-tck`）写入结构体；
+  `--dram-tck` 与 `Freq Level` 预设主频不同时必须走 `--orbit-config-use-python`
+  （C `gen_ddr_config` 只支持预设）。`--min-dram-tck` 约束每个输入 period
+  （`period >= min-dram-tck`），不再是无效果的展示字段。
+- **`timingtable_size` 由有效主频+DFS 点数推导**：GUI/JSON 的
+  `dfs_lvl_t_ck[]` 以 0 表示未使用槽位；有效 DFS 必须从 Level 0 连续、
+  主频+有效 DFS 总数 <=4，`timingtable_size = 1 + 有效 DFS 数`。
+- **生成前强校验**（`freq_plan.py` + `gui.build_generate_cmd`）：
+  1. Periods 按 LP5 WCK ratio / LP4 原值换算成内部 `t_ck`，必须包含
+     `dram_t_ck` 和所有有效 `dfs_lvl_t_ck[]` 的精确值（且位于
+     `timing_params[0..3]`，因为 `orbit_init()/orbit_dfs()` 只搜索前 4 行）；
+  2. 主频必须最快（数值最小），DFS 必须严格递增（t_ck 越大频率越低）、
+     主频/DFS 不得重复；有效 DFS 不得有空槽；未使用槽必须为 0；
+  3. 每个有效主频/DFS 必须在当前 SCP 固件 `pll_lookup_table`（含匹配的
+     WCK ratio）和 `ddr_t_ck_rate_map` 支持列表中；当前
+     `ORBIT_PLL_SOLVER_EN=0`，不支持的频点即使写进 timing table 也无法
+     在运行时切频：
+     - LP5 支持内部 t_ck：`1256(6400), 1332(6000), 1428(5600),
+       1456(5500), 1672(4800), 2224(3600), 2512(3200), 5000(800)`
+       （1256..2512 使用 WCK ratio 4，5000 使用 ratio 2；5000 ratio 4 也在 PLL 表中）；
+     - LP4 支持内部 t_ck：`471(4246), 938(2133), 1631(1226), 2500(800)`
+       （ratio 2）。
+  4. `periods` 内部 `t_ck` 不得重复；所有 period 必须 >= `--min-dram-tck`；
+     memcfg 范围仍按 LP4/LP5 既有规则校验（`lpddr4_config.py` /
+     `lpddr5_config.py`）。
+  校验失败时 GUI/Web API 拒绝生成并显示原因；直接 CLI 在显式传
+  `--orbit-freq-level`、`--dram-tck` 或 `--orbit-config-json` 时同样拒绝
+  （未显式传这些频率选择参数的旧版直调路径保留兼容，不做频率联动校验）。
 - 解析已有二进制时 `gui.py::_derive_freq_level()` 从 `dram_t_ck` 反查：
   - LP5: `{1256:0, 1332:1, 1456:2, 1672:3, 2512:4}`
   - LP4: `{471:0, 938:2, 1631:3, 2500:4}`（level 0/1 二进制完全相同，无法区分，通常报 0）
 - `orbit_init()` / `orbit_dfs()` 用精确 `t_ck == cfg->dram_t_ck` / `t_ck == cfg->dfs_lvl_t_ck[i]` 查表；查不到返回 `ORBIT_ERR_NO_DRAM_FREQUENCY`。
+
+#### 3.5 直接回答：谁能控制最高速率、Freq Level 影响什么、DVFS 能否自由选
+
+- **最高速率（主频）**：由 orbit `dram_t_ck` 决定（值越小频率越高，所有 DFS 必须比它慢）。
+  当前只有一个权威来源：`Freq Level` 预设（可被 `--dram-tck`/GUI `Main tCK` 显式覆盖，
+  覆盖值必须仍在支持的 PLL/rate-map 点内）。`min-dram-tck` 只是上限约束（防止 Periods
+  超过 max operating frequency），不直接写 orbit；它也不是独立主频开关。
+- **Freq Level 对 Frequency Plan 的影响**：预设会同时决定主频、DFS 默认档位、有效档位数
+  （`timingtable_size`）以及对应的 `Periods` 输入（LP5 换算为 tWCK）；更改后必须让
+  Periods 转换出的内部 `t_ck` 与 orbit 主频/DFS 精确一致，否则生成被拒绝。
+- **DVFS 是否可自由选择**：不是任意频率都能选。最多 4 个有效点（1 主频 + 最多 3 DFS）；
+  每档必须满足上述严格递增/唯一/精确 timing 匹配，并且只能选 SCP 当前 table-only PLL 与
+  rate map 支持的频点（LP5 8 个、LP4 4 个）。要支持其他自定义频率，必须同时扩展
+  `SCP-firmware` 的 `pll_lookup_table`/`ddr_t_ck_rate_map`（或启用并验证 PLL solver）、
+  生成器 memcfg/PHY 检查，并重新板测。
 
 ---
 
@@ -248,8 +295,9 @@ else:
 
 | GUI 参数 | CLI / JSON | 影响 | 约束 |
 |---|---|---|---|
-| Periods (tCK/tWCK) | 位置参数 `periods` | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小） |
-| DFS Levels 0..2 | JSON `dfs_lvl_t_ck[]` | orbit `dfs_lvl_t_ck[0..2]` | 必须严格慢于主频且每个值都存在于 timing table 的 `t_ck` 中；未使用槽位为 0 |
+| Main tCK (`dram-tck`) | CLI `--dram-tck` / JSON `dram_t_ck` | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
+| Periods (tCK/tWCK) | 位置参数 `periods` | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
+| DFS Levels 0..2 | JSON `dfs_lvl_t_ck[]` | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
 
 #### Periods 与 Feature 阈值的关系（逐 period 判定）
 
@@ -355,7 +403,7 @@ bounds:
 
 ## 6. 参数联动检查清单（生成前自检）
 
-1. **Freq Level 与 Periods 对齐**：`Periods` 转换后的内部 `t_ck` 必须包含 `dram_t_ck` 及 `dfs_lvl_t_ck[]` 中所有非零值，且 `timingtable_size` 不超过 4。
+1. **Freq Level 与 Periods 对齐（已强制校验）**：`Periods` 转换后的内部 `t_ck` 必须包含 `dram_t_ck` 及 `dfs_lvl_t_ck[]` 中所有非零值（且位于 timing table 前 4 行，`orbit_init()` 只搜索 4 行）；`timingtable_size = 1 + 有效 DFS 数` 且不超过 4；主频/DFS 必须严格递增、唯一，有效频点必须在 `pll_lookup_table` + `ddr_t_ck_rate_map` 支持列表内；每个 period >= `min-dram-tck`。
 2. **LP5 ratio 对齐**：`wck_1to4_upto` 必须覆盖期望按 4:1 转换的 period（如 SCP 的 628 ps 需要 `>=628`，当前 SCP 用 630）；否则 period*2 会得到错误的 `t_ck`。
 3. **memcfg 边界**：LP5 每个 period 按 `lp5PeriodBounds()` 校验；LP4 用 468..5000 ps；越界会在 `search_memcfgs()` 抛异常或造成无法启动。
 4. **PST 层级**：`wck_pst2_upto <= wck_pst1_upto`，`rdqs_pst2_upto <= rdqs_pst1_upto`。

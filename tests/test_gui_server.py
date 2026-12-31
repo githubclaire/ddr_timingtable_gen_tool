@@ -78,7 +78,7 @@ class GuiServerTest(unittest.TestCase):
         self.assertTrue(analyzed['success'], analyzed)
         self.assertEqual(analyzed['data']['dram_type'], 'lpddr4')
         self.assertTrue(analyzed['data']['orbit']['available'])
-        self.assertEqual(len(analyzed['data']['timing_entries']['entries']), 3)
+        self.assertEqual(len(analyzed['data']['timing_entries']['entries']), 4)
 
     def test_save_load_json_and_browse(self):
         with tempfile.TemporaryDirectory() as td:

@@ -18,6 +18,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import freq_plan  # noqa: E402
 from tests.test_gui_matrix import base_params, level_table  # noqa: E402
 from tests.test_ui_roundtrip import (  # noqa: E402
     EXACT_ORBIT, TIMING_THRESHOLDS, LP4_TIMING, form_controls,
@@ -30,8 +31,8 @@ ALT = {
     'phy-name': 'sphy-v9r8',
     'dq-width': '8',
     'speed-bin': '5600',
-    'dram-tck': '1000',
-    'min-dram-tck': '400',
+    'dram-tck': '1456',
+    'min-dram-tck': '300',
     'wire-length': '20',
     'cpipe-depth': '2',
     'dpipe-depth': '3',
@@ -158,19 +159,24 @@ class EveryUiParameter(unittest.TestCase):
         derived_cases = [
             ('two-channel', 'lpddr5', {'two-channel': '1'}),
             ('orbit-default-ch', 'lpddr5', {'orbit-default-ch': '1'}),
-            ('orbit-freq-level', 'lpddr5', {'orbit-freq-level': '2'}),
+            ('orbit-freq-level', 'lpddr5', {'orbit-freq-level': '2',
+                                             'periods': '364 418 628 2500',
+                                             'dram-tck': '1456'}),
             ('orbit-byte-mode', 'lpddr5', {'orbit-byte-mode': '1'}),
             ('orbit-mixed', 'lpddr5',
              {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
-            ('dfs-lvl-t-ck-0', 'lpddr5', {'dfs-lvl-t-ck-0': '1400',
-                                           'dfs-lvl-t-ck-1': '1672',
-                                           'dfs-lvl-t-ck-2': '2512'}),
-            ('dfs-lvl-t-ck-1', 'lpddr5', {'dfs-lvl-t-ck-0': '1428',
-                                           'dfs-lvl-t-ck-1': '1800',
-                                           'dfs-lvl-t-ck-2': '2512'}),
-            ('dfs-lvl-t-ck-2', 'lpddr5', {'dfs-lvl-t-ck-0': '1428',
-                                           'dfs-lvl-t-ck-1': '1672',
-                                           'dfs-lvl-t-ck-2': '2700'}),
+            ('dfs-lvl-t-ck-0', 'lpddr5', {
+                'periods': '314 333 418 628',
+                'dfs-lvl-t-ck-0': '1332', 'dfs-lvl-t-ck-1': '1672',
+                'dfs-lvl-t-ck-2': '2512'}),
+            ('dfs-lvl-t-ck-1', 'lpddr5', {
+                'periods': '314 418 556 628',
+                'dfs-lvl-t-ck-0': '1672', 'dfs-lvl-t-ck-1': '2224',
+                'dfs-lvl-t-ck-2': '2512'}),
+            ('dfs-lvl-t-ck-2', 'lpddr5', {
+                'periods': '314 418 556 628',
+                'dfs-lvl-t-ck-0': '1672', 'dfs-lvl-t-ck-1': '2224',
+                'dfs-lvl-t-ck-2': '2512'}),
         ]
         for name, dt, overrides in derived_cases:
             p = base_params(dt)
@@ -229,11 +235,11 @@ class EveryUiParameter(unittest.TestCase):
             except Exception as e:
                 failures.append('%s: %s' % (name, e))
 
-        # 4. LP5 WCK controls.
+        # 4. LP5 WCK controls (valid default period plan; thresholds only
+        # change per-entry WCK flags, not the orbit frequency plan).
         for name in ('wck-1to4-upto', 'wck-hf-upto',
                      'wck-always-on-from', 'wck-always-on-upto'):
             p = base_params('lpddr5')
-            p['periods'] = '625 938 2500'
             p.update({name: ALT[name]})
             try:
                 data = run(p)
@@ -273,6 +279,10 @@ class EveryUiParameter(unittest.TestCase):
                                       'txsr-as-1st-ed', 'rpste-upto',
                                       'wpste-upto') else 'lpddr5'
             p = base_params(dt)
+            if name == 'dram-tck':
+                # Custom main 1456 requires matching periods; keep DFS from
+                # level 0 preset [1672, 2512, 5000] and add 1456 entry.
+                p['periods'] = '364 418 628 2500'
             p[name] = ALT[name]
             try:
                 data = run(p)
@@ -281,14 +291,36 @@ class EveryUiParameter(unittest.TestCase):
             except Exception as e:
                 failures.append('%s: %s' % (name, e))
 
-        # 6. Dynamic period slots (max entries per DRAM type).
+        # 6. Dynamic period slots (max entries per DRAM type).  Active orbit
+        # main/DFS points must match entries in the first 4 rows; extra table
+        # rows beyond 4 may remain unused by orbit (storage capacity test).
         for dt, count in PERIOD_COUNTS.items():
             for n in range(count):
                 p = base_params(dt)
-                periods = (['625', '938', '1631', '2000', '2500', '3000']
-                           if dt == 'lpddr4'
-                           else ['314', '418', '556', '1000', '2500'])
+                if dt == 'lpddr4':
+                    periods = ['471', '938', '1631', '2500', '3000', '3500']
+                    plans = {
+                        0: [0, 0, 0],
+                        1: [938, 0, 0],
+                        2: [938, 1631, 0],
+                        3: [938, 1631, 2500],
+                        4: [938, 1631, 2500],
+                        5: [938, 1631, 2500],
+                    }
+                    df = plans[n]
+                else:
+                    periods = ['314', '418', '628', '2500', '333']
+                    plans = {
+                        0: [0, 0, 0],
+                        1: [1672, 0, 0],
+                        2: [1672, 2512, 0],
+                        3: [1672, 2512, 5000],
+                        4: [1672, 2512, 5000],
+                    }
+                    df = plans[n]
                 p['periods'] = ' '.join(periods[:n + 1])
+                for i, val in enumerate(df):
+                    p['dfs-lvl-t-ck-%d' % i] = str(val)
                 try:
                     data = run(p)
                     self.assertEqual(
@@ -375,12 +407,15 @@ class EveryUiParameter(unittest.TestCase):
             with self.subTest(control=name, value=value):
                 p = base_params(dt)
                 p[name] = value
-                # Keep dependent fields consistent.
+                # Keep dependent frequency-plan fields consistent.
                 if name == 'orbit-freq-level':
                     table = level_table(dt, value)
                     rest = table[1:] + [0] * (3 - len(table[1:]))
                     for i in range(3):
                         p['dfs-lvl-t-ck-%d' % i] = str(rest[i])
+                    presets = freq_plan.level_period_preset(dt, value)
+                    p['periods'] = ' '.join(str(x) for x in presets)
+                    p['dram-tck'] = str(table[0])
                 data = generate_and_analyze(p)
                 self.assertTrue(verify(data, value),
                                 '%s=%s not reflected' % (name, value))

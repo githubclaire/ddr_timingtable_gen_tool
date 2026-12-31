@@ -39,8 +39,8 @@
 | 类别 | 变量 / CLI | 对应字段或产物 | 说明与约束 |
 |---|---|---|---|
 | DRAM 类型 | `--dram-type {lpddr4,lpddr5}` | entry 布局、密度数组；orbit 以 `dram_type` 识别 | 必须与目标固件一致；工具替换时 `dram_type` 不一致直接拒绝 |
-| 频率点 | `periods`（位置参数，单位 ps） | 每条 `timing_param.t_ck`（LP5 为 `tWCK * wck_ratio`） | 最多 4 个使用点（`MAXSIZEOF_TIMINGTAB=4`）；LP5 输入是 tWCK（如 333/418/628/2500），LP4 输入是 tCK；必须与 orbit 的 `dram_t_ck`/`dfs_lvl_t_ck` 精确匹配 |
-| Boot/DFS 档位 | `--orbit-freq-level {0..4}`（构建变量 `DDR_FREQ_LEVEL`） | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | LP5：0=6400 `{1256,1672,2512,5000}`、1=6000 `{1332,...}`、2=5500 `{1456,...}`、3=4800 `{1672,2512,5000}`、4=3200 `{2512,5000}`；LP4：0/1=`{471,938,1631,2500}`、2=`{938,1631,2500}`、3=`{1631,2500}`、4=`{2500}`。`--orbit-lp5-freq-set` 已废弃/忽略 |
+| 频率点 | `periods`（位置参数，单位 ps） | 每条 `timing_param.t_ck`（LP5 为 `tWCK * wck_ratio`） | 存储最多 LP4 6 / LP5 5 条，但 orbit 只搜索前 4 条（`MAXSIZEOF_TIMINGTAB=4`）；LP5 输入是 tWCK（如 314/418/628/2500），LP4 输入是 tCK；必须精确包含 orbit 主频/DFS 的 `t_ck` 且无重复内部 `t_ck`；每个 period >= `--min-dram-tck` |
+| Boot/DFS 档位 | `--orbit-freq-level {0..4}`（构建变量 `DDR_FREQ_LEVEL`） | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | LP5：0=6400 `{1256,1672,2512,5000}`、1=6000 `{1332,...}`、2=5500 `{1456,...}`、3=4800 `{1672,2512,5000}`、4=3200 `{2512,5000}`；LP4：0/1=`{471,938,1631,2500}`、2=`{938,1631,2500}`、3=`{1631,2500}`、4=`{2500}`。修改 Freq Level 会联动主频/DFS/Periods preset；`--orbit-lp5-freq-set` 已废弃/忽略 |
 | 颗粒密度 | `--densities`、`--orbit-config-density` / JSON `density` | timing 密度数组；orbit `density`、`density_code`、`chip[].size/num_row` | 位置编码：LP4 列表 `[2,3,4,6,8,12,16]`（16→code 6），LP5 `[1,2,3,4,6,8,12,16,24,32]`（16→code 7）；同时影响 timing 几何输入与 orbit geometry |
 | DQ 宽度 | `--dq-width {4,8,16,32}` | timing 计算 + orbit `dq_width` / `mrr_byte_lane` | 与 `byte_mode` 语义需匹配（x8↔dq8，x16↔dq16）；当前未强制联动，需自行保证 |
 | 速率等级 | `--speed-bin` | timing 计算 | 例如 LP5 `6400`、LP4 `4266`，影响 memcfg/timing 周期 |
@@ -49,7 +49,7 @@
 | 流水线深度 | `--cpipe-depth`、`--dpipe-depth` | timing 计算/DFI | 需与 PHY/控制器配置一致 |
 | 走线长度 | `--wire-length`（默认 0，构建常用 10） | PHY timing 调整 | 单位 mm/板级参数 |
 | 时钟比 | `--omc-freq-ratio`、`--phy-freq-ratio` | orbit 字段 `omc_freq_ratio`/`phy_freq_ratio` 及 timing | 1ch 默认 1；双通道/平台按构建配置 |
-| 其他 timing 开关 | `--enable {lpddr4-byte-mode,additive-latency}`、`--meso-synchronizer`、`--pl-en`、`--min-dram-tck`、`--dram-tck` | timing 计算/校验 | `--dram-tck` 指定基础 DRAM tCK/tWCK；`--min-dram-tck` 用于最大工作频率约束 |
+| 其他 timing 开关 | `--enable {lpddr4-byte-mode,additive-latency}`、`--meso-synchronizer`、`--pl-en`、`--min-dram-tck`、`--dram-tck` | timing 计算/校验 + orbit 主频 | `--dram-tck` 覆盖 orbit 主频 `dram_t_ck`（与 `Freq Level` 预设不同值时必须 `--orbit-config-use-python`，GUI 主频字段走同一路径）；`--min-dram-tck` 强制校验所有 period >= 该值（最大工作频率约束） |
 | Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限钳位 1249） |
 | LP4 专有 | `--variable-trrd`、`--wdqs-ctrl-mode`、`--txsr-as-1st-ed`、`--rpste-upto`、`--wpste-upto`、`--geardown-upto` | LP4 timing entry 字段 | `rpste/wpste` 按 `up to` 判定；`--geardown-upto` 在当前 argparse 中定义为布尔开关（不是整数阈值），使用前确认代码路径 |
 | LP5 专有 | `--nt-odt-upto`、`--enhanced-nt-odt`、`--bg-mode-upto`、`--wck-always-on-from/upto`、`--wck-1to4-upto`、`--wck-hf-upto`、`--wck-pst1/2-upto`、`--rdqs-pst1/2-upto` | LP5 timing entry 字段（`nt_odt`/`bg_mode`/`wck_on`/`wck_ratio`/`wck_fm`/`wck_pst`/`rdqs_pst`） | `wck_always_on` 有效窗口为 `[upto_eff, from_eff]`（0 映射 1e6，注意与名字相反）；`wck_pst2_upto <= wck_pst1_upto`、`rdqs_pst2_upto <= rdqs_pst1_upto`；SCP 构建用 `--wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630` |
@@ -71,7 +71,7 @@
 | `--orbit-byte-mode {0,1}` | byte mode 行地址调整（x8 时 `num_row+1`） | 0 | 硬件上应与 `--dq-width 8/16` 一致 |
 | `--orbit-rank-interleaving {0,1}` | `rank_interleaving` | 1 | 仅 rank=2 有意义 |
 | `--target-ddr-size MB` | `num_of_region`、`region_start[2]`、`region_end[2]` | 由拓扑推导；可显式覆盖 | 运行时总容量：`1024 <= MB <= min(颗粒 geometry, 32768)` 且 MB 对齐；`>2048MB` 生成两个 region（region0 `0x80000000..0xFFFFFFFF`，region1 `DRAM1_BASE..`），`<=2048MB` 只生成 region0；2ch 存储地址 `/2`；固件还会对照实际物理 geometry、编译容量上限 `TARGET_DDRSIZE` 校验 |
-| `--orbit-freq-level {0..4}` | `dram_t_ck`、`dfs_lvl_t_ck[3]`、`timingtable_size`、LP4 `lpddr4_rpre` | 0 | 选择的频率集合必须都能在 timing 半区按精确 `t_ck` 找到；JSON `dfs_lvl_t_ck` 可手工指定 DFS 列表（需与 timing entries 一致） |
+| `--orbit-freq-level {0..4}` | `dram_t_ck`、`dfs_lvl_t_ck[3]`、`timingtable_size`、LP4 `lpddr4_rpre` | 0 | 频率集合必须都在 timing 半区前 4 行按精确 `t_ck` 找到；JSON `dfs_lvl_t_ck` 可手工指定 DFS 列表（0 为空槽；有效项连续、严格递增、位于支持 PLL/rate-map 列表；`timingtable_size=1+有效 DFS 数`）；`--dram-tck`/JSON `dram_t_ck` 可覆盖主频；当前支持点：LP5 `1256/1332/1428/1456/1672/2224/2512/5000`（ratio 4；5000 用 ratio 2），LP4 `471/938/1631/2500`（ratio 2） |
 | `--orbit-lp5-freq-set` | 兼容参数 | 6000 | 已废弃/忽略，用 `--orbit-freq-level` |
 | `--orbit-reboot-with-mrw {0,1}` | `reboot_with_mrw` | 1 | 重启是否保留 MRW 设置 |
 | `--orbit-rfm-en {0,1}` | `rfm_en` | 1 | LP4/LP5 Refresh Management |
@@ -107,7 +107,7 @@
 
 `gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`；C 路径不解析 JSON 覆盖）。除上述 CLI 对应字段外，还可覆盖例如：
 
-- `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`，且每个值都存在于 timing table；未用槽位填 0）；
+- `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`、从 Level 0 连续、严格递增、唯一且每个值都精确存在于 timing table 前 4 行；仅支持 SCP PLL/rate-map 点；未用槽位填 0，`timingtable_size` 按有效非零项数量推导）；`dram_t_ck` 可在 JSON 中显式覆盖主频（同样必须满足精确匹配与支持频点约束）；
 - `link_err_cnt_th`、`byte_lane_inversion` 等 registry 中暴露的标量字段；
 - 数组/结构体字段（如 `chip[]`、`region_start/end`）建议不要直接在 JSON 手写：`ddr_config_init` 会跳过大部分数组类型，容量/geometry 请通过 `--target-ddr-size`/`--orbit-config-density`/`--orbit-num-rank` 等标准参数生成，保证 region 与 geometry 自洽；
 - GUI（`python3 gui.py`）提供对应控件、Load/Save JSON、Load Binary、Analyze 和 Replace Timing。
