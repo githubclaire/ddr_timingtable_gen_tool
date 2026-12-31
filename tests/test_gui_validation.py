@@ -307,8 +307,14 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('id="dq-byte-mode-error"', self.html)
         self.assertIn('function updateOdtLinkage', self.html)
         self.assertIn('function applyOdtDefaultsForDramType', self.html)
+        self.assertIn('function updateOdtOverrideIndicators', self.html)
+        self.assertIn('function resetOdtOverrides', self.html)
         self.assertIn('odt-override-mask', self.html)
         self.assertIn('MR ODT Codes', self.html)
+        self.assertIn('MR ODT Options', self.html)
+        self.assertIn('id="odtOverrideSummary"', self.html)
+        self.assertIn('id="odt-dq-link"', self.html)
+        self.assertIn('id="odtMrOptionsCard"', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

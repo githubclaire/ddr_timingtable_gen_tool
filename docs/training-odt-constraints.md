@@ -173,7 +173,7 @@ timing table 的 `orbit_config` 尾部在 `region_end` 之后、`prbs_result` �
 
 语义与默认行为：
 
-- **UI**：卡片显示当前 DRAM 类型的 effective 默认值；用户编辑任意 ODT 字段时 `markOdtOverride()` 置对应 bit（即使编辑回默认值也显式覆盖）；切换 DRAM 类型会把 mask 清 0 并恢复该类型显示默认；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
+- **UI**：拆成两张与 Training Options 同级的普通卡片并排在 Memory Topology 右侧：**MR ODT Codes**（DQ/CA/SOC/NT-DQ/CS code，含 override 计数、Reset ODT overrides 与 linked 状态）和 **MR ODT Options**（WCK enable/code、CS ODT OP、X8 ODTD、LP4 ODTE/ODTD）；`markOdtOverride()` 置对应 bit 并给字段加 `override` 标记（即使编辑回默认值也显式覆盖），linked 字段下方显示当前使能状态（如 `↔ Write ODT threshold enabled` / `disabled`）；切换 DRAM 类型会把 mask 清 0 并恢复该类型显示默认；加载二进制/JSON 时旧表/旧 JSON（无 mask）显示默认并保持 mask=0；部分 mask 只覆盖对应字段，其余仍回退 `mr_config.h`。
 - **固件**：`orbit_odt_ov(cfg, bit, field, compile_time_default)` 逐字段判断 mask bit；LP5 WCK enable 独立受 bit4 控制。SCP/GPU 的 `orbit_init.c` 与 SCP `sphy_v9r8_functions.c` 的 CBT MR41/MR18 路径均已读取覆盖值。GPU 默认表 mask=0 时保留 `mr_config.h` 的 LP5 调优值（DQ=4/CA=1/CS_ODT_OP=0）；GPUCARD 的客户修改需自行板测。
 - **默认值/类型差异**：SCP LP5 与 GPU LP5 编译期宏不同；工具 UI 显示 SCP `mr_config.h` 默认值，GPU 用户若需显式写入与 SCP 相同的值（如 GPU 上写 CA=2）直接编辑该字段即可（会置 mask bit）。只改一个字段时未置位的其他字段在 SCP 用 SCP 默认，在 GPU 用 GPU 调优默认。
 - **兼容性**：旧固件（未包含该尾部解析）会忽略新增字段；旧表在新固件中因零填充 mask=0 行为不变；`firmware_image` 会把这些字段变化列为 allowed customer change 警告并提示板测。默认表/现有 golden 参考文件无需刷新。

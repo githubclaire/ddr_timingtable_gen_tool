@@ -154,7 +154,7 @@
         }
         .card-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
             gap: 16px;
             margin-bottom: 16px;
         }
@@ -190,7 +190,7 @@
         .card-body {
             padding: 16px;
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
             gap: 12px;
         }
         .card-body.collapsed { display: none; }
@@ -198,13 +198,86 @@
             grid-template-columns: 1fr;
         }
         .card-body.two-col {
-            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
         }
 
         /* Full-width card */
         .card.full-width {
             grid-column: 1 / -1;
         }
+
+        /* MR ODT compact cards: override summary, linked status and field markers */
+        .odt-summary-row {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            padding: 6px 8px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            font-size: 11px;
+            color: var(--text-secondary);
+            line-height: 1.4;
+        }
+        .odt-reset-btn {
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            background: var(--surface-alt);
+            color: var(--text-secondary);
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .odt-reset-btn:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-light); }
+        .odt-link-badge {
+            display: inline-flex;
+            align-items: center;
+            width: fit-content;
+            margin-top: 5px;
+            padding: 1px 6px;
+            border-radius: 9px;
+            border: 1px solid transparent;
+            background: var(--primary-light);
+            color: var(--primary);
+            font-size: 10px;
+            font-weight: 600;
+            line-height: 1.5;
+        }
+        .odt-link-badge.odt-link-off {
+            background: var(--surface);
+            color: var(--text-muted);
+            border-color: var(--border);
+            font-weight: 500;
+        }
+        .field.odt-overridden > label:not(.toggle-switch)::after {
+            content: 'override';
+            display: inline-block;
+            margin-left: 6px;
+            padding: 0 5px;
+            border-radius: 8px;
+            background: var(--warning-bg);
+            color: var(--warning);
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            vertical-align: middle;
+        }
+        .field.odt-overridden input:not([type="checkbox"]),
+        .field.odt-overridden select { border-color: var(--warning); }
+        .field.odt-overridden .toggle-slider { box-shadow: 0 0 0 1px var(--warning); }
+        .odt-note {
+            grid-column: 1 / -1;
+            font-size: 11px;
+            color: var(--text-secondary);
+            line-height: 1.55;
+        }
+        .odt-note code { font-size: 10px; }
 
         /* ============================================================
          * Form Fields
@@ -1089,29 +1162,57 @@
                     </div>
 
                     <!-- ============================================
-                         MR ODT Codes (mr_config.h overrides)
+                         MR ODT Codes (left/right pair with Memory Topology)
                          ============================================ -->
-                    <div class="card full-width" id="odtMrCard">
+                    <div class="card" id="odtMrCard">
                         <div class="card-header" onclick="toggleCard(this)">
-                            <span>MR ODT Codes (mr_config.h partial overrides)</span>
+                            <span>MR ODT Codes</span>
                             <span class="arrow open">&#9654;</span>
                         </div>
                         <div class="card-body two-col">
-                            <div class="field">
-                                <label title="DQ ODT impedance code (MR11 OP[2:0], 0..7, RZQ/N; 0=disable). LP4 default 3 (80Ω), LP5 default 5 (48Ω). Linked to Write ODT enable threshold: only written per period when timing-entry write_odt=1 (threshold &gt;= period).">DQ ODT Code <span class="param-name">(odt-dq-code, 0..7)</span></label>
-                                <input type="number" name="odt-dq-code" value="3" min="0" max="7" step="1" oninput="markOdtOverride('odt-dq-code');">
-                                <span class="field-error-msg"></span>
+                            <div class="odt-summary-row">
+                                <span id="odtOverrideSummary">0 / 13 overrides — mr_config.h defaults</span>
+                                <button type="button" class="odt-reset-btn" onclick="resetOdtOverrides()" title="Clear all ODT override bits and restore the selected DRAM type's mr_config.h defaults">Reset</button>
                             </div>
                             <div class="field">
-                                <label title="CA ODT impedance code (MR11 OP[6:4], 0..7, RZQ/N; 0=disable; default 2=120Ω). Linked to CA ODT enable: only written when CA ODT is enabled. Sets LPDDR4_CA_ODT / LPDDR5_CA_ODT equivalent.">CA ODT Code <span class="param-name">(odt-ca-code, 0..7)</span></label>
+                                <label title="DQ ODT impedance code (MR11 OP[2:0], 0..7, RZQ/N; 0=disable). LP4 default 3 (80Ω), LP5 default 5 (48Ω). Linked to Write ODT threshold in Timing Thresholds: only written per period when timing-entry write_odt=1.">DQ ODT Code <span class="param-name">(odt-dq-code, 0..7)</span></label>
+                                <input type="number" name="odt-dq-code" value="3" min="0" max="7" step="1" oninput="markOdtOverride('odt-dq-code');">
+                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge" id="odt-dq-link"></span>
+                            </div>
+                            <div class="field">
+                                <label title="CA ODT impedance code (MR11 OP[6:4], 0..7, RZQ/N; 0=disable; default 2=120Ω). Linked to CA ODT enable in Calibration &amp; Refresh: only written when CA ODT is enabled.">CA ODT Code <span class="param-name">(odt-ca-code, 0..7)</span></label>
                                 <input type="number" name="odt-ca-code" value="2" min="0" max="7" step="1" oninput="markOdtOverride('odt-ca-code');">
                                 <span class="field-error-msg"></span>
+                                <span class="odt-link-badge" id="odt-ca-link"></span>
                             </div>
                             <div class="field">
                                 <label title="SOC ODT code for controller VOH calibration. LP4: MR22 OP[2:0], default 4. LP5: MR17 OP[2:0], default 6 (0..7).">SOC ODT Code <span class="param-name">(odt-soc-code, 0..7)</span></label>
                                 <input type="number" name="odt-soc-code" value="4" min="0" max="7" step="1" oninput="markOdtOverride('odt-soc-code');">
                                 <span class="field-error-msg"></span>
                             </div>
+                            <div class="field lp5-field" style="display:none;">
+                                <label title="LPDDR5 non-target DQ ODT code (MR41 OP[7:5], 0..7, default 3=80Ω). Linked to NT-ODT threshold in LPDDR5 Options: only written when nt_odt=1 (nt-odt-upto &gt;= tWCK). MR41 is skipped in CBT path.">NT DQ ODT Code <span class="param-name">(odt-nt-dq-code, 0..7)</span></label>
+                                <input type="number" name="odt-nt-dq-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-nt-dq-code');">
+                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge" id="odt-nt-link"></span>
+                            </div>
+                            <div class="odt-note">
+                                Unmarked fields use <code>mr_config.h</code> defaults; editing marks <b>override</b>. DQ/CA/NT stay gated by the linked controls above.
+                            </div>
+                            <input type="hidden" name="odt-override-mask" id="odt-override-mask" value="0">
+                        </div>
+                    </div>
+
+                    <!-- ============================================
+                         MR ODT Options (switches and selects)
+                         ============================================ -->
+                    <div class="card" id="odtMrOptionsCard">
+                        <div class="card-header" onclick="toggleCard(this)">
+                            <span>MR ODT Options</span>
+                            <span class="arrow open">&#9654;</span>
+                        </div>
+                        <div class="card-body two-col">
                             <div class="field">
                                 <label title="X8 ODTD byte select lower/upper. LP4 MR22 OP[6]/OP[7] (LPDDR4_X8ODTD_LB/UB); LP5 MR17 OP[6]/OP[7] (LPDDR5_X8_ODTD_LOWER/UPPER). Default 0.">X8 ODTD Lower / Upper <span class="param-name">(odt-x8-odtd-lower / upper)</span></label>
                                 <div style="display:flex;gap:14px;align-items:center;">
@@ -1131,11 +1232,7 @@
                                 <label title="LPDDR5 WCK ODT code (MR18 OP[2:0], 0..7, default 5; 0=disable). Effective only when WCK ODT Enable is checked.">WCK ODT Code <span class="param-name">(odt-wck-code, 0..7)</span></label>
                                 <input type="number" name="odt-wck-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-wck-code');">
                                 <span class="field-error-msg"></span>
-                            </div>
-                            <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 non-target DQ ODT code (MR41 OP[7:5], 0..7, default 3=80Ω). Linked to NT-ODT threshold: only written when nt_odt=1 (nt-odt-upto &gt;= tWCK). MR41 is skipped in CBT path.">NT DQ ODT Code <span class="param-name">(odt-nt-dq-code, 0..7)</span></label>
-                                <input type="number" name="odt-nt-dq-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-nt-dq-code');">
-                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge" id="odt-wck-link"></span>
                             </div>
                             <div class="field lp5-field" style="display:none;">
                                 <label title="LPDDR5 CS ODT/termination code (MR19 OP[7:6], 2-bit 0..3, default 0).">CS ODT Code <span class="param-name">(odt-cs-code, 0..3)</span></label>
@@ -1159,17 +1256,10 @@
                                 <label class="toggle-switch"><input type="checkbox" name="odt-lp4-odte-cs" onchange="markOdtOverride('odt-lp4-odte-cs'); updateOdtLinkage();"><span class="toggle-slider"></span></label>
                                 <label title="LPDDR4 MR22 OP[4] CS ODT enable for non-terminating rank (ODTE_CS, default 0).">ODTE CS (LP4)</label>
                             </div>
-                            <div style="grid-column:1/-1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
-                                <strong>MR ODT codes:</strong> optional overrides of <code>mr_config.h</code> ODT macros stored in the timing-table tail
-                                (<code>odt_override_mask</code> defaults to 0). Fields left untouched are not stored as overrides;
-                                the firmware keeps its compile-time <code>mr_config.h</code> values (SCP defaults, or GPU DDR6400
-                                tuned LP5 defaults DQ_ODT=4, CA_ODT=1, CS_ODT_OP=0). Editing any field sets its mask bit and stores
-                                the selected value; clear/reset by switching DRAM type or loading a table/JSON. <code>write-odt-upto</code>,
-                                <code>CA ODT</code>, <code>nt-odt-upto</code>, <code>otd_ck/cs/ca</code> and the checkboxes above remain
-                                the enable controls; linked code inputs are read-only while their enable is off.
+                            <div class="odt-note">
+                                WCK enable/code stay paired; LP4 ODTE/ODTD fields show only for LPDDR4. Default mask 0 keeps compile-time defaults (GPU LP5: DQ=4, CA=1, CS_OP=0).
                                 <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">ODT / MR reference &rarr;</a>
                             </div>
-                            <input type="hidden" name="odt-override-mask" id="odt-override-mask" value="0">
                         </div>
                     </div>
 
@@ -1930,6 +2020,7 @@ function markOdtOverride(name) {
     const f = document.getElementById('odt-override-mask');
     if (!f) return;
     f.value = String(getOdtOverrideMask() | (1 << bit));
+    updateOdtOverrideIndicators();
     updateConfigSummary();
 }
 function setOdtField(name, value) {
@@ -1944,17 +2035,65 @@ function setLinkedReadonly(name, readonly) {
     f.readOnly = !!readonly;
     f.classList.toggle('linked-inactive', !!readonly);
 }
+function setOdtLinkStatus(id, text, active) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('odt-link-off', !active);
+}
+function updateOdtOverrideIndicators() {
+    const mask = getOdtOverrideMask();
+    let count = 0;
+    Object.keys(ODT_MASK_BITS).forEach(name => {
+        const f = document.querySelector(`[name="${name}"]`);
+        if (!f) return;
+        const field = f.closest('.field');
+        const on = !!(mask & (1 << ODT_MASK_BITS[name]));
+        if (field) field.classList.toggle('odt-overridden', on);
+        if (on) count++;
+    });
+    const summary = document.getElementById('odtOverrideSummary');
+    if (summary) {
+        summary.textContent = count === 0
+            ? '0 / 13 overrides — mr_config.h defaults'
+            : `${count} / 13 overrides active — highlighted fields only`;
+        summary.title = count === 0
+            ? 'No ODT override bits set; firmware uses mr_config.h defaults'
+            : `${count} ODT field(s) stored as timing-table overrides`;
+    }
+}
+function resetOdtOverrides() {
+    applyOdtDefaultsForDramType(getDramType());
+    updateOdtOverrideIndicators();
+    updateConfigSummary();
+}
 function updateOdtLinkage() {
     const caCb = document.getElementById('orbit-ca-odt-cb');
-    setLinkedReadonly('odt-ca-code', caCb ? !caCb.checked : false);
+    const caEnabled = caCb ? !!caCb.checked : false;
+    setLinkedReadonly('odt-ca-code', !caEnabled);
+    setOdtLinkStatus('odt-ca-link',
+        caEnabled ? '↔ CA ODT: on' : 'CA ODT: off',
+        caEnabled);
     const writeField = document.querySelector('[name="write-odt-upto"]');
     const writeVal = writeField ? parseFloat(writeField.value) : NaN;
-    setLinkedReadonly('odt-dq-code', !(writeVal > 0));
+    const writeEnabled = writeVal > 0;
+    setLinkedReadonly('odt-dq-code', !writeEnabled);
+    setOdtLinkStatus('odt-dq-link',
+        writeEnabled ? '↔ Write ODT threshold: on' : 'Write ODT threshold: off',
+        writeEnabled);
     const ntField = document.querySelector('[name="nt-odt-upto"]');
     const ntVal = ntField ? parseFloat(ntField.value) : NaN;
-    setLinkedReadonly('odt-nt-dq-code', !(ntVal > 0));
+    const ntEnabled = ntVal > 0;
+    setLinkedReadonly('odt-nt-dq-code', !ntEnabled);
+    setOdtLinkStatus('odt-nt-link',
+        ntEnabled ? '↔ NT-ODT threshold: on' : 'NT-ODT threshold: off',
+        ntEnabled);
     const wckCb = document.getElementById('odt-wck-en-cb');
-    setLinkedReadonly('odt-wck-code', wckCb ? !wckCb.checked : false);
+    const wckEnabled = wckCb ? !!wckCb.checked : false;
+    setLinkedReadonly('odt-wck-code', !wckEnabled);
+    setOdtLinkStatus('odt-wck-link',
+        wckEnabled ? '↔ WCK ODT: on' : 'WCK ODT: off',
+        wckEnabled);
     const dutField = document.querySelector('[name="odt-dq-code"]');
     if (dutField) {
         const isLp5 = getDramType() === 'lpddr5';
@@ -1969,6 +2108,7 @@ function updateOdtLinkage() {
             ? 'LP5 CA ODT code (MR11 OP[6:4], 0..7; default 2=120Ω); active when CA ODT enabled.'
             : 'LP4 CA ODT code (MR11 OP[6:4], 0..7; default 2=120Ω); active when CA ODT enabled.';
     }
+    updateOdtOverrideIndicators();
 }
 function applyOdtDefaultsForDramType(dramType) {
     const d = ODT_DEFAULTS[dramType === 'lpddr5' ? 'lpddr5' : 'lpddr4'];
