@@ -254,6 +254,28 @@
             border-color: var(--border);
             font-weight: 500;
         }
+        .field.odt-inline-toggle {
+            display: grid;
+            grid-template-columns: auto 1fr;
+            align-items: center;
+            column-gap: 8px;
+            row-gap: 4px;
+        }
+        .field.odt-inline-toggle > label:first-child {
+            grid-column: 1 / -1;
+            margin-bottom: 0;
+        }
+        .field.odt-inline-toggle > .toggle-switch { grid-column: 1; }
+        .field.odt-inline-toggle > input[type="number"] {
+            grid-column: 2;
+            width: 100%;
+            min-width: 0;
+        }
+        .field.odt-inline-toggle > .field-error-msg,
+        .field.odt-inline-toggle > .odt-link-badge {
+            grid-column: 1 / -1;
+            margin-top: 0;
+        }
         .field.odt-overridden > label:not(.toggle-switch)::after {
             content: 'override';
             display: inline-block;
@@ -903,15 +925,15 @@
                                 <label title="Speed bin defining max frequency">Speed Bin</label>
                                 <input type="text" name="speed-bin" value="4266" onchange="updateMinDramTck(); updateConfigSummary();">
                             </div>
-                            <div class="field">
-                                <label title="Main/boot data rate (MT/s; same numeric value as Gbps per pin). Select from the fixed supported points for the target DRAM/firmware. Option labels also show internal tCK/tWCK ps for reference. Changing Freq Level fills this automatically; manual changes switch the plan to Custom.">Main Frequency <span class="param-name">(MT/s / Gbps · fixed supported points)</span></label>
-                                <select name="dram-tck" id="dram-tck" onchange="onMainTckChange()"></select>
-                                <span class="field-error-msg" id="dram-tck-error"></span>
-                            </div>
                             <div class="field field-unit">
                                 <label title="PCB trace length in cm. Used for board delay calculation (0.07 ns/cm).">Wire Length <span class="param-name">(wire-length)</span></label>
                                 <input type="number" name="wire-length" value="10" step="0.1" min="0">
                                 <span class="unit-label" data-fixed-unit="cm">cm</span>
+                            </div>
+                            <div class="field" style="grid-column: 1 / -1;">
+                                <label title="Main/boot data rate (MT/s; same numeric value as Gbps per pin). Select from the fixed supported points for the target DRAM/firmware. Option labels also show internal tCK/tWCK ps for reference. Changing Freq Level fills this automatically; manual changes switch the plan to Custom.">Main Frequency <span class="param-name">(MT/s / Gbps · fixed supported points)</span></label>
+                                <select name="dram-tck" id="dram-tck" onchange="onMainTckChange()"></select>
+                                <span class="field-error-msg" id="dram-tck-error"></span>
                             </div>
                             <!-- Hidden pipe config fields (auto-set) -->
                             <input type="hidden" name="cpipe-depth" value="1">
@@ -1191,14 +1213,23 @@
                                 <input type="number" name="odt-soc-code" value="4" min="0" max="7" step="1" oninput="markOdtOverride('odt-soc-code');">
                                 <span class="field-error-msg"></span>
                             </div>
+                            <div class="field">
+                                <label title="PHY ODT code 0..7 (3-bit SPHY-V9R8 ZQ_CON6 DS0/DS1_TERM); direct orbit_config.phy_odt field (not in odt_override_mask). SoC chip firmware may override by board type; GPU uses table value. LP5 should match MR17 SOC ODT Code.">PHY ODT <span class="param-name">(orbit-phy-odt, 0..7)</span>
+                                    <span class="help-icon" onclick="toggleHelp(event, 'help-phy-odt')">?</span>
+                                </label>
+                                <input type="number" name="orbit-phy-odt" value="5" min="0" max="7" step="1">
+                                <span class="field-error-msg"></span>
+                                <span class="odt-link-badge odt-link-off" title="PHY ODT is a direct orbit_config field, not part of the mr_config.h override mask. SoC board type may override at runtime; GPU uses table value.">Direct field (not mask)</span>
+                            </div>
                             <div class="field lp5-field" style="display:none;">
                                 <label title="LPDDR5 non-target DQ ODT code (MR41 OP[7:5], 0..7, default 3=80Ω). Linked to NT-ODT threshold in LPDDR5 Options: only written when nt_odt=1 (nt-odt-upto &gt;= tWCK). MR41 is skipped in CBT path.">NT DQ ODT Code <span class="param-name">(odt-nt-dq-code, 0..7)</span></label>
                                 <input type="number" name="odt-nt-dq-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-nt-dq-code');">
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-nt-link"></span>
                             </div>
+                            <div class="help-text" id="help-phy-odt"><strong>PHY ODT (0..7, 3-bit code):</strong> written to SPHY-V9R8 <code>zq_con6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and the DVFS0/1 copies. RZQ=240Ω; code N = RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec). SoC chip firmware overrides by board type before orbit_init (20A3=6, Laptop=7, PMIC/21A/24A/unknown=5); GPU mode uses the timing-table value (DDR6400 tuned default 6, must match MR17 SOC_ODT=6).</div>
                             <div class="odt-note">
-                                Unmarked fields use <code>mr_config.h</code> defaults; editing marks <b>override</b>. DQ/CA/NT stay gated by the linked controls above.
+                                SOC ODT Code controls MR22 (LP4) / MR17 (LP5) OP[2:0] with no separate enable. PHY ODT is a direct PHY field (not in the override mask). Unmarked override fields use <code>mr_config.h</code> defaults; editing marks <b>override</b>; DQ/CA/NT stay gated by the linked controls above.
                             </div>
                             <input type="hidden" name="odt-override-mask" id="odt-override-mask" value="0">
                         </div>
@@ -1221,15 +1252,9 @@
                                 </div>
                             </div>
                             <!-- LPDDR5-only ODT controls -->
-                            <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 WCK ODT enable. When disabled, MR18 OP[2:0] WCK_ODT is written as 0/disabled regardless of code.">WCK ODT Enable <span class="param-name">(odt-wck-en)</span></label>
-                                <div style="display:flex;gap:10px;align-items:center;">
-                                    <label class="toggle-switch"><input type="checkbox" name="odt-wck-en" id="odt-wck-en-cb" onchange="markOdtOverride('odt-wck-en'); updateOdtLinkage()"><span class="toggle-slider"></span></label>
-                                    <span style="font-size:12px;color:var(--text-secondary);">LP5 MR18 OP[2:0]</span>
-                                </div>
-                            </div>
-                            <div class="field lp5-field" style="display:none;">
-                                <label title="LPDDR5 WCK ODT code (MR18 OP[2:0], 0..7, default 5; 0=disable). Effective only when WCK ODT Enable is checked.">WCK ODT Code <span class="param-name">(odt-wck-code, 0..7)</span></label>
+                            <div class="field lp5-field odt-inline-toggle" style="display:none;">
+                                <label title="LPDDR5 WCK ODT enable + code. Toggle on writes MR18 OP[2:0] WCK_ODT using the code value (0..7, default 5); toggle off forces WCK ODT disabled regardless of code.">WCK ODT Enable / Code <span class="param-name">(odt-wck-en / odt-wck-code, 0..7)</span></label>
+                                <label class="toggle-switch" title="WCK ODT Enable: ON writes MR18 OP[2:0] WCK_ODT; OFF disables WCK ODT"><input type="checkbox" name="odt-wck-en" id="odt-wck-en-cb" onchange="markOdtOverride('odt-wck-en'); updateOdtLinkage()"><span class="toggle-slider"></span></label>
                                 <input type="number" name="odt-wck-code" value="0" min="0" max="7" step="1" oninput="markOdtOverride('odt-wck-code');">
                                 <span class="field-error-msg"></span>
                                 <span class="odt-link-badge" id="odt-wck-link"></span>
@@ -1347,21 +1372,13 @@
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="phy-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="PHY RX offset/duty training (sphy_v9r8_phyrx_offset_training). 1 default; temporary forced 0 on 800M/wck_on DFS tier during all-level training.">PHY Duty Training</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-vref-trn-mode" checked><span class="toggle-slider"></span></label><label title="DRAM DQ Vref training (MR14/15) and trained-value FSP update. When 0, DFS writes static MR14/15 on every switch; on 800M/wck_on tier MR14/15 stays static regardless.">DRAM Vref Training</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="dram-duty-trn-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 only: DRAM DCM duty training (MR30). Ignored on LPDDR4; temporary forced 0 on 800M/wck_on tier during all-level training.">DRAM Duty Training</label></div>
-                            <div class="field">
-                                <label title="PHY ODT code 0..7 (3-bit SPHY-V9R8 ZQ_CON6 DS0/DS1_TERM); SoC chip firmware may override by board type, GPU uses table value">PHY ODT <span class="param-name">(orbit-phy-odt, 0..7)</span>
-                                    <span class="help-icon" onclick="toggleHelp(event, 'help-phy-odt')">?</span>
-                                </label>
-                                <input type="number" name="orbit-phy-odt" value="5" min="0" max="7" step="1">
-                                <span class="field-error-msg"></span>
-                            </div>
-                            <div class="help-text" id="help-phy-odt"><strong>PHY ODT (0..7, 3-bit code):</strong> written to SPHY-V9R8 <code>zq_con6.ZQ_DS0_TERM/ZQ_DS1_TERM</code> and the DVFS0/1 copies. RZQ=240Ω; code N = RZQ/N (1=240Ω, 2=120Ω, 3=80Ω, 4=60Ω, 5=48Ω, 6=40Ω, 7≈34Ω; 0=disabled/Hi-Z per PHY spec). SoC chip firmware overrides by board type before orbit_init (20A3=6, Laptop=7, PMIC/21A/24A/unknown=5); GPU mode uses the timing-table value (DDR6400 tuned default 6, must match MR17 SOC_ODT=6).</div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ck" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[3] (ODTD CK, CK ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTE_CK (MR22 OP[3]) and ignores this field. SoC chip board type may override at runtime.">OTD CK</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-cs" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[4] (ODTD CS, CS ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTE_CS (MR22 OP[4]) and ignores this field. SoC chip board type may override at runtime.">OTD CS</label></div>
                             <div class="field checkbox"><label class="toggle-switch"><input type="checkbox" name="orbit-otd-ca" checked><span class="toggle-slider"></span></label><label title="0/1. LP5: MR17 OP[5] (ODTD CA, CA ODT termination disable for non-target rank). LP4 path uses compile-time LPDDR4_ODTD_CA (MR22 OP[5]) and ignores this field. SoC chip board type may override at runtime.">OTD CA</label></div>
                             <div class="field checkbox lp5-field"><label class="toggle-switch"><input type="checkbox" name="orbit-zq-bg-mode" checked><span class="toggle-slider"></span></label><label title="LPDDR5 MR28: 1=background ZQ calibration mode (default), 0=normal ZQ mode.">ZQ Background Mode (LP5)</label></div>
                             <div class="status warning" id="trainingGateNotice" style="display:none;grid-column:1/-1;"></div>
                             <div style="grid-column:1/-1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
-                                <strong>Training / ODT notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). PHY ODT is range-limited to 0..7 and may be overridden by SoC board type at runtime; GPU uses the table value.
+                                <strong>Training / ODT notes:</strong> CBT and CA Vref training depend on main tCK (LP4 469..938 ps; LP5 tWCK &le; 363 ps) and are cleared automatically when the selected Main Frequency fails the gate. <code>initial_training=0</code> skips main-frequency training (emulation only). PHY ODT is configured in the MR ODT Codes card (0..7; SoC board type may override at runtime, GPU uses the table value).
                                 <a href="./docs/training-odt-constraints.html" target="_blank" rel="noopener">Training/ODT &amp; MR definitions &rarr;</a>
                             </div>
                         </div>
@@ -2044,14 +2061,16 @@ function setOdtLinkStatus(id, text, active) {
 function updateOdtOverrideIndicators() {
     const mask = getOdtOverrideMask();
     let count = 0;
+    const fieldState = new Map();
     Object.keys(ODT_MASK_BITS).forEach(name => {
         const f = document.querySelector(`[name="${name}"]`);
         if (!f) return;
         const field = f.closest('.field');
         const on = !!(mask & (1 << ODT_MASK_BITS[name]));
-        if (field) field.classList.toggle('odt-overridden', on);
         if (on) count++;
+        if (field) fieldState.set(field, (fieldState.get(field) || false) || on);
     });
+    fieldState.forEach((on, field) => field.classList.toggle('odt-overridden', on));
     const summary = document.getElementById('odtOverrideSummary');
     if (summary) {
         summary.textContent = count === 0

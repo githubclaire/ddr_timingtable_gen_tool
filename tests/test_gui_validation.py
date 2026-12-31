@@ -315,6 +315,18 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('id="odtOverrideSummary"', self.html)
         self.assertIn('id="odt-dq-link"', self.html)
         self.assertIn('id="odtMrOptionsCard"', self.html)
+        # PHY ODT moved into MR ODT Codes card; SOC ODT Code remains there.
+        codes_card = self.html.split('id="odtMrCard"', 1)[1].split('id="odtMrOptionsCard"', 1)[0]
+        self.assertIn('name="orbit-phy-odt"', codes_card)
+        self.assertIn('name="odt-soc-code"', codes_card)
+        self.assertNotIn('name="orbit-phy-odt"', self.html.split('Training Options', 1)[1].split('id="odtMrCard"', 1)[0])
+        # WCK enable toggle and code value live in the same field.
+        options_card = self.html.split('id="odtMrOptionsCard"', 1)[1]
+        wck_field = options_card.split('odt-inline-toggle', 1)[1].split('</div>', 1)[0]
+        self.assertIn('name="odt-wck-en"', wck_field)
+        self.assertIn('name="odt-wck-code"', wck_field)
+        # Wire Length is before Main Frequency in PHY & Clock ordering.
+        self.assertLess(self.html.index('name="wire-length"'), self.html.index('name="dram-tck"'))
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):
