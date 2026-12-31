@@ -719,7 +719,15 @@ def validate_timing_compatibility(old_table_bytes, new_table_bytes,
                     'runtime topology change %s: %r -> %r; board validation required' %
                     (field, old_orbit.get(field), new_orbit.get(field)))
         # Allowed customer changes -> warnings (not blocking)
-        for field in ('density', 'num_rank', 'mixed', 'byte_mode', 'dq_width'):
+        odt_fields = (
+            'odt_override_mask', 'odt_dq_code', 'odt_ca_code',
+            'odt_soc_code', 'odt_wck_code', 'odt_wck_en',
+            'odt_nt_dq_code', 'odt_cs_code', 'odt_cs_odt_op',
+            'odt_x8_odtd_lower', 'odt_x8_odtd_upper',
+            'odt_lp4_odte_ck', 'odt_lp4_odte_cs', 'odt_lp4_odtd_ca',
+        )
+        for field in ('density', 'num_rank', 'mixed', 'byte_mode', 'dq_width',
+                      *odt_fields):
             if old_orbit.get(field) != new_orbit.get(field):
                 result['changes'].append({
                     'field': field,

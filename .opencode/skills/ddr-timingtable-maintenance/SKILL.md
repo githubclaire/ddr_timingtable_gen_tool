@@ -40,13 +40,13 @@ A per-DRAM image is exactly **4096 bytes**:
 ```text
 0x000..0x7FF  timing table (max 6 LP4 / 5 LP5 entries)
 0x800         orbit_config prefix
-              single channel: 360 bytes (0x168, through region_end)
-              dual channel:   408 bytes (0x198)
+              single channel: 388 bytes (0x184, through ODT override tail)
+              dual channel:   436 bytes (0x1b4)
 0x968/0x998..0xFFF  zero padding
 ```
 
-- Full ctypes struct: 3112 B single / 5912 B dual.
-- Only the prefix through `region_end` is serialized.
+- Full ctypes struct: 3144 B single / 5944 B dual.
+- The prefix through the append-only ODT override tail (28 B after `region_end`, before `prbs_result`) is serialized; default tail is all zero (`mr_config.h` defaults).
 - `prbs_result` / `train_result` are runtime data and must not be written.
 - File size cannot distinguish LP4/LP5 or 1/2 channel. Identify by scoring
   orbit fields (`bg_intr_size`, `phy/omc_freq_ratio`, `density`, `num_rank`,
@@ -525,7 +525,7 @@ python3 tools/refresh_golden_refs.py
 ## Common failure modes
 
 - Using file size to identify LP4/LP5 or 1/2 channel → always 4096.
-- Reading the full struct when the image only has the 360/408-byte prefix.
+- Reading the full struct when the image only has the 388/436-byte prefix.
 - Fixed density-array stride `0x14` → corrupt LP4 `t_rfcpb`/`t_xsr`/...
 - Using canonical density codes instead of original positional codes.
 - Using `[from, upto]` WCK window instead of original `[upto, from]`.

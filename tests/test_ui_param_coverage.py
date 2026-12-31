@@ -109,6 +109,20 @@ ALT = {
     'enhanced-nt-odt': '1',
     'mrr-byte-lane': '0x11',
     'byte-lane-inversion': '0x03',
+    'odt-override-mask': '8191',
+    'odt-dq-code': '4',
+    'odt-ca-code': '1',
+    'odt-soc-code': '5',
+    'odt-wck-code': '4',
+    'odt-wck-en': '0',
+    'odt-nt-dq-code': '4',
+    'odt-cs-code': '2',
+    'odt-cs-odt-op': '0',
+    'odt-x8-odtd-lower': '1',
+    'odt-x8-odtd-upper': '1',
+    'odt-lp4-odte-ck': '1',
+    'odt-lp4-odte-cs': '1',
+    'odt-lp4-odtd-ca': '1',
     'timing-unit': 'MTs',
 }
 
@@ -140,11 +154,23 @@ class EveryUiParameter(unittest.TestCase):
         failures = []
 
         # 1. Select/numeric/checkbox orbit fields with exact round-trip.
+        lp4_odt_controls = {
+            'odt-lp4-odte-ck', 'odt-lp4-odte-cs', 'odt-lp4-odtd-ca'
+        }
+        odt_value_controls = {
+            'odt-dq-code', 'odt-ca-code', 'odt-soc-code', 'odt-wck-code',
+            'odt-wck-en', 'odt-nt-dq-code', 'odt-cs-code',
+            'odt-cs-odt-op', 'odt-x8-odtd-lower', 'odt-x8-odtd-upper',
+            *lp4_odt_controls,
+        }
         for name, field in EXACT_ORBIT.items():
-            dt = 'lpddr4' if name in ('rpste-upto', 'wpste-upto') else 'lpddr5'
+            dt = 'lpddr4' if name in (
+                'rpste-upto', 'wpste-upto', *lp4_odt_controls) else 'lpddr5'
             if name in ('orbit-dsm-en', 'orbit-zq-bg-mode'):
                 dt = 'lpddr5'
             p = base_params(dt)
+            if name in odt_value_controls:
+                p['odt-override-mask'] = '8191'
             p[name] = ALT[name]
             if name == 'dq-width':
                 # Keep the linked byte-mode consistent with DQ width.

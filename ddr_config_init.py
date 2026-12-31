@@ -147,12 +147,18 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     struct field overrides that field after the defaults are applied.
     """
     try:
-        from orbit_field_registry import validate_orbit_values
+        from orbit_field_registry import (
+            validate_orbit_values, default_odt_config, ODT_FIELD_BITS,
+            ODT_DEFAULT_MASK,
+        )
         _orbit_errors = validate_orbit_values(kwargs)
         if _orbit_errors:
             raise ValueError('; '.join(_orbit_errors))
     except ImportError:
-        pass
+        validate_orbit_values = None
+        default_odt_config = None
+        ODT_FIELD_BITS = {}
+        ODT_DEFAULT_MASK = 0
 
     # Byte mode is not an independent physical choice: the timing engine
     # derives x8 byte mode from dq_width==8, and orbit_update_chips() adds the
@@ -386,6 +392,42 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
     cfg.lp_wakeup[2] = 4
     cfg.half_dq_en = 0
 
+    # Partial mr_config.h ODT overrides (append-only tail).  Default mask is
+    # 0: every field is stored as 0 and firmware falls back to compile-time
+    # mr_config.h values (SCP defaults or GPU tuned LP5 defaults).  A mask bit
+    # selects the corresponding stored field.  If the caller provides explicit
+    # ODT code/enable fields without odt_override_mask, infer those bits so a
+    # single CLI/API override works; an explicit mask (including 0) wins.
+    if default_odt_config is not None:
+        odt_defs = default_odt_config(dram_type)
+
+        def _odt_int(raw):
+            if isinstance(raw, str):
+                text = raw.strip()
+                try:
+                    return int(text, 0)
+                except ValueError:
+                    return int(text, 10)
+            return int(raw)
+
+        mask_in = kwargs.get('odt_override_mask', None)
+        if mask_in is None:
+            odt_mask = ODT_DEFAULT_MASK
+            for key, bit in ODT_FIELD_BITS.items():
+                if kwargs.get(key) is not None:
+                    odt_mask |= 1 << bit
+        else:
+            odt_mask = _odt_int(mask_in)
+        cfg.odt_override_mask = odt_mask
+        for key, bit in ODT_FIELD_BITS.items():
+            if odt_mask & (1 << bit):
+                value = kwargs.get(key)
+                if value is None:
+                    value = odt_defs[key]
+                setattr(cfg, key, _odt_int(value))
+            else:
+                setattr(cfg, key, 0)
+
     # --- Chip geometry ------------------------------------------------------
     orbit_update_chips(cfg, byte_mode, mixed, dram_type)
 
@@ -423,6 +465,10 @@ def ddr_config_init(cfg, dram_type='lpddr5', two_channel=False, density=16,
         'dram_duty_trn_mode', 'command_bus_training', 'ca_vref_training',
         'prbs_training', 'reboot_with_training', 'init_zq_calibration',
         'zq_calibration', 'zq_calibration_period',
+        'odt_override_mask', 'odt_dq_code', 'odt_ca_code', 'odt_soc_code',
+        'odt_wck_code', 'odt_wck_en', 'odt_nt_dq_code', 'odt_cs_code',
+        'odt_cs_odt_op', 'odt_x8_odtd_lower', 'odt_x8_odtd_upper',
+        'odt_lp4_odte_ck', 'odt_lp4_odte_cs', 'odt_lp4_odtd_ca',
     }
     for key, value in kwargs.items():
         if key in handled or key not in field_types:

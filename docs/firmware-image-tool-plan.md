@@ -260,7 +260,7 @@ ddr_image_tool.py replace --input <fip|fwu_fip> --timing <4k_table_or_fwpk>
 **默认硬拒绝（除非显式 `--allow-incompatible` 且记录风险）**：
 
 - `dram_type` 不一致（LP4/GUI 生成 LP5 等，entry 布局不同）
-- `two_channel` 不一致（1ch 360B prefix vs 2ch 408B prefix）
+- `two_channel` 不一致（1ch 388B prefix vs 2ch 436B prefix）
 - 新表自身 runtime 拓扑/容量不合法：1ch `omc_channel` 不是 0/1、2ch 不是 2；`num_rank` 不是 1/2；`chip[i].size<=0`；`num_of_region` 不是 1/2 或 region 区间与容量/geometry 不匹配；容量不是 MB 对齐、小于 1024MB、超过 32768MB 或超过 chip geometry
 - 旧/新 timing entry 格式无法解析（无有效 timing entries 或结构损坏）
 

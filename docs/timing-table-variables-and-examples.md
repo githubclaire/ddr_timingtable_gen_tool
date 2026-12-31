@@ -11,17 +11,17 @@
 ```text
 偏移          内容                                                        大小
 0x000..0x7FF  timing_param[]（每个频率一条；LP4 296B/条，LP5 348B/条）    0x800
-0x800..      orbit_config prefix（到 prbs_result 之前）                    1ch: 360B (0x168)
-                                                                        2ch: 408B (0x198)
+0x800..      orbit_config prefix（到 prbs_result 之前，含 ODT 覆盖尾部）   1ch: 388B (0x184)
+                                                                        2ch: 436B (0x1b4)
 剩余         0 填充                                                       到 0x1000
 ```
 
 - `timing_param` 区按**频率点**保存计算后的时序（`freq`/`t_ck`/`timing_zqcal`、21 个 timing cycles、derate、DFI 参数、各密度数组、wck/rl 等）；生成器最多写入 4 个频率点（`MAXSIZEOF_TIMINGTAB=4`，即 `timingtable_size=1..4`，`dfs_lvl_t_ck[3]`）；物理区域本身最多可容纳 5 条 LP5 / 6 条 LP4 记录。
-- `orbit_config` 区保存主频/DFS 档位、拓扑/通道、容量 region 地址、训练/ODT/低功耗/刷新参数等；当前固件只序列化到 `region_end` 为止的前缀，运行期 `prbs_result`/`train_result` 不写入镜像。
+- `orbit_config` 区保存主频/DFS 档位、拓扑/通道、容量 region 地址、训练/ODT/低功耗/刷新参数以及 `region_end` 之后的 MR ODT Codes 覆盖尾部；当前固件只序列化到 `prbs_result` 之前的前缀（含该尾部，默认全 0 = `mr_config.h` 默认值），运行期 `prbs_result`/`train_result` 不写入镜像。
 - **文件大小不能区分 LP4/LP5 或 1ch/2ch**，必须通过 `ddr_image_tool.py parse` / `gui.py analyze` 的内容识别（或显式 `--dram-type`/`--two-channel`）判断。
 - **仅靠替换 timing table 不能改变**已经编译进固件的属性：
   - DRAM 类型（LPDDR4 / LPDDR5；结构体布局、MR 字段、density 列表、timing entry 布局不同）；
-  - channel 数量（1ch / 2ch；`orbit_config` prefix 360B vs 408B，`NUM_OF_OMC/PHY` 数组维度不同）；
+  - channel 数量（1ch / 2ch；`orbit_config` prefix 388B vs 436B，`NUM_OF_OMC/PHY` 数组维度不同）；
   - 固件支持上限 `TARGET_DDRSIZE`（表容量必须 `<= TARGET_DDRSIZE`，且 `>= 1024MB`、`<= 颗粒 geometry`、MB 对齐）。
   这些属性变化必须重新构建整套固件；`firmware_image.py` 默认拒绝 `dram_type`/`two_channel` 不匹配的表。
 
@@ -50,7 +50,7 @@
 | 走线长度 | `--wire-length`（默认 0，构建常用 10） | PHY timing 调整 | 单位 mm/板级参数 |
 | 时钟比 | `--omc-freq-ratio`、`--phy-freq-ratio` | orbit 字段 `omc_freq_ratio`/`phy_freq_ratio` 及 timing | 1ch 默认 1；双通道/平台按构建配置 |
 | 其他 timing 开关 | `--enable {lpddr4-byte-mode,additive-latency}`、`--meso-synchronizer`、`--pl-en`、`--min-dram-tck`、`--dram-tck` | timing 计算/校验 + orbit 主频 | `--dram-tck` 覆盖 orbit 主频 `dram_t_ck`（与 `Freq Level` 预设不同值时必须 `--orbit-config-use-python`，GUI 主频字段走同一路径）；`--min-dram-tck` 强制校验所有 period >= 该值（最大工作频率约束） |
-| Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限 1249ps，LP5 上限 10000ps）。启用后写入 MR11/MR3/MR22 的 ODT/DBI/LECC 位（ODT code 为 `mr_config.h` 常量）；详见 `training-odt-constraints.md` |
+| Feature 阈值 | `--write-odt-upto`、`--read-dbi-upto`、`--write-dbi-upto`、`--read-lecc-upto`、`--write-lecc-upto` | 每条 timing entry 的 `write_odt`/`read_dbi`/`write_dbi`/`read_lecc`/`write_lecc` 等 | 按当前 period 逐条判定（`>=` 或严格 `>` 注意 read/write_lecc 为严格 `>`；LP4 `write_odt` 上限 1249ps，LP5 上限 10000ps）。启用后写入 MR11/MR3/MR22 的 ODT/DBI/LECC 位（ODT code 默认来自 `mr_config.h`，可由 MR ODT Codes 白名单字段覆盖）；详见 `training-odt-constraints.md` |
 | LP4 专有 | `--variable-trrd`、`--wdqs-ctrl-mode`、`--txsr-as-1st-ed`、`--rpste-upto`、`--wpste-upto`、`--geardown-upto` | LP4 timing entry 字段 | `rpste/wpste` 按 `up to` 判定；`--geardown-upto` 在当前 argparse 中定义为布尔开关（不是整数阈值），使用前确认代码路径 |
 | LP5 专有 | `--nt-odt-upto`、`--enhanced-nt-odt`、`--bg-mode-upto`、`--wck-always-on-from/upto`、`--wck-1to4-upto`、`--wck-hf-upto`、`--wck-pst1/2-upto`、`--rdqs-pst1/2-upto` | LP5 timing entry 字段（`nt_odt`/`bg_mode`/`wck_on`/`wck_ratio`/`wck_fm`/`wck_pst`/`rdqs_pst`） | `wck_always_on` 有效窗口为 `[upto_eff, from_eff]`（0 映射 1e6，注意与名字相反）；`wck_pst2_upto <= wck_pst1_upto`、`rdqs_pst2_upto <= rdqs_pst1_upto`；SCP 构建用 `--wck-1to4-upto 630 --wck-always-on-from 0 --wck-always-on-upto 630` |
 | 仿真/校验/报告 | `--emulation`、`--check-jedec`、`--emit-report`、`--emit-container` | 仿真 PHY timing / JEDEC 检查 / `.report.txt` / `.container` | `--check-jedec` 做保守 JEDEC 下限校验；板测仍以 `--emit-report` 和实板为准 |
@@ -62,7 +62,7 @@
 
 | 变量 / CLI | orbit 字段 / 产物 | 默认/取值 | 说明与约束 |
 |---|---|---|---|
-| `--two-channel` | `omc_channel=2`、4 组 base addr、region 地址 `/2`、prefix 408B | 关=1ch | **编译期固件属性**；替换表时必须与固件 1ch/2ch 一致；`firmware_image.py` 对 `two_channel` 不一致硬拒绝 |
+| `--two-channel` | `omc_channel=2`、4 组 base addr、region 地址 `/2`、prefix 436B | 关=1ch | **编译期固件属性**；替换表时必须与固件 1ch/2ch 一致；`firmware_image.py` 对 `two_channel` 不一致硬拒绝 |
 | `--orbit-default-ch {0,1}` | 1ch `omc_channel=0/1`、`base_addr`/`phy_base_addr` 选择 OMC0/OMC1 | 0 | 1ch 固件同一 FIP 可在运行时切换 OMC0/OMC1；2ch 时忽略并固定 2 |
 | `--orbit-config-density`（或 JSON `density`） | `density`、`density_code`、`chip[]` | 16（常用；未给时取 `--densities` 第一个或默认 16） | 影响 `chip[i].size` 与 geometry；`density/dq_width` 组合必须产生有效 `chip size` |
 | `--dq-width` | `dq_width`、默认 `mrr_byte_lane`、`chip[].size` | 16 | 与 byte mode 强制联动（DQ8↔byte1，其他↔byte0）；共同决定每颗 die 容量/行地址；可选 `--orbit-mrr-byte-lane` 覆盖默认 MRR lane mask（需 Python orbit 路径） |
@@ -78,9 +78,10 @@
 | `--orbit-reboot-with-mrw {0,1}` | `reboot_with_mrw` | 1 | 重启是否保留 MRW 设置 |
 | `--orbit-rfm-en {0,1}` | `rfm_en` | 1 | LP4/LP5 Refresh Management |
 | `--orbit-dsm-en {0,1}` | `dsm_en` | 0 | LP5 Deep Sleep Mode |
-| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT 使能（MR11 OP[6:4]；ODT code=2/RZQ/2=120Ω 为 `mr_config.h` 常量） |
+| `--orbit-ca-odt {0,1}` | `ca_odt` | 1 | CA ODT 使能（MR11 OP[6:4]；code 默认 `mr_config.h` 的 2/RZQ/2=120Ω，可由 `odt_ca_code` mask bit1 覆盖，与 CA ODT Code 输入联动） |
 | `--orbit-phy-odt` | `phy_odt` | 5 | PHY ODT 3-bit code **0..7**（越界报错）；写入 PHY `zq_con6.DS0/1_TERM`；SoC chip 运行时按板型覆盖（20A3=6/Laptop=7/其他及未知=5），GPU 使用表值（默认 6）；详见 `training-odt-constraints.md` |
-| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | LP5: MR17 OP[3]/[4]/[5]（ODTD CK/CS/CA）；LP4 路径当前使用 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 常量（忽略表字段）；SoC 板级可能覆盖 |
+| `--orbit-otd-ck/cs/ca {0,1}` | `otd_ck`/`otd_cs`/`otd_ca` | 1/1/1 | LP5: MR17 OP[3]/[4]/[5]（ODTD CK/CS/CA）；LP4 忽略这三个表字段，使用 `odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca` 覆盖值或 `LPDDR4_ODTE_CK/CS`、`LPDDR4_ODTD_CA` 常量；LP5 `otd_*` SoC 板级可能覆盖 |
+| `--orbit-odt-override-mask` + `--orbit-odt-*` | `odt_override_mask` (0..0x1FFF) + `odt_dq_code`/`odt_ca_code`/`odt_soc_code`/`odt_wck_code`/`odt_wck_en`/`odt_nt_dq_code`/`odt_cs_code`/`odt_cs_odt_op`/`odt_x8_odtd_lower/upper`/`odt_lp4_odte_ck/cs`/`odt_lp4_odtd_ca` | mask=0；UI code 显示 SCP effective 默认（LP4 3/2/4/0...，LP5 5/2/6/5/1/3/0/1） | 仅 mask bit 置位才覆盖 `mr_config.h` 对应 ODT 宏；UI 编辑字段自动置位并与 write-odt/CA ODT/NT-ODT/WCK 联动；默认表/旧表全 0 保持原行为；详见 `training-odt-constraints.md` 3.5 节 |
 | `--orbit-zq-bg-mode {0,1}` | `zq_bg_mode` | 1 | LP5 ZQ background mode |
 | `--orbit-lpddr4-rpre {-1,0,1}` | `lpddr4_rpre` | -1（自动） | 仅 LP4；-1 时按 `dram_t_ck` 自动推导 |
 
@@ -110,7 +111,7 @@
 `gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`；C 路径不解析 JSON 覆盖）。除上述 CLI 对应字段外，还可覆盖例如：
 
 - `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`、从 Level 0 连续、严格递增、唯一且每个值都精确存在于 timing table 前 4 行；仅支持 SCP PLL/rate-map 点；未用槽位填 0，`timingtable_size` 按有效非零项数量推导）；`dram_t_ck` 可在 JSON 中显式覆盖主频（同样必须满足精确匹配与支持频点约束）；
-- `link_err_cnt_th`、`mrr_byte_lane`、`byte_lane_inversion` 等 registry 中暴露的标量字段（后两者已在 UI/CLI 暴露；`mrr_byte_lane`/`byte_lane_inversion` 范围 0..255）；
+- `link_err_cnt_th`、`mrr_byte_lane`、`byte_lane_inversion` 以及 `odt_override_mask`/`odt_*` 等 registry 中暴露的标量字段（均已在 UI/CLI 暴露；`mrr_byte_lane`/`byte_lane_inversion` 范围 0..255，ODT mask 0..0x1FFF、code 0..7/CS 0..3）；
 - 数组/结构体字段（如 `chip[]`、`region_start/end`）建议不要直接在 JSON 手写：`ddr_config_init` 会跳过大部分数组类型，容量/geometry 请通过 `--target-ddr-size`/`--orbit-config-density`/`--orbit-num-rank` 等标准参数生成，保证 region 与 geometry 自洽；
 - GUI（`python3 gui.py`）提供对应控件、Load/Save JSON、Load Binary、Analyze 和 Replace Timing。
 
@@ -196,7 +197,7 @@ python3 ddr_image_tool.py replace \
 
 ### 3.5 直接修改二进制字段（仅限调试，不推荐）
 
-若必须直接 patch 4 KiB 表：结构定义在 `arise2_omc.h`（`struct timing_param`/`struct orbit_config`），Python 侧在 `orbit_config.py`；`orbit_config` 从 0x800 开始，字段偏移随 DRAM 类型和 1ch/2ch 变化（1ch prefix 360B vs 2ch 408B）。直接修改容易破坏：
+若必须直接 patch 4 KiB 表：结构定义在 `arise2_omc.h`（`struct timing_param`/`struct orbit_config`），Python 侧在 `orbit_config.py`；`orbit_config` 从 0x800 开始，字段偏移随 DRAM 类型和 1ch/2ch 变化（1ch prefix 388B vs 2ch 436B，尾部为 ODT 覆盖块）。直接修改容易破坏：
 - `chip[]` geometry 与 `region_start/end`/`capacity` 的一致性；
 - `dram_t_ck`/`dfs_lvl_t_ck` 与 timing entries 的精确 `t_ck` 匹配；
 - 字段位宽（例如 uint16 截断）；

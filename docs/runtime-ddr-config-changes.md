@@ -28,7 +28,7 @@
 
 实现的方案遵循以下边界：
 
-- **channel 数量仍是编译期固件属性**（`DDR_TWO_CHANNEL=0/1`）；不同 channel 的 `orbit_config` 布局/prefix 长度不同（1ch 360B、2ch 408B），**不支持同一固件 1ch/2ch 运行时切换**。
+- **channel 数量仍是编译期固件属性**（`DDR_TWO_CHANNEL=0/1`）；不同 channel 的 `orbit_config` 布局/prefix 长度不同（1ch 388B、2ch 436B，含 ODT 覆盖尾部），**不支持同一固件 1ch/2ch 运行时切换**。
 - **DRAM 类型仍是编译期固件属性**（LP4/LP5）；`dram_type` mismatch 的表被工具和固件拒绝。
 - **同一固件内运行时可变**：
   - 总容量：由 timing table 的 `num_of_region/region_start/region_end` 决定；支持范围最低 1024MB、最高 32768MB，且不超过颗粒 geometry 和固件 `TARGET_DDRSIZE` 上限；
@@ -79,7 +79,7 @@ AP 启动链（TF-A/OP-TEE/EDK2/U-Boot）读取 SwInfo.Status/MemInfo
 |---|---|
 | `gen_ddr_config` / `ddr_config_init.py` / `gen_timing_params`：增加/对齐 `--density`、`--num-rank`、`--mixed`、`--dq-width`、`--byte-mode`、`--default-ch`、`--target-ddr-size` 等参数；由拓扑推导或显式覆盖容量，校验下限 1024MB、上限 32768MB、不超过 geometry、MB 对齐 | 让生成的 `orbit_config` 自洽：chip geometry、`omc_channel`、region 区间与目标容量一致；提前拦截错误表 |
 | `DDR_FREQ_LEVEL` 扩展为 0..4（LP5 6400/6000/5500/4800/3200 组；LP4 对应组），`--orbit-lp5-freq-set` 标记废弃；生成器与 `ddr_config.h`/`scp.mk` 频率集合 lockstep | 支持 6400 档及统一主频/DFS 语义；避免新增档位时 timing table 与 orbit `t_ck` 不匹配 |
-| 生成器/种子数据/布局测试同步：`orbit_config.py`/`arise2_omc.h`/`ddr_config.h.template`/golden/`tests/test_c_python_parity.py`/`test_build_scp_parity.py`/`test_original_toolchain_compare.py` | 保持 C/Python/原工具链逐字节一致；1ch 360B/2ch 408B prefix 与字段偏移不能漂移 |
+| 生成器/种子数据/布局测试同步：`orbit_config.py`/`arise2_omc.h`/`ddr_config.h.template`/golden/`tests/test_c_python_parity.py`/`test_build_scp_parity.py`/`test_original_toolchain_compare.py` | 保持 C/Python/原工具链逐字节一致；1ch 388B/2ch 436B prefix 与字段偏移不能漂移（新增 ODT 覆盖尾部在 `region_end` 之后，既有偏移不变） |
 | `firmware_image.py` 增加 `_validate_runtime_topology()` 与 32GB 上限校验；替换兼容性从“一律拒绝 omc/region 变化”改为：**允许同 channel/同类型下的容量、OMC、region 等运行时变化（记 changes/warnings，要求板测）**，硬拒绝 `dram_type`/`two_channel` 不一致及新表自身非法拓扑（容量/geometry/region 不匹配、1ch OMC 非 0/1、2ch OMC≠2、超 32GB 等）；`--allow-incompatible` 仅作危险实验覆盖 | 工具不再阻止合法的运行时表替换，但仍拒绝必然启动失败的表；所有替换仍证明目标槽位外字节零变化 |
 | `ddr_image_tool.py` parse/extract/replace 与 GUI 复用同一后端；`tests/test_firmware_image.py` 19 项（含 32GB 边界）通过 | 客户/验证脚本统一用一条命令查看、替换和审计 timing table |
 | `toolchains/ddr_timingtable_gen_tool` 同步拓扑/32GB 校验与 6 位置参数构建接口（本地提交 `6ada2c2d`） | `build/scp.mk` 使用 toolchains 副本，必须与独立仓库行为一致 |

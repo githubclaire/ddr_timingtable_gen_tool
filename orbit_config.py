@@ -268,6 +268,25 @@ def make_orbit_config_class(dram_type='lpddr4', two_channel=False):
     fields.append(("region_start", c_uint64 * 2))
     fields.append(("region_end", c_uint64 * 2))
 
+    # Optional partial mr_config.h ODT code overrides (appended after
+    # region_end; legacy tables have these bytes zero -> mask 0 -> firmware
+    # compile-time defaults).  Keep field order/type in sync with all
+    # arise2_omc.h copies and with ddr_config.h.template / ddr_config_init.py.
+    fields.append(("odt_override_mask", c_uint16))
+    fields.append(("odt_dq_code", c_uint16))
+    fields.append(("odt_ca_code", c_uint16))
+    fields.append(("odt_soc_code", c_uint16))
+    fields.append(("odt_wck_code", c_uint16))
+    fields.append(("odt_wck_en", c_uint16))
+    fields.append(("odt_nt_dq_code", c_uint16))
+    fields.append(("odt_cs_code", c_uint16))
+    fields.append(("odt_cs_odt_op", c_uint16))
+    fields.append(("odt_x8_odtd_lower", c_uint16))
+    fields.append(("odt_x8_odtd_upper", c_uint16))
+    fields.append(("odt_lp4_odte_ck", c_uint16))
+    fields.append(("odt_lp4_odte_cs", c_uint16))
+    fields.append(("odt_lp4_odtd_ca", c_uint16))
+
     fields.append(("prbs_result", prbs_result_t * num_of_phy))
     fields.append(("train_result", train_result_t * num_of_phy * MAXSIZEOF_TIMINGTAB))
 
@@ -292,11 +311,12 @@ def create_orbit_config(dram_type='lpddr4', two_channel=False):
 
 
 def orbit_config_prefix_size(dram_type='lpddr4', two_channel=False):
-    """Size of the serialized orbit_config prefix (through region_end).
+    """Size of the serialized orbit_config prefix (through ODT override tail).
 
     The firmware image only stores the configuration prefix; ``prbs_result``
     and ``train_result`` are runtime training results.  This is also the number
-    of bytes the SCP build's ``ddr_config.bin`` contains.
+    of bytes the SCP build's ``ddr_config.bin`` contains.  The appended ODT
+    override fields keep their legacy zero-mask fallback on old tables.
     """
     cls = make_orbit_config_class(dram_type, two_channel)
     return cls.prbs_result.offset

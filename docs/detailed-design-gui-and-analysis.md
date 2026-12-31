@@ -131,7 +131,7 @@ Main sections/cards:
     <=363 ps), warning on `initial_training=0`; it auto-disables/clears
     ineligible checkboxes and restores user intent when main tCK becomes valid.
   - Field tooltips, the PHY ODT help panel and the `Field Guide` modal
-    (`#mrOdtGuide`) list ODT/MR definitions (MR17/MR11/MR22/MR3/MR18/MR10,
+    (`#mrOdtGuide`) list ODT/MR definitions (MR17/MR11/MR22/MR3/MR18/MR10, MR ODT Codes overrides with default mask 0 and enable linkage,
     ZQ_CON6 DS0/1_TERM etc.). Full details: `docs/training-odt-constraints.md`.
   - Customer docs are rendered by `docs_render.py` into styled standalone HTML
     (font sizes/colors, responsive tables, TOC, navigation, code blocks) for

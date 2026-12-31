@@ -16,9 +16,9 @@
 
 ```text
 0x000 ~ 0x7FF : timing table（LP4 最多 6 条 / LP5 最多 5 条）
-0x800 ~       : orbit_config prefix（到 region_end / prbs_result 之前）
-                单通道 360 B（0x168）
-                双通道 408 B（0x198）
+0x800 ~       : orbit_config prefix（到 prbs_result 之前，含 ODT 覆盖尾部）
+                单通道 388 B（0x184）
+                双通道 436 B（0x1b4）
 剩余部分      : 0 填充
 ```
 
@@ -112,7 +112,7 @@ flowchart TD
 |---|---|---|---|---|
 | `DDR_FREQ_LEVEL`（0..4） | `ifeq` 选择 `TIMING_FREQS_DDR5/DDR4`；并作为 `gen_ddr_config` 第 5 个参数和 `-DDDR_FREQ_LEVEL` | `--orbit-freq-level` / `ddr_config_init(ddr_freq_level=...)` | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | `orbit_init()` 按精确 `t_ck` 查 timing 行；`mod_arise2_omc.c` 的 `ddr_t_ck_rate_map[]` |
 | `DRAM_TYPE_LPDDR4=2` / `DRAM_TYPE_LPDDR5=1` | `-DDDR_TYPE=...` 编译 `arise2_omc.h`/`ddr_config.h`；选择 `gen_timing_params` 的 `--dram-type` | `--dram-type lpddr4/lpddr5` | LP5 额外字段（`lp5_mr*`、`zq_bg_mode` 等）、`bg_intr_size`、`phy/omc_freq_ratio`、timing entry 布局 | 运行时按 `DRAM_TYPE_LPDDR4/5` 编译分支 |
-| `DDR_TWO_CHANNEL`（0/1） | `gen_ddr_config` 第 4 个参数；`-DDDR_TWO_CHANNEL` 同时传给 SCP 固件 | `--two-channel` / `two_channel=True` | `region_start/end` 地址减半、`omc_channel=2`、`base_addr_id[0..3]`、结构体数组长度 `NUM_OF_OMC/PHY=4`、prefix 408 B | `mod_arise2_omc.c` 通道数、固件结构布局 |
+| `DDR_TWO_CHANNEL`（0/1） | `gen_ddr_config` 第 4 个参数；`-DDDR_TWO_CHANNEL` 同时传给 SCP 固件 | `--two-channel` / `two_channel=True` | `region_start/end` 地址减半、`omc_channel=2`、`base_addr_id[0..3]`、结构体数组长度 `NUM_OF_OMC/PHY=4`、prefix 436 B | `mod_arise2_omc.c` 通道数、固件结构布局 |
 | `DDR_DEFAULT_CH`（0/1） | `gen_ddr_config` 第 6 个参数；`-DDDR_DEFAULT_CH` | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、对应 `base_addr`/`phy_base_addr` 选择 OMC0 或 OMC1 地址；双通道时被忽略 | 单通道启动时使用哪个 OMC/PHY |
 | `DRAM_TYPE` 选择结果（merge 默认） | `pack_configs ... --default timing_table_<DDR_TYPE>` | — | 选择 `lpddr4` 或 `lpddr5` 那一份 4 KiB 镜像 | SCP/芯片侧当前板卡 DDR 类型 |
 | `SPHY_V9R8_EMUL` / `TARGET_MACHINE` | 特定机器追加 `--emulation` 等 | `--emulation` | 影响 PHY timing 参数（如 rd_pre_type 强制 0） | PHY 训练/寄存器配置 |
@@ -303,11 +303,12 @@ else:
 |---|---|---|---|
 | Density (Gb) | `--orbit-config-density` / `density` | `density`、`density_code`、`chip[i].size/num_row` | LP4 GUI 可选 2/3/4/6/8/12/16；LP5 可选 2/3/4/6/8/12/16/24/32（完整密度数组 LP5 还含 1）。位置码：LP4 16→6，LP5 16→7 |
 | Byte Mode | `--orbit-byte-mode` / `byte_mode` | 影响 `orbit_update_chips()`：x8 时 `chip[i].num_row + 1` | **已与 `dq_width` 强制联动**：`dq_width=8` ⇔ `byte_mode=1`，其余 DQ 宽度必须 `byte_mode=0`；UI 修改 DQ Width 自动同步，加载不一致 JSON/二进制时显示错误并拒绝 Generate；CLI/JSON/后端/C 模板均拒绝不一致 |
-| MRR Byte Lane / Byte Lane Inversion | `--orbit-mrr-byte-lane` / `--orbit-byte-lane-inversion`（GUI/JSON） | `mrr_byte_lane` / `byte_lane_inversion`（0..0xFF mask） | 板级硬件布线相关；`mrr_byte_lane` 默认随 DQ width 派生（32→0x11、8→0xFF、其他→0x55），`byte_lane_inversion` 默认 0；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前运行时仍硬编码覆盖 `mrr_byte_lane`，`DDR_BIT_SW` 编译期宏暂未开放到 timing table；详见 `training-odt-constraints.md` 第 3.4 节 |
+| MRR Byte Lane / Byte Lane Inversion | `--orbit-mrr-byte-lane` / `--orbit-byte-lane-inversion`（GUI/JSON） | `mrr_byte_lane` / `byte_lane_inversion`（0..0xFF mask） | 板级硬件布线相关；`mrr_byte_lane` 默认随 DQ width 派生（32→0x11、8→0xFF、其他→0x55），`byte_lane_inversion` 默认 0；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前运行时仍硬编码覆盖 `mrr_byte_lane`，HH mini-PC 运行时例外使用表值（默认 0x55），`DDR_BIT_SW` 编译期宏暂未开放到 timing table；详见 `training-odt-constraints.md` 第 3.4 节 |
+| MR ODT Codes | `--orbit-odt-override-mask` / `--orbit-odt-*` / GUI `odt-*` | `odt_override_mask`（0..0x1FFF，默认 0）+ 13 个 ODT code/enable 字段 | 部分覆盖 `mr_config.h` ODT 宏（DQ/CA/SOC/WCK/NT-DQ/CS code、WCK enable、CS ODT OP、X8 选择位、LP4 ODTE/ODTD）；mask bit clear 时回退编译期默认，旧表/默认表全 0；UI 与 write-odt/CA ODT/NT-ODT/WCK 联动；详见 `training-odt-constraints.md` 第 3.5 节 |
 | Ranks | `--orbit-num-rank` / `num_rank` | `num_rank`、循环填充 `chip[0..num_rank-1]` | 仅 1 或 2；只有 rank=2 时 rank interleaving / mixed 才有实际意义 |
 | Default OMC (1ch) | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、`base_addr`、`phy_base_addr` 选择 OMC0/OMC1 | **Dual Channel 打开时被覆盖/忽略** |
 | Freq Level | `--orbit-freq-level` / `ddr_freq_level` | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size`；LP4 还影响 `lpddr4_rpre`（`dram_t_ck > 937` 时 1） | 0..4；必须与 Periods 的 tCK 匹配 |
-| Dual Channel | `--two-channel` / `two_channel` | `omc_channel=2`、4 组 base addr、region `/=2`、结构数组长度翻倍、prefix 360→408 B | 与 Ranks 独立；打开时 Default OMC 不生效；`region /=2` 只对启用的 region 生效（region1 禁用时保持 0） |
+| Dual Channel | `--two-channel` / `two_channel` | `omc_channel=2`、4 组 base addr、region `/=2`、结构数组长度翻倍、prefix 388→436 B | 与 Ranks 独立；打开时 Default OMC 不生效；`region /=2` 只对启用的 region 生效（region1 禁用时保持 0） |
 | Mixed Mode | `--orbit-mixed` / `mixed` | 仅 num_rank=2 时：rank1 的 `density *= 2` 后计算 `num_row` 和 `chip[1].size`；容量推导 rank_factor=3 | Ranks=1 时无效果；不改变 timing/频率表；仍只支持 2× 规则 |
 
 #### `orbit_update_chips()` 几何约束
@@ -418,8 +419,9 @@ bounds:
 | LP5 `bg_intr_size` | `PAGE_SIZE_16` (2) | LP4 为 `BG_NOINT` (0) |
 | `default_ch` vs `two_channel` | 单通道时生效 | 双通道分支优先，忽略 default_ch |
 | `density` / `density_code` | 16 → LP4 code 6 / LP5 code 7 | 位置编码表，不是通用幂次编码 |
+| `odt_override_mask` / MR ODT Codes | 0 / 显示 SCP effective 默认 | 默认 mask=0、字段全 0，固件回退 `mr_config.h` 编译期默认（SCP LP4 3/2/4；LP5 5/2/6/5/1/3/0/1；GPU LP5 调优 4/1/0）；显式编辑置 bit 后覆盖对应 ODT code/enable；详见 `training-odt-constraints.md` 第 3.5 节 |
 | `dq_width` / `mrr_byte_lane` / `byte_lane_inversion` | 16 / 0x55 / 0x00 | `dq_width` 32→默认 `mrr_byte_lane` 0x11，8→0xFF，否则 0x55；`byte_mode` 与 `dq_width` 强制联动（8⇔1，其他⇔0）；`mrr_byte_lane`/`byte_lane_inversion` 可显式覆盖（0..0xFF），板级布线相关；详见 `training-odt-constraints.md` 第 3.3/3.4 节 |
-| 结构/镜像尺寸 | 单通道 360 B prefix，双通道 408 B prefix | 完整 ctypes 结构 single 3112 B / dual 5912 B；镜像只序列化到 `region_end` 前，并将整份镜像补齐到 4 KiB |
+| 结构/镜像尺寸 | 单通道 388 B prefix，双通道 436 B prefix | 完整 ctypes 结构 single 3144 B / dual 5944 B；镜像序列化到 `prbs_result` 前（含默认全 0 的 ODT 覆盖尾部），并补齐到 4 KiB |
 | `num_of_region` / `region_start/end` | 2ch 8GB：`num_of_region=2`、`region_end=[0x7FFFFFFF,0x4FFFFFFFF]`（存储值，已 `/2`） | `>2GB` 两 region（region0=2GB，region1=总容量-2GB）；`<=2GB` 单 region0、region1 清零；2ch 地址 `/2`；`TARGET_DDRSIZE` 可由 `--target-ddr-size` 指定，否则按 density/rank/channel/dq_width 推导 |
 
 ### 5.5 Timing 计算的 JEDEC/几何约束
@@ -441,7 +443,7 @@ bounds:
 5. **WCK always-on**：LP5 周期在阈值以上时检查窗口 `[upto, from]` 覆盖该 period（注意 0=1e6 的 unbounded 语义）。
 6. **拓扑一致性**：`Ranks=1` 时 Mixed 无效；Dual Channel 打开时 Default OMC 选择被忽略；`orbit-byte-mode` 与 `dq-width` 已强制联动（`dq_width=8` ⇔ `byte_mode=1`，其他 DQ 宽度必须 `byte_mode=0`）；`TARGET_DDRSIZE` 默认由 topology 推导并经 `--target-ddr-size` 与 `gen_ddr_config -DTARGET_DDRSIZE` 传入，需与整机内存布局一致。
 7. **容量/Region**：`>2GB` 为双 region（高区=`TARGET_DDRSIZE-2GB`），`<=2GB` 为单 region0（region1=0）；2ch 时启用 region 地址 `/2`。完整 `<2GB` 启动链需额外低容量内存布局改造，当前只完成生成侧/`system_mmap.h` 适配。
-8. **镜像拼接**：`gen_ddr_config` 写入的 orbit prefix 位于 `0x800`，长度 360/408 B；`timing_table.bin` 超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
+8. **镜像拼接**：`gen_ddr_config` 写入的 orbit prefix 位于 `0x800`，长度 388/436 B；`timing_table.bin` 超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
 9. **字段宽度**：`periodic_training_period` 存 uint16，SCP 源码字面量 164000 在二进制中实际为 32928；当前 UI/工具默认直接显示有效值 32928，并拒绝 >65535 的输入。`dynamic_*_threshold` 写入硬件 16-bit 字段，同样限制 0..65535。
 
 ---

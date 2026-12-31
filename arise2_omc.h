@@ -392,6 +392,25 @@ struct orbit_config {
   uint64_t region_start[2]; // Start address of assigned memory space in your system
   uint64_t region_end[2]; // End address of assigned memory space in your system
 
+  /* Optional ODT code overrides for mr_config.h ODT macros.  Appended after
+   * region_end so all existing config offsets remain unchanged.  Bit set in
+   * odt_override_mask selects the table field; bit clear keeps the firmware
+   * compile-time mr_config.h default (legacy tables have this block zero). */
+  uint16_t odt_override_mask;
+  uint16_t odt_dq_code;          // MR11 OP[2:0] DQ_ODT
+  uint16_t odt_ca_code;          // MR11 OP[6:4] CA_ODT
+  uint16_t odt_soc_code;         // LP4 MR22 OP[2:0] / LP5 MR17 OP[2:0] SOC_ODT
+  uint16_t odt_wck_code;         // LP5 MR18 OP[2:0] WCK_ODT
+  uint16_t odt_wck_en;           // LP5 WCK_ODT write enable (0=force disabled)
+  uint16_t odt_nt_dq_code;       // LP5 MR41 OP[7:5] NT_DQ_ODT
+  uint16_t odt_cs_code;          // LP5 MR19 OP[7:6] CS termination/ODT
+  uint16_t odt_cs_odt_op;        // LP5 MR11 OP[7] CS ODT behavior option
+  uint16_t odt_x8_odtd_lower;    // LP4 MR22 OP[6] / LP5 MR17 OP[6] lower-byte select
+  uint16_t odt_x8_odtd_upper;    // LP4 MR22 OP[7] / LP5 MR17 OP[7] upper-byte select
+  uint16_t odt_lp4_odte_ck;      // LP4 MR22 OP[3] CK ODT enable
+  uint16_t odt_lp4_odte_cs;      // LP4 MR22 OP[4] CS ODT enable
+  uint16_t odt_lp4_odtd_ca;      // LP4 MR22 OP[5] CA ODT termination disable
+
   prbs_result_t  prbs_result[NUM_OF_PHY];
   train_result_t train_result[NUM_OF_PHY][MAXSIZEOF_TIMINGTAB];
 };

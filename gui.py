@@ -609,6 +609,20 @@ def analyze_timing_data(data, file_path='<memory>', file_size=None, source=None,
                 't_zqcal': orbit.get('t_zqcal', 1000000),
                 'mrr_byte_lane': hex(orbit.get('mrr_byte_lane', 0x55)),
                 'byte_lane_inversion': hex(orbit.get('byte_lane_inversion', 0)),
+                'odt_override_mask': orbit.get('odt_override_mask', 0),
+                'odt_dq_code': orbit.get('odt_dq_code', 0),
+                'odt_ca_code': orbit.get('odt_ca_code', 0),
+                'odt_soc_code': orbit.get('odt_soc_code', 0),
+                'odt_wck_code': orbit.get('odt_wck_code', 0),
+                'odt_wck_en': orbit.get('odt_wck_en', 0),
+                'odt_nt_dq_code': orbit.get('odt_nt_dq_code', 0),
+                'odt_cs_code': orbit.get('odt_cs_code', 0),
+                'odt_cs_odt_op': orbit.get('odt_cs_odt_op', 0),
+                'odt_x8_odtd_lower': orbit.get('odt_x8_odtd_lower', 0),
+                'odt_x8_odtd_upper': orbit.get('odt_x8_odtd_upper', 0),
+                'odt_lp4_odte_ck': orbit.get('odt_lp4_odte_ck', 0),
+                'odt_lp4_odte_cs': orbit.get('odt_lp4_odte_cs', 0),
+                'odt_lp4_odtd_ca': orbit.get('odt_lp4_odtd_ca', 0),
                 'phy_low_power': orbit.get('phy_low_power', 0),
                 'phy_idle_cnt_th': orbit.get('phy_idle_cnt_th', 128),
                 'dynamic_power_down': orbit.get('dynamic_power_down', 1),
@@ -845,6 +859,20 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
         ('orbit-ca-odt', '--orbit-ca-odt', 'ca_odt', 1, 'check'),
         ('mrr-byte-lane', '--orbit-mrr-byte-lane', 'mrr_byte_lane', None, 'int'),
         ('byte-lane-inversion', '--orbit-byte-lane-inversion', 'byte_lane_inversion', 0, 'int'),
+        ('odt-override-mask', '--orbit-odt-override-mask', 'odt_override_mask', None, 'int'),
+        ('odt-dq-code', '--orbit-odt-dq-code', 'odt_dq_code', None, 'int'),
+        ('odt-ca-code', '--orbit-odt-ca-code', 'odt_ca_code', None, 'int'),
+        ('odt-soc-code', '--orbit-odt-soc-code', 'odt_soc_code', None, 'int'),
+        ('odt-wck-code', '--orbit-odt-wck-code', 'odt_wck_code', None, 'int'),
+        ('odt-wck-en', '--orbit-odt-wck-en', 'odt_wck_en', None, 'check'),
+        ('odt-nt-dq-code', '--orbit-odt-nt-dq-code', 'odt_nt_dq_code', None, 'int'),
+        ('odt-cs-code', '--orbit-odt-cs-code', 'odt_cs_code', None, 'int'),
+        ('odt-cs-odt-op', '--orbit-odt-cs-odt-op', 'odt_cs_odt_op', None, 'check'),
+        ('odt-x8-odtd-lower', '--orbit-odt-x8-odtd-lower', 'odt_x8_odtd_lower', None, 'check'),
+        ('odt-x8-odtd-upper', '--orbit-odt-x8-odtd-upper', 'odt_x8_odtd_upper', None, 'check'),
+        ('odt-lp4-odte-ck', '--orbit-odt-lp4-odte-ck', 'odt_lp4_odte_ck', None, 'check'),
+        ('odt-lp4-odte-cs', '--orbit-odt-lp4-odte-cs', 'odt_lp4_odte_cs', None, 'check'),
+        ('odt-lp4-odtd-ca', '--orbit-odt-lp4-odtd-ca', 'odt_lp4_odtd_ca', None, 'check'),
         ('orbit-phy-odt', '--orbit-phy-odt', 'phy_odt', 5, 'int'),
         ('orbit-otd-ck', '--orbit-otd-ck', 'otd_ck', 1, 'check'),
         ('orbit-otd-cs', '--orbit-otd-cs', 'otd_cs', 1, 'check'),
@@ -884,15 +912,43 @@ def build_generate_cmd(params, workdir=None, absolute_script=False,
             ('orbit-zq-bg-mode', '--orbit-zq-bg-mode', 'zq_bg_mode', 1, 'check'),
         ])
 
+    try:
+        from orbit_field_registry import default_odt_config
+        odt_defaults = default_odt_config(dram_type)
+    except Exception:
+        odt_defaults = {}
+    # Direct API callers may provide ODT code fields without the hidden mask
+    # (the browser form always provides it).  Infer their bits from supplied
+    # fields, matching ddr_config_init(); an explicit mask (including 0)
+    # always wins.
+    odt_mask_raw = params.get('odt-override-mask')
+    if odt_mask_raw is None or odt_mask_raw == '':
+        inferred_mask = 0
+        for _bit, _gui_name in enumerate((
+            'odt-dq-code', 'odt-ca-code', 'odt-soc-code', 'odt-wck-code',
+            'odt-wck-en', 'odt-nt-dq-code', 'odt-cs-code',
+            'odt-cs-odt-op', 'odt-x8-odtd-lower', 'odt-x8-odtd-upper',
+            'odt-lp4-odte-ck', 'odt-lp4-odte-cs', 'odt-lp4-odtd-ca')):
+            raw = params.get(_gui_name)
+            if raw is not None and raw != '':
+                inferred_mask |= (1 << _bit)
+        odt_defaults = dict(odt_defaults)
+        odt_defaults['odt_override_mask'] = inferred_mask
     orbit_json = {}
     for gui_name, cli_flag, json_key, default, kind in orbit_fields:
         if kind == 'check':
-            value = 1 if is_checked(params.get(gui_name)) else 0
+            raw_present = gui_name in params and params.get(gui_name) not in (None, '')
+            if not raw_present and json_key in odt_defaults:
+                value = int(odt_defaults[json_key])
+            else:
+                value = 1 if is_checked(params.get(gui_name)) else 0
         else:
             value = to_int(params.get(gui_name))
             if value is None:
                 if gui_name == 'mrr-byte-lane':
                     value = get_mrr_byte_lane(dq_width_int)
+                elif json_key in odt_defaults:
+                    value = int(odt_defaults[json_key])
                 else:
                     value = default
         cmd.extend([cli_flag, str(value)])

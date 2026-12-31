@@ -270,12 +270,98 @@ class DefaultsAndOverrides(unittest.TestCase):
         self.assertIn('mrr_byte_lane=256', proc.stdout + proc.stderr)
 
 
+class OdtOverrideTests(unittest.TestCase):
+    def test_default_mask_zero_and_legacy_tail(self):
+        for dram_type in ('lpddr4', 'lpddr5'):
+            cfg = create_orbit_config(dram_type, False)
+            ddr_config_init(cfg, dram_type=dram_type)
+            self.assertEqual(cfg.odt_override_mask, 0)
+            for name in (
+                'odt_dq_code', 'odt_ca_code', 'odt_soc_code',
+                'odt_wck_code', 'odt_wck_en', 'odt_nt_dq_code',
+                'odt_cs_code', 'odt_cs_odt_op', 'odt_x8_odtd_lower',
+                'odt_x8_odtd_upper', 'odt_lp4_odte_ck',
+                'odt_lp4_odte_cs', 'odt_lp4_odtd_ca',
+            ):
+                self.assertEqual(getattr(cfg, name), 0, '%s/%s' % (dram_type, name))
+
+    def test_single_field_infers_mask_bit(self):
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5', odt_dq_code=4)
+        self.assertEqual(cfg.odt_override_mask, 1 << 0)
+        self.assertEqual(cfg.odt_dq_code, 4)
+        self.assertEqual(cfg.odt_ca_code, 0)
+        cfg4 = create_orbit_config('lpddr4', False)
+        ddr_config_init(cfg4, dram_type='lpddr4',
+                        odt_lp4_odte_ck=1, odt_x8_odtd_upper=1)
+        self.assertEqual(cfg4.odt_override_mask, (1 << 10) | (1 << 9))
+        self.assertEqual(cfg4.odt_lp4_odte_ck, 1)
+        self.assertEqual(cfg4.odt_x8_odtd_upper, 1)
+        self.assertEqual(cfg4.odt_dq_code, 0)
+
+    def test_explicit_mask_selects_fields_and_fills_defaults(self):
+        cfg = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg, dram_type='lpddr5', odt_override_mask=0x1FFF)
+        self.assertEqual(cfg.odt_override_mask, 0x1FFF)
+        self.assertEqual(cfg.odt_dq_code, 5)
+        self.assertEqual(cfg.odt_ca_code, 2)
+        self.assertEqual(cfg.odt_soc_code, 6)
+        self.assertEqual(cfg.odt_wck_code, 5)
+        self.assertEqual(cfg.odt_wck_en, 1)
+        self.assertEqual(cfg.odt_nt_dq_code, 3)
+        self.assertEqual(cfg.odt_cs_odt_op, 1)
+        # Explicit mask 0 ignores supplied field values.
+        cfg2 = create_orbit_config('lpddr5', False)
+        ddr_config_init(cfg2, dram_type='lpddr5', odt_override_mask=0,
+                        odt_dq_code=4, odt_ca_code=1)
+        self.assertEqual(cfg2.odt_override_mask, 0)
+        self.assertEqual(cfg2.odt_dq_code, 0)
+        self.assertEqual(cfg2.odt_ca_code, 0)
+        # Out of range rejected.
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg2, dram_type='lpddr5', odt_dq_code=8)
+        with self.assertRaises(ValueError):
+            ddr_config_init(cfg2, dram_type='lpddr5',
+                            odt_override_mask=0x2000)
+
+    def test_cli_single_override_and_mask(self):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base = [
+            sys.executable, os.path.join(root, 'gen_timing_params'),
+            '--dram-type', 'lpddr5', '--phy-name', 'sphy-v9r8',
+            '--speed-bin', '6400', '--dq-width', '16',
+            '--orbit-config-density', '16', '--wire-length', '10',
+            '--cpipe-depth', '1', '--dpipe-depth', '1',
+            '--omc-freq-ratio', '1', '--phy-freq-ratio', '1',
+            '--orbit-config-use-python', '314', '418', '628', '2500']
+        proc = subprocess.run(base + ['--orbit-odt-dq-code', '4'],
+                              cwd=root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        with open(os.path.join(root, 'ddr_timing_table.bin'), 'rb') as f:
+            data = f.read()
+        cfg = _load_cfg_from_data(data, 'lpddr5', False)
+        self.assertEqual(cfg.odt_override_mask, 1)
+        self.assertEqual(cfg.odt_dq_code, 4)
+        self.assertEqual(cfg.odt_ca_code, 0)
+        # Default (no ODT flags) keeps mask 0 and zero tail fields.
+        proc = subprocess.run(base, cwd=root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        with open(os.path.join(root, 'ddr_timing_table.bin'), 'rb') as f:
+            data = f.read()
+        cfg = _load_cfg_from_data(data, 'lpddr5', False)
+        self.assertEqual(cfg.odt_override_mask, 0)
+        self.assertEqual(cfg.odt_dq_code, 0)
+
+
 class Serialization(unittest.TestCase):
     def test_prefix_sizes(self):
-        self.assertEqual(orbit_config_prefix_size('lpddr4', False), 360)
-        self.assertEqual(orbit_config_prefix_size('lpddr4', True), 408)
-        self.assertEqual(orbit_config_prefix_size('lpddr5', False), 360)
-        self.assertEqual(orbit_config_prefix_size('lpddr5', True), 408)
+        self.assertEqual(orbit_config_prefix_size('lpddr4', False), 388)
+        self.assertEqual(orbit_config_prefix_size('lpddr4', True), 436)
+        self.assertEqual(orbit_config_prefix_size('lpddr5', False), 388)
+        self.assertEqual(orbit_config_prefix_size('lpddr5', True), 436)
 
     def test_binary_is_4k_and_prefix_only(self):
         with tempfile.TemporaryDirectory() as td:
@@ -289,7 +375,9 @@ class Serialization(unittest.TestCase):
             cfg = _load_cfg_from_data(data, 'lpddr5', False)
             self.assertEqual(cfg.density, 16)
             # bytes after the prefix are zero padding
-            self.assertEqual(data[0x800 + 360:0x1000], b'\0' * (0x1000 - 0x800 - 360))
+            prefix = orbit_config_prefix_size('lpddr5', False)
+            self.assertEqual(data[0x800 + prefix:0x1000],
+                             b'\0' * (0x1000 - 0x800 - prefix))
 
     def test_rejects_oversized_timing_table(self):
         with tempfile.TemporaryDirectory() as td:

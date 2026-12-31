@@ -69,6 +69,20 @@ def base_params(dram_type='lpddr4', **overrides):
         'orbit-ca-odt': '1',
         'mrr-byte-lane': '0x55',
         'byte-lane-inversion': '0x00',
+        'odt-override-mask': '0',
+        'odt-dq-code': '5' if is_lp5 else '3',
+        'odt-ca-code': '2',
+        'odt-soc-code': '6' if is_lp5 else '4',
+        'odt-wck-code': '5' if is_lp5 else '0',
+        'odt-wck-en': '1' if is_lp5 else '0',
+        'odt-nt-dq-code': '3' if is_lp5 else '0',
+        'odt-cs-code': '0',
+        'odt-cs-odt-op': '1' if is_lp5 else '0',
+        'odt-x8-odtd-lower': '0',
+        'odt-x8-odtd-upper': '0',
+        'odt-lp4-odte-ck': '0',
+        'odt-lp4-odte-cs': '0',
+        'odt-lp4-odtd-ca': '0',
         'orbit-phy-odt': '5',
         'orbit-otd-ck': '1',
         'orbit-otd-cs': '1',
@@ -232,6 +246,27 @@ def run_case(case, params):
     if isinstance(inv_actual, str):
         inv_actual = int(inv_actual, 16)
     case.assertEqual(inv_actual, int(params['byte-lane-inversion'], 0))
+    odt_mask = int(params['odt-override-mask'], 0)
+    case.assertEqual(orbit['odt_override_mask'], odt_mask)
+    for bit, (gui_name, orbit_field) in enumerate((
+        ('odt-dq-code', 'odt_dq_code'),
+        ('odt-ca-code', 'odt_ca_code'),
+        ('odt-soc-code', 'odt_soc_code'),
+        ('odt-wck-code', 'odt_wck_code'),
+        ('odt-wck-en', 'odt_wck_en'),
+        ('odt-nt-dq-code', 'odt_nt_dq_code'),
+        ('odt-cs-code', 'odt_cs_code'),
+        ('odt-cs-odt-op', 'odt_cs_odt_op'),
+        ('odt-x8-odtd-lower', 'odt_x8_odtd_lower'),
+        ('odt-x8-odtd-upper', 'odt_x8_odtd_upper'),
+        ('odt-lp4-odte-ck', 'odt_lp4_odte_ck'),
+        ('odt-lp4-odte-cs', 'odt_lp4_odte_cs'),
+        ('odt-lp4-odtd-ca', 'odt_lp4_odtd_ca'),
+    )):
+        expected = int(params[gui_name], 0) if (odt_mask & (1 << bit)) else 0
+        case.assertEqual(orbit[orbit_field], expected,
+                         '%s -> %s mismatch (mask=0x%x)'
+                         % (gui_name, orbit_field, odt_mask))
 
     boot, _ = _levels(params)
     case.assertEqual(orbit['dram_t_ck'], boot)

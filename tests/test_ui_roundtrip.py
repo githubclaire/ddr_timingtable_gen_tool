@@ -77,6 +77,20 @@ EXACT_ORBIT = {
     'orbit-ca-odt': 'ca_odt',
     'mrr-byte-lane': 'mrr_byte_lane',
     'byte-lane-inversion': 'byte_lane_inversion',
+    'odt-override-mask': 'odt_override_mask',
+    'odt-dq-code': 'odt_dq_code',
+    'odt-ca-code': 'odt_ca_code',
+    'odt-soc-code': 'odt_soc_code',
+    'odt-wck-code': 'odt_wck_code',
+    'odt-wck-en': 'odt_wck_en',
+    'odt-nt-dq-code': 'odt_nt_dq_code',
+    'odt-cs-code': 'odt_cs_code',
+    'odt-cs-odt-op': 'odt_cs_odt_op',
+    'odt-x8-odtd-lower': 'odt_x8_odtd_lower',
+    'odt-x8-odtd-upper': 'odt_x8_odtd_upper',
+    'odt-lp4-odte-ck': 'odt_lp4_odte_ck',
+    'odt-lp4-odte-cs': 'odt_lp4_odte_cs',
+    'odt-lp4-odtd-ca': 'odt_lp4_odtd_ca',
     'orbit-phy-odt': 'phy_odt',
     'orbit-otd-ck': 'otd_ck',
     'orbit-otd-cs': 'otd_cs',
@@ -197,14 +211,24 @@ def generate_and_analyze(params):
     return result['data']
 
 
+from orbit_field_registry import default_odt_config as _default_odt_config
+_odt_eff4 = _default_odt_config('lpddr4')
+odt_effective_defaults_lp4 = {
+    k: v for k, v in _odt_eff4.items() if k != 'odt_override_mask'
+}
+
+
 class FormCoverage(unittest.TestCase):
     def test_ui_defaults_match_code_defaults(self):
         """HTML defaults must mirror ddr_config_init()/SCP ddr_config.h."""
         import re
         import orbit_config
         import ddr_config_init
-        cfg = orbit_config.create_orbit_config('lpddr5', False)
-        ddr_config_init.ddr_config_init(cfg, dram_type='lpddr5',
+        # Static HTML defaults are the LPDDR4 page defaults.  LPDDR5-specific
+        # ODT defaults (DQ=5/SOC=6/WCK=5/NT=3/CS_OP=1) are applied by
+        # applyOdtDefaultsForDramType() on DRAM switch and checked below.
+        cfg = orbit_config.create_orbit_config('lpddr4', False)
+        ddr_config_init.ddr_config_init(cfg, dram_type='lpddr4',
                                         two_channel=False)
         controls = form_controls()
         raw = open(os.path.join(ROOT, 'templates', 'gui.html')).read()
@@ -234,10 +258,33 @@ class FormCoverage(unittest.TestCase):
                 # (source literal 164000 wraps to 32928).
                 self.assertEqual(ui_val, 32928)
                 self.assertEqual(ui_val & 0xFFFF, code_val)
+            elif field in odt_effective_defaults_lp4:
+                # ODT defaults display effective mr_config.h values, while the
+                # default table leaves mask=0/stored fields=0 (firmware fallback).
+                self.assertEqual(code_val, 0)
+                self.assertEqual(ui_val, odt_effective_defaults_lp4[field],
+                                 '%s (UI default) != effective default' % gui)
             else:
                 self.assertEqual(ui_val, code_val,
                                  '%s (UI default) != %s (code default)'
                                  % (gui, field))
+        self.assertEqual(cfg.odt_override_mask, 0)
+        cfg5 = orbit_config.create_orbit_config('lpddr5', False)
+        ddr_config_init.ddr_config_init(cfg5, dram_type='lpddr5',
+                                        two_channel=False)
+        self.assertEqual(cfg5.odt_override_mask, 0)
+        for name in odt_effective_defaults_lp4:
+            self.assertEqual(getattr(cfg5, name), 0)
+        from orbit_field_registry import default_odt_config
+        eff5 = default_odt_config('lpddr5')
+        self.assertEqual(eff5['odt_dq_code'], 5)
+        self.assertEqual(eff5['odt_ca_code'], 2)
+        self.assertEqual(eff5['odt_soc_code'], 6)
+        self.assertEqual(eff5['odt_wck_code'], 5)
+        self.assertEqual(eff5['odt_wck_en'], 1)
+        self.assertEqual(eff5['odt_nt_dq_code'], 3)
+        self.assertEqual(eff5['odt_cs_code'], 0)
+        self.assertEqual(eff5['odt_cs_odt_op'], 1)
 
     def test_every_control_is_accounted_for(self):
         controls = form_controls()
@@ -295,6 +342,20 @@ class FullRoundTrip(unittest.TestCase):
             'dq-width': '8',
             'mrr-byte-lane': '0xFF',
             'byte-lane-inversion': '0x03',
+            'odt-override-mask': '8191',
+            'odt-dq-code': '4',
+            'odt-ca-code': '1',
+            'odt-soc-code': '7',
+            'odt-wck-code': '4',
+            'odt-wck-en': '0',
+            'odt-nt-dq-code': '6',
+            'odt-cs-code': '2',
+            'odt-cs-odt-op': '0',
+            'odt-x8-odtd-lower': '1',
+            'odt-x8-odtd-upper': '1',
+            'odt-lp4-odte-ck': '1',
+            'odt-lp4-odte-cs': '1',
+            'odt-lp4-odtd-ca': '1',
         })
         data = generate_and_analyze(p)
         orbit = data['orbit']
@@ -315,6 +376,17 @@ class FullRoundTrip(unittest.TestCase):
         self.assertEqual(list(orbit['dfs_lvl_t_ck']), [1672, 2512, 5000])
         self.assertEqual(int(orbit['mrr_byte_lane'], 16), 0xFF)
         self.assertEqual(int(orbit['byte_lane_inversion'], 16), 0x03)
+        self.assertEqual(orbit['odt_override_mask'], 0x1FFF)
+        self.assertEqual(orbit['odt_dq_code'], 4)
+        self.assertEqual(orbit['odt_ca_code'], 1)
+        self.assertEqual(orbit['odt_soc_code'], 7)
+        self.assertEqual(orbit['odt_wck_code'], 4)
+        self.assertEqual(orbit['odt_wck_en'], 0)
+        self.assertEqual(orbit['odt_nt_dq_code'], 6)
+        self.assertEqual(orbit['odt_cs_code'], 2)
+        self.assertEqual(orbit['odt_cs_odt_op'], 0)
+        self.assertEqual(orbit['odt_x8_odtd_lower'], 1)
+        self.assertEqual(orbit['odt_x8_odtd_upper'], 1)
 
         # byte mode / mixed inferred from chip geometry
         rows = _expected_rows('lpddr5', 16, 1, 1, 2)
@@ -341,6 +413,17 @@ class IndividualFields(unittest.TestCase):
         ('lpddr5', {'dq-width': '8', 'orbit-byte-mode': '1',
                     'mrr-byte-lane': '0xFF'}),
         ('lpddr5', {'mrr-byte-lane': '0x11', 'byte-lane-inversion': '0x05'}),
+        ('lpddr5', {'odt-override-mask': '8191',
+                    'odt-dq-code': '4', 'odt-ca-code': '1',
+                    'odt-soc-code': '7', 'odt-wck-code': '4',
+                    'odt-wck-en': '0', 'odt-nt-dq-code': '6',
+                    'odt-cs-code': '2', 'odt-cs-odt-op': '0'}),
+        ('lpddr5', {'odt-dq-code': '4'}),  # single-field mask inference
+        ('lpddr4', {'odt-override-mask': '8191',
+                    'odt-dq-code': '4', 'odt-soc-code': '5',
+                    'odt-x8-odtd-lower': '1', 'odt-x8-odtd-upper': '1',
+                    'odt-lp4-odte-ck': '1', 'odt-lp4-odte-cs': '1',
+                    'odt-lp4-odtd-ca': '1'}),
         ('lpddr5', {'orbit-mixed': '1', 'orbit-num-rank': '2'}),
         ('lpddr5', {'orbit-phy-odt': '7'}),
         ('lpddr5', {'orbit-otd-ck': '0'}),
@@ -373,6 +456,15 @@ class IndividualFields(unittest.TestCase):
                 orbit = data['orbit']
                 self.assertTrue(orbit['available'])
 
+                odt_mask = int(str(p.get('odt-override-mask', '0')), 0)
+                odt_fields = [
+                    'odt_override_mask', 'odt_dq_code', 'odt_ca_code',
+                    'odt_soc_code', 'odt_wck_code', 'odt_wck_en',
+                    'odt_nt_dq_code', 'odt_cs_code', 'odt_cs_odt_op',
+                    'odt_x8_odtd_lower', 'odt_x8_odtd_upper',
+                    'odt_lp4_odte_ck', 'odt_lp4_odte_cs',
+                    'odt_lp4_odtd_ca',
+                ]
                 for gui_name, field in EXACT_ORBIT.items():
                     if gui_name not in p:
                         continue
@@ -382,6 +474,10 @@ class IndividualFields(unittest.TestCase):
                     expected = int(str(p[gui_name]), 0)
                     if field == 'periodic_training_period':
                         expected &= 0xFFFF  # uint16 struct field
+                    elif field in odt_fields and field != 'odt_override_mask':
+                        bit = odt_fields[1:].index(field)
+                        if not (odt_mask & (1 << bit)):
+                            expected = 0
                     self.assertEqual(actual, expected,
                                      '%s -> %s' % (gui_name, field))
 

@@ -50,12 +50,12 @@ python3 gen_timing_params --dram-type lpddr4 --densities 8 --phy-name sphy-v9r8 
 ### Binary Output
 - **Per-DRAM image**: 4096 bytes, matching the SCP build
   - Timing table: offset 0x000..0x7FF (max 6 LP4 / 5 LP5 entries)
-  - Orbit config prefix: offset 0x800, length 360 bytes (single) / 408 bytes (dual)
+  - Orbit config prefix: offset 0x800, length 388 bytes (single) / 436 bytes (dual)
   - Remaining bytes: zero padding to 4 KiB
 - **Runtime-only data**: `prbs_result` / `train_result` are not written to the image
-- **Config prefix**: ends at `offsetof(struct orbit_config, prbs_result)`
+- **Config prefix**: ends at `offsetof(struct orbit_config, prbs_result)`, including the appended partial ODT override tail (`odt_override_mask` + 13 uint16 fields; default all zero = firmware `mr_config.h` defaults)
 
-The full `orbit_config` ctypes struct is still 3112 bytes (single) / 5912 bytes (dual);
+The full `orbit_config` ctypes struct is 3144 bytes (single) / 5944 bytes (dual);
 only the configuration prefix is serialized.  The GUI accepts both the 4 KiB SCP
 image and older full-struct images, identifying DRAM type/channel from the
 orbit prefix content instead of file size.
@@ -92,6 +92,7 @@ All original `gen_timing_params` arguments supported:
 - `--orbit-ca-odt`: CA ODT enable (default 1)
 - `--orbit-phy-odt`: PHY ODT value (default 5)
 - `--orbit-otd-ck/--orbit-otd-cs/--orbit-otd-ca`: CK/CS/CA ODT termination (default 1)
+- MR ODT Codes partial overrides: `--orbit-odt-override-mask` (default 0 = firmware `mr_config.h` defaults; 0x1FFF selects fields), `--orbit-odt-dq-code`, `--orbit-odt-ca-code`, `--orbit-odt-soc-code`, `--orbit-odt-wck-code`, `--orbit-odt-wck-en`, `--orbit-odt-nt-dq-code`, `--orbit-odt-cs-code`, `--orbit-odt-cs-odt-op`, `--orbit-odt-x8-odtd-lower/upper`, `--orbit-odt-lp4-odte-ck/cs`, `--orbit-odt-lp4-odtd-ca` (require `--orbit-config-use-python`; single explicit field infers its mask bit)
 - `--orbit-zq-bg-mode`: LPDDR5 ZQ background mode (default 1)
 - `--orbit-default-ch`: Single-channel default OMC (0 or 1)
 - `--orbit-freq-level`: `DDR_FREQ_LEVEL` 0-4; selects the boot/DFS table.
@@ -145,7 +146,7 @@ Features:
 - All CLI parameters exposed in categorized sections
 - Fixed-point frequency plan UI in customer-friendly **MT/s / Gbps** units: Main Frequency and DFS Levels dropdowns (supported points only; tCK/tWCK ps shown as reference in option labels), auto-derived read-only Periods/Data Rates rows (MT/s/Gbps prominent, tWCK/tCK ps secondary), Preset/Custom indicator; Advanced / Debug Frequency Options card for min-dram-tck, wck-1to4-upto and extra unused Period rows
 - ps / **MT/s** unit toggle for editable timing thresholds (MT/s = 2,000,000 / period_ps; fixed frequency dropdowns/auto Periods stay in ps internally)
-- Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions; DQ Width <-> Byte Mode linked (DQ8=x8/1, others=x16/0); board MRR byte-lane/inversion fields exposed with 0..0xFF validation (see `docs/training-odt-constraints.md`)
+- Training/ODT/MR constraints in UI: PHY ODT restricted to 0..7 with range errors; CBT/CA Vref auto-gated by Main Frequency; Field Guide/help lists ODT/MR definitions; DQ Width <-> Byte Mode linked (DQ8=x8/1, others=x16/0); board MRR byte-lane/inversion fields exposed with 0..0xFF validation; MR ODT Codes partial overrides linked to write-odt/CA ODT/NT-ODT/WCK enable, default mask 0 = `mr_config.h` defaults (see `docs/training-odt-constraints.md`)
 - DRAM type override dropdown for manual selection
 - Tooltips on all labels
 - Save/Load JSON configuration (browser download/upload)
@@ -328,7 +329,7 @@ python3 -m unittest tests.test_timing_lpddr4 tests.test_timing_lpddr5 -v
 ### 4 KiB images and timing parser fixes
 
 - Generated images now match the SCP build layout: 4096 bytes, timing table
-  at 0x000, orbit_config prefix at 0x800 (360 B single / 408 B dual), zero
+  at 0x000, orbit_config prefix at 0x800 (388 B single / 436 B dual), zero
   padded. Runtime `prbs_result`/`train_result` data is not stored.
 - GUI binary analysis identifies DRAM type and channel from the orbit prefix
   content, not file size (all per-DRAM images are 4 KiB).
@@ -386,7 +387,7 @@ python3 -m unittest tests.test_timing_lpddr4 tests.test_timing_lpddr5 -v
   LP5 `link_err_cnt_th=2`, boot table 1332/1428/1672/2512 (max6000).
 - Added `DDR_FREQ_LEVEL`, LP5 max6400 table selection, single-channel OMC
   selection, byte-mode/mixed and DQ width to both C and Python paths.
-- Struct sizes are now 3112 B (single) / 5912 B (dual).
+- Struct sizes are now 3144 B (single) / 5944 B (dual).
 - GUI updated with boot-frequency/DFS controls and training/ODT options;
   binary analysis reads all fields through ctypes (no hand-maintained
   orbit offsets).

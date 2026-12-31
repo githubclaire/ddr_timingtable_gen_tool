@@ -523,6 +523,25 @@ class ReplacementTests(FirmwareImageTestBase):
         self.assertTrue(any('two_channel mismatch' in e
                             for e in cm3.exception.report['compatibility']['errors']))
 
+    def test_odt_override_changes_reported_as_allowed_warnings(self):
+        # Customer ODT override tail change is allowed but reported for
+        # board validation, matching other customer-tunable orbit fields.
+        mutated = _mutate_orbit_field(
+            self.lp5_single, 'lpddr5', False, 'odt_override_mask', 1)
+        mutated = _mutate_orbit_field(
+            mutated, 'lpddr5', False, 'odt_dq_code', 4)
+        out, report = firmware_image.replace_timing_in_bytes(
+            build_fip_with_timing(self.lp5_single), mutated)
+        self.assertTrue(report['success'])
+        self.assertTrue(report['compatibility']['compatible'])
+        changed = [c['field'] for c in report['compatibility']['changes']]
+        self.assertIn('odt_override_mask', changed)
+        self.assertIn('odt_dq_code', changed)
+        self.assertTrue(any('allowed customer change odt_override_mask' in w
+                            for w in report['warnings']))
+        self.assertEqual(firmware_image.load_timing_source(out)['timing_data'],
+                         mutated)
+
     def test_runtime_topology_2ch_capacity_and_validation(self):
         dual_fip = build_fip_with_timing(self.lp5_dual)
         # 2ch 8GiB table cut to 2GiB (single low region, encoded /2).

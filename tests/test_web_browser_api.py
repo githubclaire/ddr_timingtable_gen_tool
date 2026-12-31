@@ -92,6 +92,41 @@ class BrowserApiTests(unittest.TestCase):
         self.assertEqual(orbit['dq_width'], 8)
         self.assertEqual(int(orbit['mrr_byte_lane'], 16), 0xA5)
         self.assertEqual(int(orbit['byte_lane_inversion'], 16), 0x03)
+        # Default mask 0 persists zeroed ODT tail; explicit single-field
+        # override sets only its mask bit and stores that field.
+        self.assertEqual(orbit['odt_override_mask'], 0)
+        self.assertEqual(orbit['odt_dq_code'], 0)
+        params['odt-dq-code'] = '4'
+        params['odt-override-mask'] = '1'
+        gen2 = self._call(web_browser_api.generate, params)
+        self.assertTrue(gen2['success'], gen2)
+        analyzed2 = self._call(web_browser_api.analyze_upload, {
+            'name': 'generated_odt.bin',
+            'data_b64': gen2['binary_b64'],
+            'dram_type_override': 'lpddr5',
+        })
+        self.assertTrue(analyzed2['success'], analyzed2)
+        orbit2 = analyzed2['data']['orbit']
+        self.assertEqual(orbit2['odt_override_mask'], 1)
+        self.assertEqual(orbit2['odt_dq_code'], 4)
+        self.assertEqual(orbit2['odt_ca_code'], 0)
+        # Direct API call without a mask infers the bit of the supplied field.
+        del params['odt-override-mask']
+        for _k in list(params):
+            if _k.startswith('odt-') and _k != 'odt-dq-code':
+                del params[_k]
+        gen3 = self._call(web_browser_api.generate, params)
+        self.assertTrue(gen3['success'], gen3)
+        analyzed3 = self._call(web_browser_api.analyze_upload, {
+            'name': 'generated_odt_infer.bin',
+            'data_b64': gen3['binary_b64'],
+            'dram_type_override': 'lpddr5',
+        })
+        self.assertTrue(analyzed3['success'], analyzed3)
+        orbit3 = analyzed3['data']['orbit']
+        self.assertEqual(orbit3['odt_override_mask'], 1)
+        self.assertEqual(orbit3['odt_dq_code'], 4)
+        self.assertEqual(orbit3['odt_ca_code'], 0)
 
     def test_analyze_soc_and_gpu_images(self):
         fwpk = tfi.build_fwpk([

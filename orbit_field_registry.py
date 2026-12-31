@@ -18,6 +18,79 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, List, Optional, Tuple
 
 
+# ODT partial override mask bits (must match C firmware helpers).
+# bit0 dq_code, bit1 ca_code, bit2 soc_code, bit3 wck_code, bit4 wck_en,
+# bit5 nt_dq_code, bit6 cs_code, bit7 cs_odt_op, bit8 x8_odtd_lower,
+# bit9 x8_odtd_upper, bit10 lp4_odte_ck, bit11 lp4_odte_cs, bit12 lp4_odtd_ca
+ODT_OVERRIDE_ALL = 0x1FFF
+# Default mask is 0: tables without explicit overrides keep the firmware's
+# compile-time mr_config.h values (SCP vs GPU tuned LP5 defaults stay intact;
+# legacy tables with zero-filled appended tail have the same behavior).
+ODT_DEFAULT_MASK = 0
+
+ODT_FIELD_BITS = {
+    'odt_dq_code': 0,
+    'odt_ca_code': 1,
+    'odt_soc_code': 2,
+    'odt_wck_code': 3,
+    'odt_wck_en': 4,
+    'odt_nt_dq_code': 5,
+    'odt_cs_code': 6,
+    'odt_cs_odt_op': 7,
+    'odt_x8_odtd_lower': 8,
+    'odt_x8_odtd_upper': 9,
+    'odt_lp4_odte_ck': 10,
+    'odt_lp4_odte_cs': 11,
+    'odt_lp4_odtd_ca': 12,
+}
+
+ODT_DEFAULTS = {
+    'lpddr4': {
+        'odt_override_mask': ODT_DEFAULT_MASK,
+        'odt_dq_code': 3,
+        'odt_ca_code': 2,
+        'odt_soc_code': 4,
+        'odt_wck_code': 0,
+        'odt_wck_en': 0,
+        'odt_nt_dq_code': 0,
+        'odt_cs_code': 0,
+        'odt_cs_odt_op': 0,
+        'odt_x8_odtd_lower': 0,
+        'odt_x8_odtd_upper': 0,
+        'odt_lp4_odte_ck': 0,
+        'odt_lp4_odte_cs': 0,
+        'odt_lp4_odtd_ca': 0,
+    },
+    'lpddr5': {
+        'odt_override_mask': ODT_DEFAULT_MASK,
+        'odt_dq_code': 5,
+        'odt_ca_code': 2,
+        'odt_soc_code': 6,
+        'odt_wck_code': 5,
+        'odt_wck_en': 1,
+        'odt_nt_dq_code': 3,
+        'odt_cs_code': 0,
+        'odt_cs_odt_op': 1,
+        'odt_x8_odtd_lower': 0,
+        'odt_x8_odtd_upper': 0,
+        'odt_lp4_odte_ck': 0,
+        'odt_lp4_odte_cs': 0,
+        'odt_lp4_odtd_ca': 0,
+    },
+}
+
+
+def default_odt_config(dram_type):
+    """Effective defaults for the append-only ODT block.
+
+    The returned values are the UI/display defaults (SCP mr_config.h values
+    for the selected DRAM type), while odt_override_mask defaults to 0 so a
+    generated table leaves the firmware's compile-time constants untouched.
+    Explicit mask bits select which stored values override mr_config.h.
+    """
+    return dict(ODT_DEFAULTS['lpddr5' if dram_type == 'lpddr5' else 'lpddr4'])
+
+
 @dataclass
 class OrbitField:
     name: str                     # canonical orbit_config field name
@@ -193,6 +266,66 @@ FIELDS: List[OrbitField] = [
     OrbitField("t_zqcal", "--orbit-t-zqcal", "t-zqcal",
                default=1000000, help="tZQCAL (in ps)",
                jedec_min=100_000, jedec_max=10_000_000),
+    # Partial mr_config.h ODT code overrides (appended tail; mask=0 keeps
+    # firmware compile-time mr_config.h defaults; explicit --orbit-odt-* code
+    # flags without a mask infer their own bit so a single override works).
+    OrbitField("odt_override_mask", "--orbit-odt-override-mask",
+               "odt-override-mask", default=ODT_DEFAULT_MASK,
+               help="ODT override bitmask (0=firmware mr_config.h defaults; "
+                    "bit0 DQ,1 CA,2 SOC,3 WCK,4 WCK_EN,5 NT_DQ,6 CS,7 CS_ODT_OP,"
+                    "8 X8_LO,9 X8_HI,10 LP4_ODTE_CK,11 LP4_ODTE_CS,12 LP4_ODTD_CA)",
+               jedec_min=0, jedec_max=ODT_OVERRIDE_ALL,
+               jedec_ref="bitmask of valid ODT code/enable overrides"),
+    OrbitField("odt_dq_code", "--orbit-odt-dq-code", "odt-dq-code",
+               default=5, help="MR11 OP[2:0] DQ ODT code 0..7 "
+                               "(LP4 default 3, LP5 default 5; active when "
+                               "write_odt timing flag=1)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="MR11 OP[2:0] DQ_ODT, 3-bit code (RZQ/N)"),
+    OrbitField("odt_ca_code", "--orbit-odt-ca-code", "odt-ca-code",
+               default=2, help="MR11 OP[6:4] CA ODT code 0..7 (default 2; "
+                               "active when ca_odt enable=1)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="MR11 OP[6:4] CA_ODT, 3-bit code (RZQ/N)"),
+    OrbitField("odt_soc_code", "--orbit-odt-soc-code", "odt-soc-code",
+               default=6, help="LP4 MR22 OP[2:0] / LP5 MR17 OP[2:0] SOC ODT "
+                               "code 0..7 (LP4 default 4, LP5 default 6)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="SOC_ODT 3-bit code (RZQ/N)"),
+    OrbitField("odt_wck_code", "--orbit-odt-wck-code", "odt-wck-code",
+               default=5, help="LP5 MR18 OP[2:0] WCK ODT code 0..7 (default 5)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="MR18 OP[2:0] WCK_ODT, 3-bit code (RZQ/N)"),
+    OrbitField("odt_wck_en", "--orbit-odt-wck-en", "odt-wck-en",
+               default=1, choices=(0, 1),
+               help="LP5 WCK ODT enable (1=write code, 0=force 0/disabled)"),
+    OrbitField("odt_nt_dq_code", "--orbit-odt-nt-dq-code", "odt-nt-dq-code",
+               default=3, help="LP5 MR41 OP[7:5] NT DQ ODT code 0..7 "
+                               "(default 3; active when nt_odt=1)",
+               jedec_min=0, jedec_max=7,
+               jedec_ref="MR41 OP[7:5] NT_DQ_ODT, 3-bit code (RZQ/N)"),
+    OrbitField("odt_cs_code", "--orbit-odt-cs-code", "odt-cs-code",
+               default=0, help="LP5 MR19 OP[7:6] CS termination/ODT code 0..3",
+               jedec_min=0, jedec_max=3,
+               jedec_ref="MR19 OP[7:6] CS_ODT, 2-bit value"),
+    OrbitField("odt_cs_odt_op", "--orbit-odt-cs-odt-op", "odt-cs-odt-op",
+               default=1, choices=(0, 1),
+               help="LP5 MR11 OP[7] CS ODT behavior option (default 1)"),
+    OrbitField("odt_x8_odtd_lower", "--orbit-odt-x8-odtd-lower",
+               "odt-x8-odtd-lower", default=0, choices=(0, 1),
+               help="LP4 MR22 OP[6] / LP5 MR17 OP[6] lower-byte disable select"),
+    OrbitField("odt_x8_odtd_upper", "--orbit-odt-x8-odtd-upper",
+               "odt-x8-odtd-upper", default=0, choices=(0, 1),
+               help="LP4 MR22 OP[7] / LP5 MR17 OP[7] upper-byte disable select"),
+    OrbitField("odt_lp4_odte_ck", "--orbit-odt-lp4-odte-ck",
+               "odt-lp4-odte-ck", default=0, choices=(0, 1),
+               help="LP4 MR22 OP[3] ODTE_CK (CK ODT enable)"),
+    OrbitField("odt_lp4_odte_cs", "--orbit-odt-lp4-odte-cs",
+               "odt-lp4-odte-cs", default=0, choices=(0, 1),
+               help="LP4 MR22 OP[4] ODTE_CS (CS ODT enable)"),
+    OrbitField("odt_lp4_odtd_ca", "--orbit-odt-lp4-odtd-ca",
+               "odt-lp4-odtd-ca", default=0, choices=(0, 1),
+               help="LP4 MR22 OP[5] ODTD_CA (CA ODT termination disable)"),
 ]
 
 

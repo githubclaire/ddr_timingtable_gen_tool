@@ -704,6 +704,28 @@ def parse_args():
     orbit_grp.add_argument('--orbit-dsm-en', type=int, default=0, choices=[0,1], help='DSM enable (LPDDR5 Deep Sleep Mode)')
     orbit_grp.add_argument('--orbit-ca-odt', type=int, default=1, choices=[0,1], help='CA ODT enable')
     orbit_grp.add_argument('--orbit-phy-odt', type=int, default=5, help='PHY ODT value (MR17-ish default 5)')
+    # Partial mr_config.h ODT code overrides (optional; defaults derived from
+    # DRAM type in ddr_config_init / C template; keep None here so omitted
+    # CLI options don't overwrite type-specific defaults).
+    for _odt_flag, _odt_help in (
+        ('--orbit-odt-override-mask', 'ODT override bitmask 0..0x1FFF'),
+        ('--orbit-odt-dq-code', 'MR11 DQ_ODT code 0..7 (LP4 default 3, LP5 5)'),
+        ('--orbit-odt-ca-code', 'MR11 CA_ODT code 0..7 (default 2)'),
+        ('--orbit-odt-soc-code', 'SOC_ODT code 0..7 (LP4 default 4, LP5 6)'),
+        ('--orbit-odt-wck-code', 'LP5 MR18 WCK_ODT code 0..7 (default 5)'),
+        ('--orbit-odt-wck-en', 'LP5 WCK ODT enable 0/1 (default 1)'),
+        ('--orbit-odt-nt-dq-code', 'LP5 MR41 NT_DQ_ODT code 0..7 (default 3)'),
+        ('--orbit-odt-cs-code', 'LP5 MR19 CS ODT/termination code 0..3'),
+        ('--orbit-odt-cs-odt-op', 'LP5 MR11 OP[7] CS ODT option 0/1'),
+        ('--orbit-odt-x8-odtd-lower', 'LP4 MR22 OP[6] / LP5 MR17 OP[6] lower byte select 0/1'),
+        ('--orbit-odt-x8-odtd-upper', 'LP4 MR22 OP[7] / LP5 MR17 OP[7] upper byte select 0/1'),
+        ('--orbit-odt-lp4-odte-ck', 'LP4 MR22 OP[3] ODTE_CK 0/1'),
+        ('--orbit-odt-lp4-odte-cs', 'LP4 MR22 OP[4] ODTE_CS 0/1'),
+        ('--orbit-odt-lp4-odtd-ca', 'LP4 MR22 OP[5] ODTD_CA 0/1'),
+    ):
+        orbit_grp.add_argument(_odt_flag, type=lambda s: int(s, 0), default=None,
+                               help=_odt_help)
+
     orbit_grp.add_argument('--orbit-otd-ck', type=int, default=1, choices=[0,1], help='CK ODT termination')
     orbit_grp.add_argument('--orbit-otd-cs', type=int, default=1, choices=[0,1], help='CS ODT termination')
     orbit_grp.add_argument('--orbit-otd-ca', type=int, default=1, choices=[0,1], help='CA ODT termination')
@@ -991,6 +1013,20 @@ def generate_orbit_config_bin(args):
             'orbit_byte_mode': 'byte_mode',
             'orbit_mrr_byte_lane': 'mrr_byte_lane',
             'orbit_byte_lane_inversion': 'byte_lane_inversion',
+            'orbit_odt_override_mask': 'odt_override_mask',
+            'orbit_odt_dq_code': 'odt_dq_code',
+            'orbit_odt_ca_code': 'odt_ca_code',
+            'orbit_odt_soc_code': 'odt_soc_code',
+            'orbit_odt_wck_code': 'odt_wck_code',
+            'orbit_odt_wck_en': 'odt_wck_en',
+            'orbit_odt_nt_dq_code': 'odt_nt_dq_code',
+            'orbit_odt_cs_code': 'odt_cs_code',
+            'orbit_odt_cs_odt_op': 'odt_cs_odt_op',
+            'orbit_odt_x8_odtd_lower': 'odt_x8_odtd_lower',
+            'orbit_odt_x8_odtd_upper': 'odt_x8_odtd_upper',
+            'orbit_odt_lp4_odte_ck': 'odt_lp4_odte_ck',
+            'orbit_odt_lp4_odte_cs': 'odt_lp4_odte_cs',
+            'orbit_odt_lp4_odtd_ca': 'odt_lp4_odtd_ca',
             'orbit_mixed': 'mixed',
             'orbit_rank_interleaving': 'rank_interleaving',
             'orbit_num_rank': 'num_rank',
@@ -1042,7 +1078,7 @@ def generate_orbit_config_bin(args):
             value = getattr(args, arg_name)
             # Optional args use None to mean "let ddr_config_init derive the
             # default from dq_width" (mrr_byte_lane) or zero (inversion).
-            if arg_name in ('orbit_mrr_byte_lane', 'orbit_byte_lane_inversion') and value is None:
+            if value is None:
                 continue
             # LP4 rpre uses -1 as "automatic"; do not force it into the struct.
             if arg_name == 'orbit_lpddr4_rpre' and value is not None and value >= 0:
@@ -1128,11 +1164,19 @@ def generate_orbit_config_bin(args):
         # Use original C implementation via gen_ddr_config
         import subprocess
         import shutil
-        if (getattr(args, 'orbit_mrr_byte_lane', None) is not None or
-                getattr(args, 'orbit_byte_lane_inversion', None) is not None):
-            sys.exit(
-                '--orbit-mrr-byte-lane / --orbit-byte-lane-inversion require '
-                '--orbit-config-use-python (or pass them via JSON)')
+        _custom_orbit_odt = [
+            name for name in ('orbit_mrr_byte_lane', 'orbit_byte_lane_inversion',
+                              'orbit_odt_override_mask', 'orbit_odt_dq_code',
+                              'orbit_odt_ca_code', 'orbit_odt_soc_code',
+                              'orbit_odt_wck_code', 'orbit_odt_wck_en',
+                              'orbit_odt_nt_dq_code', 'orbit_odt_cs_code',
+                              'orbit_odt_cs_odt_op', 'orbit_odt_x8_odtd_lower',
+                              'orbit_odt_x8_odtd_upper', 'orbit_odt_lp4_odte_ck',
+                              'orbit_odt_lp4_odte_cs', 'orbit_odt_lp4_odtd_ca')
+            if getattr(args, name, None) is not None]
+        if _custom_orbit_odt:
+            sys.exit('%s require --orbit-config-use-python (or pass them via JSON)'
+                     % ' / '.join('--' + n.replace('_', '-') for n in _custom_orbit_odt))
         if getattr(args, 'dram_tck', None) is not None:
             from freq_plan import level_table
             if int(args.dram_tck) != level_table(

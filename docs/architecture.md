@@ -10,8 +10,8 @@ The main product is a **4096-byte (4 KiB)** `ddr_timing_table.bin` containing:
 
 - Timing entries at offset `0x0000` (`0x000..0x7FF`; LP4 entry `0x128`,
   LP5 entry `0x15C`; up to 4 active frequency points stored in orbit config)
-- `orbit_config` prefix at offset `0x0800` (1ch: 360 bytes `0x168`, 2ch:
-  408 bytes `0x198`; remaining bytes zero-filled)
+- `orbit_config` prefix at offset `0x0800` (1ch: 388 bytes `0x184`, 2ch:
+  436 bytes `0x1b4`; remaining bytes zero-filled)
 - File size is always 4096 bytes and cannot identify DRAM type/channel.
 
 Supported variants and workflows:
@@ -66,7 +66,7 @@ This subsystem converts user parameters into packed timing-table entries.
 - `arise2_config.h`
 
 This subsystem builds the `orbit_config` structure serialized at offset `0x800`
-(prefix through `region_end` only; runtime `prbs_result`/`train_result` omitted).
+(prefix through the appended ODT override tail immediately before `prbs_result`; runtime `prbs_result`/`train_result` omitted; default ODT tail is all zero = `mr_config.h` defaults).
 
 ### 3.3 GUI, Static Web and Binary Analysis Subsystem
 
@@ -207,8 +207,7 @@ Replace:
 ### 5.2 Orbit-Config Region
 
 - Starts at offset `0x0800`
-- Only the prefix through `region_end` is written: 1ch 360 bytes (`0x168`),
-  2ch 408 bytes (`0x198`); remaining bytes in the 4 KiB image are zero.
+- Only the prefix through the ODT override tail (immediately before `prbs_result`) is written: 1ch 388 bytes (`0x184`), 2ch 436 bytes (`0x1b4`); remaining bytes in the 4 KiB image are zero. Default tail is all zero (mask=0), preserving legacy/default bytes.
 - Layout varies by DRAM type and channel mode (LPDDR5 fields, channel/rank
   arrays and address base slots).
 

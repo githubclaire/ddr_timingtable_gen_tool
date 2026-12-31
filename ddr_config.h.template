@@ -337,6 +337,24 @@ static void ddr_config_init(struct orbit_config *omc_config)
   omc_config->mrr_byte_lane = 0x55;
   #endif
   omc_config->byte_lane_inversion = 0;
+  /* Partial ODT-code overrides for mr_config.h macros (appended tail).
+   * Mask 0 keeps compile-time mr_config.h defaults (legacy tables and the
+   * default generated table are byte-identical); explicit mask bits select
+   * the corresponding stored code/enable values. */
+  omc_config->odt_override_mask = 0;
+  omc_config->odt_dq_code = 0;
+  omc_config->odt_ca_code = 0;
+  omc_config->odt_soc_code = 0;
+  omc_config->odt_wck_code = 0;
+  omc_config->odt_wck_en = 0;
+  omc_config->odt_nt_dq_code = 0;
+  omc_config->odt_cs_code = 0;
+  omc_config->odt_cs_odt_op = 0;
+  omc_config->odt_x8_odtd_lower = 0;
+  omc_config->odt_x8_odtd_upper = 0;
+  omc_config->odt_lp4_odte_ck = 0;
+  omc_config->odt_lp4_odte_cs = 0;
+  omc_config->odt_lp4_odtd_ca = 0;
   omc_config->chip[0].size = omc_config->density*omc_config->ctrl_dq_width/omc_config->dq_width;
   omc_config->chip[1].size = omc_config->density*omc_config->ctrl_dq_width/omc_config->dq_width;
   omc_config->fsp_op = 0;

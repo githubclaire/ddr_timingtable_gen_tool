@@ -28,7 +28,7 @@
 
 | 编号 | 需求 | 验收标准 |
 |---|---|---|
-| R1 | 固件与 timing table 版本/拓扑匹配 | 1ch 固件只接受单通道布局（360 B prefix），2ch 固件只接受双通道布局（408 B prefix）；不匹配时工具或固件应明确拒绝 |
+| R1 | 固件与 timing table 版本/拓扑匹配 | 1ch 固件只接受单通道布局（388 B prefix），2ch 固件只接受双通道布局（436 B prefix）；不匹配时工具或固件应明确拒绝 |
 | R2 | 客户可调整支持的频率点/DFS 配置 | 生成的 `dram_t_ck`、`dfs_lvl_t_ck[]`、Periods 全部能通过 PLL、rate map、memcfg 及 `orbit_init()` 精确查找 |
 | R3 | 客户可按目标颗粒调整 density/rank/byte mode/mixed/dq_width | orbit_config 中 chip geometry、density_code、chip size 与 timing density array 一致 |
 | R4 | 客户可调整总容量配置 | 生成/构建出的 `TARGET_DDRSIZE` 与 SCP/TF-A/U-Boot/EDK2 内存映射及 sw_info 报告一致 |
@@ -68,8 +68,8 @@
 ```text
                  ┌─ LPDDR4 固件（entry 0x128, max 6 rows）── 只能配 LP4 timing
 固件编译维度 ────┼─ LPDDR5 固件（entry 0x15C, max 5 rows）── 只能配 LP5 timing
-                 ├─ DDR_TWO_CHANNEL=0（单通道 360B prefix）── 只能配 1ch blob
-                 ├─ DDR_TWO_CHANNEL=1（双通道 408B prefix）── 只能配 2ch blob
+                 ├─ DDR_TWO_CHANNEL=0（单通道 388B prefix）── 只能配 1ch blob
+                 ├─ DDR_TWO_CHANNEL=1（双通道 436B prefix）── 只能配 2ch blob
                  ├─ TARGET_DDRSIZE=... ── 必须与整机容量/内存映射一致（低容量最低 1024MB）
                  └─ DDR_DEFAULT_CH=0/1 ── 单通道默认 OMC（OMC0/OMC1 均支持）
 ```
@@ -633,7 +633,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 ## 6. 其他限制汇总
 
 1. **结构布局是编译期决定的**
-   - `DDR_TWO_CHANNEL` 决定 `NUM_OF_OMC/NUM_OF_PHY`、前缀 360 vs 408 B、`struct orbit_config` 完整大小 3112 vs 5912 B；1ch/2ch blob 不可混用。
+   - `DDR_TWO_CHANNEL` 决定 `NUM_OF_OMC/NUM_OF_PHY`、前缀 388 vs 436 B、`struct orbit_config` 完整大小 3144 vs 5944 B；1ch/2ch blob 不可混用。
    - `DRAM_TYPE` 决定 timing entry 大小（0x128 vs 0x15C）、密度数组长度（7 vs 10）、orbit_config 字段偏移（LP5 有 `lp5_mr*`/`zq_bg_mode` 等）；LP4/LP5 blob 不可混用。
    - `TARGET_DDRSIZE` 影响多个固件模块；仅替换 scp_timing 无法改变总容量。
 
@@ -645,7 +645,8 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
    - `ctrl_dq_width=16`、`ch_intr_size=CH_256`、`reqq_depth=40`、`int_cpipe_depth=1`、`dram_boot=BY_MC` 等为当前默认/硬件假设；
    - `half_dq_en` 固定 0，不支持 half DQ；
    - `dq_width` 与 `byte_mode` 强制联动（`dq_width=8` ⇔ `byte_mode=1`，其他 DQ 宽度必须 `byte_mode=0`）；`byte_mode` 改变 chip `num_row` 且 timing 引擎按 `dq_width==8` 计算 byte-mode 时序；
-   - `mrr_byte_lane` 默认按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），`byte_lane_inversion` 默认 0；两者可在 UI/CLI/JSON 覆盖（0..0xFF），与物理板级 lane 映射/bit 顺序有关；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前仍硬编码覆盖 `mrr_byte_lane`；
+   - `mrr_byte_lane` 默认按 `dq_width` 计算（32→0x11、8→0xFF、其他→0x55），`byte_lane_inversion` 默认 0；两者可在 UI/CLI/JSON 覆盖（0..0xFF），与物理板级 lane 映射/bit 顺序有关；SCP/GPU `DDR_BIT_SW=1` 非 HH 固件当前仍硬编码覆盖 `mrr_byte_lane`，HH mini-PC 运行时例外使用表值（默认 0x55）；
+   - MR ODT Codes 局部覆盖（`odt_override_mask` + 13 个 ODT code/enable 字段）默认 mask=0 保持 `mr_config.h` 编译期默认（旧表/默认 golden 不变）；UI 编辑字段自动置 mask bit，并与 write-odt/CA ODT/NT-ODT/WCK enable 联动；覆盖 DQ/CA/SOC/WCK/NT-DQ/CS code、WCK enable、CS ODT OP、X8 选择位、LP4 ODTE/ODTD；详见 `training-odt-constraints.md` 3.5 节；
    - `phy_odt` 默认 5（3-bit 范围 0..7），SoC chip 已识别板型按板型覆盖（20A3=6/Laptop=7/PMIC/21A/24A=5），**未知/else 板型保留 timing table 值**（默认表仍为 5）；GPU 用表值；OTD/CA ODT/训练选项与 MR 映射详见 `training-odt-constraints.md`；
    - `periodic_training_period` 是 uint16；SCP 源码字面量 164000 us 写入二进制为 32928，当前 UI/registry/CLI 默认统一为有效值 32928，范围 1000..65535（>65535 报错）；
    - `dynamic_*_threshold` 硬件 16-bit 上限 65535；`zq_calibration_period` 硬件建议 <=160000 us；
@@ -953,7 +954,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 ### 10.1 现状与主要阻塞点
 
 1. **timing table / `orbit_config` 不是自描述格式**
-   - `orbit_config` 前缀从 `0x800` 开始，大小随 `DDR_TWO_CHANNEL` 变化：1ch 前缀 360 B（`NUM_OF_OMC/NUM_OF_PHY=2`），2ch 前缀 408 B（=4）；完整 C 结构 1ch 3112 B / 2ch 5912 B（含 `prbs_result/train_result` 尾段，镜像只存前缀）。
+   - `orbit_config` 前缀从 `0x800` 开始，大小随 `DDR_TWO_CHANNEL` 变化：1ch 前缀 388 B（`NUM_OF_OMC/NUM_OF_PHY=2`），2ch 前缀 436 B（=4）；完整 C 结构 1ch 3144 B / 2ch 5944 B（含 `prbs_result/train_result` 尾段，镜像只存前缀含 28B ODT 覆盖尾部）。
    - LP4/LP5 的 timing entry 格式、`orbit_config` 字段也不同（LP5 多 MR/LP5 专属字段；`ORBIT_ECC` 也会改变偏移）。
    - 当前没有统一的 magic/version/header_size/payload_size/CRC，也没有显式的 `channels`/`active_omc_mask`/`total_size_mb` 字段；`two_channel` 只是编译期结构布局开关，不是 blob 内字段。
 2. **SCP 大量编译期分支**
@@ -977,7 +978,7 @@ if (DRAM_TOTAL_BYTES > DRAM0_REGION_SIZE) {
 
 - 增加自描述表头：`magic/version/header_size/payload_size/CRC`、`dram_type`、`channels(1/2)`、`active_omc_mask`/`omc_channel`、`total_size_mb`、`region_start[]/region_end[]`、`density/num_rank/mixed/dq_width/byte_mode`、每个 rank 的 chip geometry、channel/OMC/PHY 槽位映射。
 - 二选一解决结构布局：
-  1. **固定最大布局（建议先做）**：始终使用 2ch/4 PHY 最大布局（统一 408 B 前缀 / 固定 offset），1ch 时把未用槽位清零并用 active mask/count 表示；同一份 SCP 固件可解析同一 ABI。
+  1. **固定最大布局（建议先做）**：始终使用 2ch/4 PHY 最大布局（统一 436 B 前缀 / 固定 offset），1ch 时把未用槽位清零并用 active mask/count 表示；同一份 SCP 固件可解析同一 ABI。
   2. **版本化/TLV 格式**：保留多种 layout（1ch/2ch、LP4/LP5、ECC），由 header/version 选择解析；扩展性好但实现量更大。
 - 生成器侧把容量/channel/topology 作为正式输入并在生成前强校验：
   - `total_size_mb` 与 `density × rank × channel × dq_width/mixed` 一致；

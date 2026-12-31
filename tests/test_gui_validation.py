@@ -305,6 +305,10 @@ class TestGuiHtmlValidation(unittest.TestCase):
         self.assertIn('function validateSwapMaskField', self.html)
         self.assertIn('name="byte-lane-inversion"', self.html)
         self.assertIn('id="dq-byte-mode-error"', self.html)
+        self.assertIn('function updateOdtLinkage', self.html)
+        self.assertIn('function applyOdtDefaultsForDramType', self.html)
+        self.assertIn('odt-override-mask', self.html)
+        self.assertIn('MR ODT Codes', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):
@@ -567,6 +571,10 @@ class TestUiOverhaulHtml(unittest.TestCase):
             'orbit-config-density', 'orbit-byte-mode', 'orbit-num-rank',
             'orbit-mixed', 'two-channel', 'mrr-byte-lane',
             'byte-lane-inversion',
+            'odt-override-mask', 'odt-dq-code', 'odt-ca-code', 'odt-soc-code',
+            'odt-wck-code', 'odt-wck-en', 'odt-nt-dq-code', 'odt-cs-code',
+            'odt-cs-odt-op', 'odt-x8-odtd-lower', 'odt-x8-odtd-upper',
+            'odt-lp4-odte-ck', 'odt-lp4-odte-cs', 'odt-lp4-odtd-ca',
             'regional-clock-gating', 'dram-clock-gating', 'phy-clock-gating',
             'dfs-lvl-t-ck-0', 'dfs-lvl-t-ck-1', 'dfs-lvl-t-ck-2',
         ]
