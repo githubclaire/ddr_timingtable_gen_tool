@@ -825,17 +825,10 @@
                                 <label title="Speed bin defining max frequency">Speed Bin</label>
                                 <input type="text" name="speed-bin" value="4266" onchange="updateMinDramTck(); updateConfigSummary();">
                             </div>
-                            <div class="field field-unit">
-                                <label title="Orbit main/boot internal tCK (dram_t_ck). Linked to Freq Level preset; custom values must be a supported PLL/rate-map point and present in Periods. Range: 100-5000ps">Main tCK <span class="param-name">(dram-tck / orbit dram_t_ck)</span></label>
-                                <input type="number" name="dram-tck" value="471" step="1" min="100" max="5000" id="dram-tck">
-                                <span class="unit-label">ps</span>
-                                <span class="dual-readout" id="dram-tck-readout"></span>
-                            </div>
-                            <div class="field field-unit">
-                                <label title="Minimum tCK/tWCK period (max operating frequency constraint); every Period must be >= this value. Range: 100-5000ps">Min tCK/tWCK <span class="param-name">(min-dram-tck)</span></label>
-                                <input type="number" name="min-dram-tck" value="314" step="1" min="100" max="5000">
-                                <span class="unit-label">ps</span>
-                                <span class="dual-readout" id="min-dram-tck-readout"></span>
+                            <div class="field">
+                                <label title="Orbit main/boot internal tCK (dram_t_ck). Select from the fixed frequency points supported by the target DRAM/firmware. Changing Freq Level fills this automatically; manual changes are allowed only from the supported list and switch the plan to Custom.">Main tCK <span class="param-name">(dram-tck / orbit dram_t_ck, ps)</span></label>
+                                <select name="dram-tck" id="dram-tck" onchange="onMainTckChange()"></select>
+                                <span class="field-error-msg" id="dram-tck-error"></span>
                             </div>
                             <div class="field field-unit">
                                 <label title="PCB trace length in cm. Used for board delay calculation (0.07 ns/cm).">Wire Length <span class="param-name">(wire-length)</span></label>
@@ -916,48 +909,90 @@
                             <span class="arrow open">&#9654;</span>
                         </div>
                         <div class="card-body single-col">
-                            <div class="field">
-                                <label title="Target tCK/tWCK periods in ps. Max: LP4=6, LP5=5; active orbit main/DFS points must exactly match the converted internal tCK entries (first 4 rows).">Periods (<span id="periods-unit">tCK</span>) <span class="param-name">&mdash; max <span id="periods-limit-hint">6</span></span></label>
-                                <div id="periods-container" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
-                                    <!-- Dynamic periods -->
-                                </div>
-                                <div style="margin-top:8px;">
-                                    <button type="button" class="btn btn-outline" onclick="addPeriod()" style="padding:6px 12px; font-size:12px;">+ Add Period</button>
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                                <span id="freqPlanModeBadge" style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:var(--primary-light);color:var(--primary);font-weight:600;">Preset Level 0</span>
+                                <span id="freqPlanSummary" style="font-size:12px;color:var(--text-secondary);"></span>
+                            </div>
+                            <div class="field" style="margin-top:4px;">
+                                <label title="DFS timing levels in internal tCK (ps). Always internal tCK, even for LP5. Dropdown choices are filtered to supported points slower than Main/previous DFS; 0 = unused. Active DFS slots must be contiguous from Level 0.">DFS Levels <span class="param-name">(internal tCK ps; 0 = unused)</span></label>
+                                <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
+                                    <div class="field" style="flex:1; min-width:150px;">
+                                        <label title="DFS level 0 (slower than Main)">Level 0</label>
+                                        <select name="dfs-lvl-t-ck-0" id="dfs0" onchange="onDfsChange(0)"></select>
+                                        <span class="field-error-msg"></span>
+                                    </div>
+                                    <div class="field" style="flex:1; min-width:150px;">
+                                        <label title="DFS level 1 (slower than Level 0)">Level 1</label>
+                                        <select name="dfs-lvl-t-ck-1" id="dfs1" onchange="onDfsChange(1)"></select>
+                                        <span class="field-error-msg"></span>
+                                    </div>
+                                    <div class="field" style="flex:1; min-width:150px;">
+                                        <label title="DFS level 2 (slower than Level 1)">Level 2</label>
+                                        <select name="dfs-lvl-t-ck-2" id="dfs2" onchange="onDfsChange(2)"></select>
+                                        <span class="field-error-msg"></span>
+                                    </div>
                                 </div>
                             </div>
                             <div class="freq-viz" id="freqViz"></div>
                             <div class="field" style="margin-top:8px;">
-                                <label title="DFS timing levels in internal tCK (ps). Always internal tCK, even for LP5. Must be strictly slower (larger tCK) than main tCK, contiguous from Level 0, supported by SCP PLL/rate map, and exactly present in Periods timing entries (first 4 rows).">DFS Levels <span class="param-name">(always internal tCK, even for LP5; 0 = unused)</span></label>
-                                <div style="display:flex; gap:8px; margin-top:4px; flex-wrap:wrap;">
-                                    <div class="field field-unit" style="flex:1; min-width:120px;">
-                                        <label title="DFS level 0. Range: LP4 468-5000, LP5 938-5000">Level 0</label>
-                                        <input type="number" name="dfs-lvl-t-ck-0" value="938" step="1" min="300" max="5000" id="dfs0">
-                                        <span class="unit-label">ps</span>
-                                        <span class="dual-readout" id="dfs-lvl-t-ck-0-readout"></span>
-                                    </div>
-                                    <div class="field field-unit" style="flex:1; min-width:120px;">
-                                        <label title="DFS level 1. Range: LP4 468-5000, LP5 938-5000">Level 1</label>
-                                        <input type="number" name="dfs-lvl-t-ck-1" value="1631" step="1" min="300" max="5000" id="dfs1">
-                                        <span class="unit-label">ps</span>
-                                        <span class="dual-readout" id="dfs-lvl-t-ck-1-readout"></span>
-                                    </div>
-                                    <div class="field field-unit" style="flex:1; min-width:120px;">
-                                        <label title="DFS level 2. Range: LP4 468-5000, LP5 938-5000">Level 2</label>
-                                        <input type="number" name="dfs-lvl-t-ck-2" value="2500" step="1" min="300" max="5000" id="dfs2">
-                                        <span class="unit-label">ps</span>
-                                        <span class="dual-readout" id="dfs-lvl-t-ck-2-readout"></span>
-                                    </div>
+                                <label title="Timing table Periods are auto-derived from the selected Main/DFS points (plus any debug-only extra rows in Advanced). Not freely editable.">Periods <span class="param-name">(auto-derived <span id="periods-unit">tCK</span>, ps; max <span id="periods-limit-hint">6</span>)</span></label>
+                                <div id="periods-container" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;">
+                                    <!-- auto-derived read-only periods -->
                                 </div>
                             </div>
+                            <div class="status warning" id="freqPlanWarning" style="display:none;margin-top:8px;"></div>
+                            <div class="status warning" id="freqLoadNotice" style="display:none;margin-top:8px;"></div>
                             <div style="margin-top:10px;font-size:12px;color:var(--text-secondary);line-height:1.6;">
-                                <strong>Linked parameters:</strong> selecting <em>Freq Level</em> applies the preset
-                                main <code>dram_t_ck</code>, DFS levels, <code>timingtable_size</code> and matching
-                                Periods together. Custom Main/DFS/Periods edits are allowed, but generation is rejected
-                                unless Main + active DFS exactly match Periods&#39; converted internal tCK entries
-                                (first 4 rows), are unique/strictly ordered (main fastest), and use points supported by
-                                the SCP PLL lookup + rate map (LP5: 1256/1332/1428/1456/1672/2224/2512/5000;
-                                LP4: 471/938/1631/2500). Max 4 active points (1 main + up to 3 DFS).
+                                <strong>Linked parameters:</strong> choose supported <em>Main tCK</em> and
+                                <em>DFS Levels</em> from the dropdowns (or pick a <em>Freq Level</em> preset in
+                                Memory Topology; presets overwrite Main/DFS/Periods). Periods are derived
+                                automatically from Main + active DFS (LP5: tCK / 4 → tWCK; 5000 → 2500 tWCK).
+                                Changing any frequency switches the plan to <strong>Custom</strong>. The SCP PLL
+                                lookup + rate map currently supports LP5: 1256/1332/1428/1456/1672/2224/2512/5000;
+                                LP4: 471/938/1631/2500; max 4 active points (1 Main + up to 3 DFS). Advanced/debug
+                                options (min-dram-tck, wck-1to4-upto, extra unused Period rows) are in the collapsed
+                                card below.
                                 <a href="./docs/customer-frequency-plan-guide.md" target="_blank" rel="noopener">Frequency modification guide / 频率修改约束参考 &rarr;</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ============================================
+                         Advanced / Debug Frequency Options
+                         ============================================ -->
+                    <div class="card full-width">
+                        <div class="card-header" onclick="toggleCard(this)">
+                            <span>Advanced / Debug Frequency Options</span>
+                            <span class="arrow">&#9654;</span>
+                        </div>
+                        <div class="card-body collapsed" id="advanced-freq-body">
+                            <div class="field field-unit">
+                                <label title="Minimum tCK/tWCK period (max operating frequency constraint); every Period must be >= this value. Range: 100-5000ps">Min tCK/tWCK <span class="param-name">(min-dram-tck)</span></label>
+                                <input type="number" name="min-dram-tck" value="314" step="1" min="100" max="5000">
+                                <span class="unit-label">ps</span>
+                                <span class="dual-readout" id="min-dram-tck-readout"></span>
+                            </div>
+                            <div class="field field-unit lp5-field" style="display:none;">
+                                <label title="Max tWCK (ps) to enable WCK 1:4 mode. Must keep 314/333/357/364/418/556/628 on the 4:1 side and 2500 on the 2:1 side for the supported LP5 points. Range: 0-10000ps">WCK 1:4 <span class="param-name">(wck-1to4-upto)</span></label>
+                                <input type="number" name="wck-1to4-upto" value="630" step="1" min="0" max="10000">
+                                <span class="unit-label">ps</span>
+                                <span class="dual-readout" id="wck-1to4-upto-readout"></span>
+                                <span class="field-error-msg"></span>
+                            </div>
+                            <div class="field" style="grid-column:1 / -1;">
+                                <label title="Debug only: append extra unused timing-table rows after the active Main/DFS periods. Values are input periods in ps (LP5 tWCK, LP4 tCK), separated by spaces/commas. They must be unique, within memcfg/min-dram-tck bounds, and not change active Main/DFS matching.">Extra unused Period rows <span class="param-name">(debug only; ps; space/comma separated)</span></label>
+                                <input type="text" id="extraPeriodsInput" value="" placeholder="e.g. 3000 3500" oninput="renderDerivedPeriods(); updateFreqViz();">
+                                <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.6;">
+                                    Appended after the auto-derived active Periods. Max total rows: LP4=6 / LP5=5.
+                                    Intended for debug; normal customer use should leave this empty.
+                                </div>
+                            </div>
+                            <div style="grid-column:1 / -1;font-size:12px;color:var(--text-secondary);line-height:1.6;">
+                                Advanced fields do not expand the supported frequency list. Changing
+                                <code>wck-1to4-upto</code> changes LP5 tWCK→tCK conversion and may make the selected
+                                supported point mismatch its derived Periods; generation will be rejected until the
+                                selection/threshold is valid. Keep the default 630 for normal use.
+                                <span id="freqAdvancedDefaultNote"></span>
                             </div>
                         </div>
                     </div>
@@ -1001,11 +1036,11 @@
                             <div class="field">
                                 <label title="DDR_FREQ_LEVEL preset: selects main tCK (dram_t_ck), DFS levels and timingtable_size; changing it also updates Frequency Plan Periods to the matching preset. Custom edits afterwards are allowed but validated against timing entries and SCP PLL/rate map.">Freq Level</label>
                                 <select name="orbit-freq-level" id="orbit-freq-level" onchange="updateDfsLevelDefaults()">
-                                    <option value="0" selected>0 (LP5 6400 / LP4 max)</option>
-                                    <option value="1">1 (LP5 6000 / LP4 max)</option>
-                                    <option value="2">2 (LP5 5500 / LP4 4800)</option>
-                                    <option value="3">3 (LP5 4800 / LP4 3200)</option>
-                                    <option value="4">4 (LP5 3200 / LP4 3200)</option>
+                                    <option value="0" selected>0 (LP5 6400 / LP4 4246)</option>
+                                    <option value="1">1 (LP5 6000 / LP4 4246)</option>
+                                    <option value="2">2 (LP5 5500 / LP4 2133)</option>
+                                    <option value="3">3 (LP5 4800 / LP4 1226)</option>
+                                    <option value="4">4 (LP5 3200 / LP4 800)</option>
                                 </select>
                             </div>
                             <div class="field checkbox hidden" id="orbit-rank-interleaving-field">
@@ -1221,13 +1256,6 @@
                             </div>
 
                             <!-- LP5 fields -->
-                            <div class="field field-unit lp5-field" style="display:none;">
-                                <label title="Max tWCK (ps) to enable WCK 1:4 mode. Range: 0-10000ps">WCK 1:4 <span class="param-name">(wck-1to4-upto)</span></label>
-                                <input type="number" name="wck-1to4-upto" value="630" step="1" min="0" max="10000">
-                                <span class="unit-label">ps</span>
-                                <span class="dual-readout" id="wck-1to4-upto-readout"></span>
-                                <span class="field-error-msg"></span>
-                            </div>
                             <div class="field field-unit lp5-field" style="display:none;">
                                 <label title="Upper tWCK bound for WCK always-on (0 = unbounded). Effective range is [upto, from].">WCK Always-On From / Upper <span class="param-name">(wck-always-on-from)</span></label>
                                 <input type="number" name="wck-always-on-from" value="0" step="1" min="0" max="10000">
@@ -1586,12 +1614,10 @@ function applyDramTypeSwitch(dramType) {
     setFreqRatios();
     updateDensityOptions();
     updatePeriodsLabel();
-    updateDramTckDefault();
     toggleDsmEn();
     toggleDefaultCh();
     updateSpeedBin();
     updateMinDramTck();
-    updatePeriodsFromDefaults();
     updateDfsLevelDefaults();
     updateFieldRanges();
     updateConfigSummary();
@@ -1654,17 +1680,6 @@ function updatePeriodsLabel() {
     document.getElementById('periods-limit-hint').textContent = dramType === 'lpddr5' ? '5' : '6';
 }
 
-function updateDramTckDefault() {
-    const dramType = getDramType();
-    const f = document.getElementById('dram-tck');
-    if (!f) return;
-    const d4 = '471', d5 = '1256';
-    if (dramType === 'lpddr4' && f.value === '1256') f.value = d4;
-    else if (dramType === 'lpddr5' && f.value === '471') f.value = d5;
-    else if (f.value === '' || f.value === '471' || f.value === '1256')
-        f.value = dramType === 'lpddr4' ? d4 : d5;
-}
-
 function updateMrrByteLane() {
     const dqWidth = parseInt(document.querySelector('select[name="dq-width"]').value);
     const map = {32: '0x11', 16: '0x55', 8: '0xFF', 4: '0x55'};
@@ -1687,40 +1702,49 @@ function updateMinDramTck() {
     }
 }
 
-// Built-in frequency presets, kept in lockstep with SCP-firmware ddr_config.h
-// t_ck_set and build/scp.mk TIMING_FREQS_DDR4/5 (internal tCK vs input period).
+// ============================================================
+// Fixed supported frequency points + built-in Freq Level presets
+// Keep in lockstep with freq_plan.py (SUPPORTED_TCKS / LEVEL_TCK_SETS)
+// and SCP-firmware pll_lookup_table + ddr_t_ck_rate_map.
+// ============================================================
+const SUPPORTED_FREQ_POINTS = {
+    lpddr5: [
+        {tck: 1256, rate: 6400, period: 314, ratio: 4},
+        {tck: 1332, rate: 6000, period: 333, ratio: 4},
+        {tck: 1428, rate: 5600, period: 357, ratio: 4},
+        {tck: 1456, rate: 5500, period: 364, ratio: 4},
+        {tck: 1672, rate: 4800, period: 418, ratio: 4},
+        {tck: 2224, rate: 3600, period: 556, ratio: 4},
+        {tck: 2512, rate: 3200, period: 628, ratio: 4},
+        {tck: 5000, rate: 800, period: 2500, ratio: 2},
+    ],
+    lpddr4: [
+        {tck: 471, rate: 4246, period: 471, ratio: 2},
+        {tck: 938, rate: 2133, period: 938, ratio: 2},
+        {tck: 1631, rate: 1226, period: 1631, ratio: 2},
+        {tck: 2500, rate: 800, period: 2500, ratio: 2},
+    ],
+};
+
+// Set when a loaded JSON/binary contains unsupported/invalid values or
+// Periods that do not match the fixed-plan derivation; cleared once the user
+// re-selects Main/DFS or applies a Freq Level preset.
+let frequencyLoadNeedsReview = false;
+
 const FREQ_PRESETS = {
     lpddr5: {
-        tck: {
-            0: [1256, 1672, 2512, 5000],
-            1: [1332, 1672, 2512, 5000],
-            2: [1456, 1672, 2512, 5000],
-            3: [1672, 2512, 5000],
-            4: [2512, 5000],
-        },
-        periods: {
-            0: [314, 418, 628, 2500],
-            1: [333, 418, 628, 2500],
-            2: [364, 418, 628, 2500],
-            3: [418, 628, 2500],
-            4: [628, 2500],
-        },
+        0: [1256, 1672, 2512, 5000],
+        1: [1332, 1672, 2512, 5000],
+        2: [1456, 1672, 2512, 5000],
+        3: [1672, 2512, 5000],
+        4: [2512, 5000],
     },
     lpddr4: {
-        tck: {
-            0: [471, 938, 1631, 2500],
-            1: [471, 938, 1631, 2500],
-            2: [938, 1631, 2500],
-            3: [1631, 2500],
-            4: [2500],
-        },
-        periods: {
-            0: [471, 938, 1631, 2500],
-            1: [471, 938, 1631, 2500],
-            2: [938, 1631, 2500],
-            3: [1631, 2500],
-            4: [2500],
-        },
+        0: [471, 938, 1631, 2500],
+        1: [471, 938, 1631, 2500],
+        2: [938, 1631, 2500],
+        3: [1631, 2500],
+        4: [2500],
     },
 };
 
@@ -1730,39 +1754,453 @@ function getFreqLevel() {
     return isNaN(level) ? 0 : level;
 }
 
-function updatePeriodsFromDefaults() {
-    const dramType = getDramType();
-    const presets = (FREQ_PRESETS[dramType] || FREQ_PRESETS.lpddr4).periods;
-    const periods = presets[getFreqLevel()] || presets[0];
-    renderPeriodsFromString(periods.join(' '));
+function getFreqPoints(dramType) {
+    return SUPPORTED_FREQ_POINTS[dramType || getDramType()] || [];
 }
 
-function updateDfsLevelDefaults() {
+function getFreqPointMap(dramType) {
+    const map = {};
+    getFreqPoints(dramType).forEach(p => { map[p.tck] = p; });
+    return map;
+}
+
+function getFreqPointLabel(point, dramType) {
+    if (dramType === 'lpddr5') {
+        return `${point.tck} ps — ${point.rate} MT/s (tWCK ${point.period})`;
+    }
+    return `${point.tck} ps — ${point.rate} MT/s`;
+}
+
+function getMainTckSelect() { return document.getElementById('dram-tck'); }
+function getDfsTckSelect(idx) { return document.getElementById('dfs' + idx); }
+
+function setSelectFromOptions(sel, options, selectedValue) {
+    sel.innerHTML = '';
+    options.forEach(opt => {
+        const o = document.createElement('option');
+        o.value = String(opt.value);
+        o.textContent = opt.label;
+        if (opt.disabled) o.disabled = true;
+        sel.appendChild(o);
+    });
+    if (selectedValue !== null && selectedValue !== undefined) {
+        const sv = String(selectedValue);
+        if (Array.from(sel.options).some(o => o.value === sv)) sel.value = sv;
+    }
+}
+
+function appendUnsupportedFrequencyOption(sel, rawValue, text) {
+    const o = document.createElement('option');
+    o.value = String(rawValue);
+    o.textContent = `${rawValue} ps — ${text || 'UNSUPPORTED / not in fixed list — please re-select'}`;
+    o.style.color = 'var(--error)';
+    sel.appendChild(o);
+    sel.value = String(rawValue);
+}
+
+function getCurrentFrequencySelection() {
+    const mainSel = getMainTckSelect();
+    const mainVal = mainSel && mainSel.value !== '' ? parseInt(mainSel.value) : NaN;
+    const dfs = [0, 1, 2].map(i => {
+        const s = getDfsTckSelect(i);
+        if (!s || s.disabled || !s.value) return 0;
+        const v = parseInt(s.value);
+        return isNaN(v) ? 0 : v;
+    });
+    return {main: isNaN(mainVal) ? null : mainVal, dfs: dfs};
+}
+
+function applyFrequencySelection(mainVal, dfsVals, options) {
+    options = options || {};
+    const dramType = getDramType();
+    const points = getFreqPoints(dramType);
+    const map = getFreqPointMap(dramType);
+    const mainSel = getMainTckSelect();
+    const targetMain = parseInt(mainVal);
+    let mainKnown = Object.prototype.hasOwnProperty.call(map, targetMain);
+    const mainOptions = points.map(p => ({value: p.tck, label: getFreqPointLabel(p, dramType)}));
+
+    const rawDfs = [0, 1, 2].map(i => {
+        const v = parseInt((dfsVals || [])[i] || 0);
+        return isNaN(v) ? 0 : v;
+    });
+    // Determine whether the loaded/requested plan is valid before deciding how
+    // to populate options: preserve invalid loaded values visibly (don't
+    // silently coerce), while interactive changes cascade safely.
+    let valid = mainKnown;
+    if (valid) {
+        let prev = targetMain;
+        let seenZero = false;
+        rawDfs.forEach(v => {
+            if (v === 0) { seenZero = true; return; }
+            if (seenZero || !Object.prototype.hasOwnProperty.call(map, v) || v <= prev) {
+                valid = false;
+            } else {
+                prev = v;
+            }
+        });
+    }
+    let preserveInvalid = !!(options.preserveInvalid && !valid);
+    if (!mainKnown && mainVal !== null && mainVal !== undefined && String(mainVal) !== '') {
+        // Never silently replace an unsupported Main value; keep it visible
+        // and require re-selection from a supported option.
+        preserveInvalid = true;
+    }
+
+    if (mainKnown) {
+        setSelectFromOptions(mainSel, mainOptions, targetMain);
+    } else if (preserveInvalid && mainVal !== null && mainVal !== undefined && String(mainVal) !== '') {
+        setSelectFromOptions(mainSel, mainOptions, null);
+        appendUnsupportedFrequencyOption(mainSel, mainVal, 'UNSUPPORTED — select a supported point');
+    } else {
+        setSelectFromOptions(mainSel, mainOptions, null);
+        if (mainSel && mainSel.options.length) mainSel.value = mainSel.options[0].value;
+    }
+    const selectedMain = mainSel ? parseInt(mainSel.value) : NaN;
+    const selectedMainKnown = Object.prototype.hasOwnProperty.call(map, selectedMain);
+
+    let prev = selectedMainKnown ? selectedMain : 0;
+    let chainOk = selectedMainKnown;
+    for (let i = 0; i < 3; i++) {
+        const sel = getDfsTckSelect(i);
+        if (!sel) continue;
+        const target = rawDfs[i];
+        if (preserveInvalid) {
+            const allOptions = [{value: 0, label: '0 — unused (stop DFS here)'}]
+                .concat(points.map(p => ({value: p.tck, label: getFreqPointLabel(p, dramType)})));
+            setSelectFromOptions(sel, allOptions, null);
+            sel.disabled = false;
+            if (target === 0) {
+                sel.value = '0';
+            } else if (Object.prototype.hasOwnProperty.call(map, target)) {
+                sel.value = String(target);
+            } else {
+                appendUnsupportedFrequencyOption(sel, target, 'UNSUPPORTED — select a supported point');
+            }
+            continue;
+        }
+        if (!chainOk) {
+            setSelectFromOptions(sel, [{value: 0, label: '0 — unused'}], 0);
+            sel.disabled = true;
+            sel.value = '0';
+            continue;
+        }
+        const allowed = points.filter(p => p.tck > prev);
+        const opts = [{value: 0, label: '0 — unused (no DFS / stop here)'}]
+            .concat(allowed.map(p => ({value: p.tck, label: getFreqPointLabel(p, dramType)})));
+        setSelectFromOptions(sel, opts, 0);
+        sel.disabled = false;
+        if (target !== 0 && allowed.some(p => p.tck === target)) {
+            sel.value = String(target);
+            prev = target;
+        } else {
+            sel.value = '0';
+            chainOk = false;
+        }
+    }
+    return {preserveInvalid: preserveInvalid, valid: valid && !preserveInvalid};
+}
+
+function parseExtraPeriods() {
+    const input = document.getElementById('extraPeriodsInput');
+    if (!input || !input.value.trim()) return {values: [], error: null};
+    const tokens = input.value.trim().split(/[\s,]+/).filter(Boolean);
+    const values = [];
+    for (const token of tokens) {
+        if (!/^\d+$/.test(token)) {
+            return {values: [], error: `invalid extra period token '${token}' (positive integer ps required)`};
+        }
+        const v = parseInt(token);
+        if (v <= 0) return {values: [], error: `invalid extra period ${v} (must be > 0)`};
+        values.push(v);
+    }
+    return {values: values, error: null};
+}
+
+function deriveFrequencyPlanState() {
+    const dramType = getDramType();
+    const points = getFreqPoints(dramType);
+    const map = getFreqPointMap(dramType);
+    const sel = getCurrentFrequencySelection();
+    const errors = [];
+    const mainSel = getMainTckSelect();
+    const mainVal = sel.main;
+    if (mainVal === null) {
+        errors.push('Main tCK is empty');
+    } else if (!Object.prototype.hasOwnProperty.call(map, mainVal)) {
+        errors.push(`Main tCK=${mainVal} is not supported by the fixed list (${points.map(p => p.tck).join(', ')})`);
+    }
+    const activeDfs = [];
+    let seenZero = false;
+    let prev = mainVal;
+    sel.dfs.forEach((v, idx) => {
+        if (v === 0) { seenZero = true; return; }
+        if (seenZero) {
+            errors.push(`DFS slots must be contiguous from Level 0; got ${sel.dfs.join(', ')}`);
+        }
+        if (!Object.prototype.hasOwnProperty.call(map, v)) {
+            errors.push(`DFS Level ${idx}=${v} is not supported by the fixed list`);
+        }
+        if (prev !== null && v <= prev) {
+            errors.push(`Main/DFS tCK must be strictly increasing (main fastest, DFS slower): ${[mainVal].concat(sel.dfs).join(', ')}`);
+        }
+        activeDfs.push(v);
+        prev = v;
+    });
+    const activeTcks = [];
+    if (mainVal !== null && Object.prototype.hasOwnProperty.call(map, mainVal)) {
+        activeTcks.push(mainVal);
+    }
+    activeDfs.forEach(v => {
+        if (Object.prototype.hasOwnProperty.call(map, v) && activeTcks.indexOf(v) < 0) activeTcks.push(v);
+    });
+    const activePeriods = activeTcks.map(tck => map[tck].period);
+    const extra = parseExtraPeriods();
+    if (extra.error) errors.push(extra.error);
+    const maxPeriods = getMaxPeriods();
+    const totalPeriods = activePeriods.length + extra.values.length;
+    if (totalPeriods > maxPeriods) {
+        errors.push(`Too many Periods rows: ${totalPeriods} (max ${maxPeriods} for ${dramType.toUpperCase()})`);
+    }
+    const periods = activePeriods.concat(extra.values);
+    return {
+        main: mainVal,
+        dfs: sel.dfs,
+        activeTcks: activeTcks,
+        activePeriods: activePeriods,
+        extraPeriods: extra.values,
+        periods: periods,
+        errors: errors,
+    };
+}
+
+function selectionMatchesPreset() {
     const dramType = getDramType();
     const presets = FREQ_PRESETS[dramType] || FREQ_PRESETS.lpddr4;
     const level = getFreqLevel();
-    const t_ck_set = presets.tck[level] || presets.tck[0];
-    const period_preset = presets.periods[level] || presets.periods[0];
-    // Entry 0 is the boot/main frequency -> orbit dram_t_ck (Main tCK field).
-    const mainField = document.getElementById('dram-tck');
-    if (mainField) mainField.value = t_ck_set[0];
-    // Remaining slower points fill dfs_lvl_t_ck; unused slots stay zero/disabled.
-    const remaining = t_ck_set.slice(1);
-    for (let i = 0; i < 3; i++) {
-        const field = document.querySelector(`[name="dfs-lvl-t-ck-${i}"]`);
-        if (!field) continue;
-        const value = i < remaining.length ? remaining[i] : 0;
-        field.value = value;
-        field.disabled = (i >= remaining.length);
-        field.min = 0;
-        field.max = 5000;
+    const table = presets[level] || presets[0];
+    const sel = getCurrentFrequencySelection();
+    if (sel.main === null) return false;
+    const target = table.concat([0, 0, 0]).slice(0, 4);
+    const current = [sel.main].concat(sel.dfs);
+    for (let i = 0; i < 4; i++) {
+        if (current[i] !== target[i]) return false;
     }
-    // Selecting a Freq Level applies the whole frequency plan, including the
-    // Periods needed by the timing table to exactly match orbit main/DFS tCK.
-    renderPeriodsFromString(period_preset.join(' '));
+    const extra = parseExtraPeriods();
+    return extra.values.length === 0 && !extra.error;
+}
+
+function renderDerivedPeriods() {
+    const container = document.getElementById('periods-container');
+    const warningEl = document.getElementById('freqPlanWarning');
+    const summaryEl = document.getElementById('freqPlanSummary');
+    const badgeEl = document.getElementById('freqPlanModeBadge');
+    if (!container) return;
+    const state = deriveFrequencyPlanState();
+    container.innerHTML = '';
+    if (state.activePeriods.length > 0) {
+        state.periods.forEach((val, idx) => {
+            const div = document.createElement('div');
+            div.style.display = 'flex';
+            div.style.alignItems = 'center';
+            div.style.gap = '4px';
+            div.dataset.index = idx;
+            const role = idx < state.activePeriods.length
+                ? (idx === 0 ? 'Main' : 'DFS' + (idx - 1))
+                : 'Extra';
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.name = `periods-${idx}`;
+            input.value = String(val);
+            input.readOnly = true;
+            input.tabIndex = -1;
+            input.style.width = '90px';
+            input.style.fontFamily = 'var(--font-mono)';
+            input.style.background = 'var(--surface)';
+            input.title = role + ' period (auto-derived, ps)';
+            div.appendChild(input);
+            const unit = document.createElement('span');
+            unit.className = 'unit-label';
+            unit.style.cssText = 'position:static;transform:none;';
+            unit.textContent = 'ps';
+            div.appendChild(unit);
+            const tag = document.createElement('span');
+            tag.style.cssText = 'font-size:11px;color:var(--text-secondary);';
+            tag.textContent = role;
+            div.appendChild(tag);
+            container.appendChild(div);
+        });
+    }
+    if (warningEl) {
+        if (state.errors.length > 0) {
+            warningEl.textContent = 'Frequency plan error: ' + state.errors.join('; ');
+            warningEl.style.display = 'block';
+        } else {
+            warningEl.textContent = '';
+            warningEl.style.display = 'none';
+        }
+    }
+    if (summaryEl) {
+        if (state.errors.length > 0) {
+            summaryEl.textContent = 'Invalid selection — fix the marked dropdown/advanced values';
+        } else {
+            const dt = getDramType();
+            const map = getFreqPointMap(dt);
+            const mainPoint = state.main !== null ? map[state.main] : null;
+            const activeDfs = state.dfs.filter(v => v > 0);
+            const count = state.activeTcks.length;
+            summaryEl.textContent = `Main ${state.main} ps (${mainPoint ? mainPoint.rate : '?'} MT/s)` +
+                ` · DFS ${activeDfs.length ? activeDfs.join(', ') : 'none'}` +
+                ` · active=${count} / timingtable_size=${count}` +
+                ` · Periods ${state.periods.join(' ')}`;
+        }
+    }
+    if (badgeEl) {
+        if (state.errors.length > 0) {
+            badgeEl.textContent = 'Invalid selection';
+            badgeEl.style.background = 'var(--error-bg)';
+            badgeEl.style.color = 'var(--error)';
+        } else if (selectionMatchesPreset()) {
+            badgeEl.textContent = `Preset Level ${getFreqLevel()}`;
+            badgeEl.style.background = 'var(--primary-light)';
+            badgeEl.style.color = 'var(--primary)';
+        } else {
+            badgeEl.textContent = 'Custom (supported points)';
+            badgeEl.style.background = 'var(--warning-bg)';
+            badgeEl.style.color = 'var(--warning)';
+        }
+    }
+    return state;
+}
+
+function clearFreqLoadNotice() {
+    const el = document.getElementById('freqLoadNotice');
+    if (el) { el.style.display = 'none'; el.textContent = ''; }
+}
+
+function setFreqLoadNotice(msg, type) {
+    const el = document.getElementById('freqLoadNotice');
+    if (!el) return;
+    if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.className = 'status ' + (type || 'warning');
+    el.textContent = msg;
+    el.style.display = 'block';
+}
+
+function updateDfsLevelDefaults() {
+    // Apply a complete Freq Level preset (called on preset change, DRAM type
+    // switch, and initial page load).
+    const dramType = getDramType();
+    const presets = FREQ_PRESETS[dramType] || FREQ_PRESETS.lpddr4;
+    const level = getFreqLevel();
+    const tckSet = presets[level] || presets[0];
+    const dfs = tckSet.slice(1).concat([0, 0, 0]).slice(0, 3);
+    frequencyLoadNeedsReview = false;
+    clearFreqLoadNotice();
+    const extraInput = document.getElementById('extraPeriodsInput');
+    if (extraInput) extraInput.value = '';
+    applyFrequencySelection(tckSet[0], dfs, {preserveInvalid: false});
+    renderDerivedPeriods();
     updateFieldRanges();
     updateAllDualReadouts();
     updateFreqViz();
+}
+
+function updatePeriodsFromDefaults() {
+    updateDfsLevelDefaults();
+}
+
+function onMainTckChange() {
+    const sel = getCurrentFrequencySelection();
+    frequencyLoadNeedsReview = false;
+    applyFrequencySelection(sel.main, sel.dfs, {preserveInvalid: false});
+    clearFreqLoadNotice();
+    renderDerivedPeriods();
+    updateAllDualReadouts();
+    updateFreqViz();
+}
+
+function onDfsChange(idx) {
+    const sel = getCurrentFrequencySelection();
+    frequencyLoadNeedsReview = false;
+    applyFrequencySelection(sel.main, sel.dfs, {preserveInvalid: false});
+    clearFreqLoadNotice();
+    renderDerivedPeriods();
+    updateAllDualReadouts();
+    updateFreqViz();
+}
+
+function loadFrequencyPlanFromValues(mainVal, dfsVals, periodsStr) {
+    const dramType = getDramType();
+    const points = getFreqPoints(dramType);
+    const map = getFreqPointMap(dramType);
+    const mainNum = parseInt(mainVal);
+    const rawDfs = [0, 1, 2].map(i => {
+        const v = parseInt((dfsVals || [])[i] || 0);
+        return isNaN(v) ? 0 : v;
+    });
+    let valid = Object.prototype.hasOwnProperty.call(map, mainNum);
+    if (valid) {
+        let prev = mainNum;
+        let seenZero = false;
+        rawDfs.forEach(v => {
+            if (v === 0) { seenZero = true; return; }
+            if (seenZero || !Object.prototype.hasOwnProperty.call(map, v) || v <= prev) {
+                valid = false;
+            } else {
+                prev = v;
+            }
+        });
+    }
+    applyFrequencySelection(mainVal, rawDfs, {preserveInvalid: !valid});
+    const activePeriods = valid
+        ? [mainNum].concat(rawDfs.filter(v => v > 0)).map(v => map[v].period)
+        : [];
+    const loadedPeriods = String(periodsStr || '').trim().split(/\s+/)
+        .filter(Boolean).map(v => parseInt(v)).filter(v => !isNaN(v) && v > 0);
+    let extras = [];
+    let periodsMismatch = false;
+    if (valid && loadedPeriods.length > 0) {
+        const prefix = loadedPeriods.slice(0, activePeriods.length);
+        if (prefix.join(' ') === activePeriods.join(' ')) {
+            extras = loadedPeriods.slice(activePeriods.length);
+        } else {
+            periodsMismatch = true;
+        }
+    } else if (!valid && loadedPeriods.length > 0) {
+        periodsMismatch = true;
+    }
+    const extraInput = document.getElementById('extraPeriodsInput');
+    if (extraInput) extraInput.value = extras.join(' ');
+    frequencyLoadNeedsReview = (!valid || periodsMismatch);
+    renderDerivedPeriods();
+    updateAllDualReadouts();
+    updateFreqViz();
+
+    if (!valid) {
+        setFreqLoadNotice(
+            'Loaded frequency selection contains unsupported or invalid Main/DFS values. ' +
+            'Please re-select Main tCK / DFS Levels from the supported dropdown lists before generating.',
+            'error');
+    } else {
+        const extraInputNow = parseExtraPeriods();
+        const customPreset = !selectionMatchesPreset();
+        const msgs = [];
+        if (customPreset) {
+            msgs.push('Loaded custom frequency plan (does not match a built-in Freq Level preset); review Main/DFS selections.');
+        }
+        if (periodsMismatch) {
+            msgs.push('Loaded Periods do not match the auto-derived values for the selected Main/DFS; please re-select Main/DFS (or a Freq Level preset) to regenerate Periods.');
+        }
+        if (extras.length > 0) {
+            msgs.push('Loaded extra unused Period rows were preserved in Advanced / Debug Frequency Options.');
+        }
+        if (msgs.length > 0) {
+            setFreqLoadNotice(msgs.join(' '), periodsMismatch ? 'warning' : 'warning');
+        } else {
+            clearFreqLoadNotice();
+        }
+    }
 }
 
 // ============================================================
@@ -1778,11 +2216,6 @@ function updateFieldRanges() {
         odtField.max = isLp5 ? 10000 : 1249;
         if (!isLp5 && parseInt(odtField.value) > 1249) odtField.value = 1249;
     }
-
-    const dfsMin = 0; // unused DFS slots are 0; active slots are validated below
-    document.querySelectorAll('input[name^="dfs-lvl-t-ck-"]').forEach(el => {
-        el.min = dfsMin; el.max = 5000;
-    });
 
     document.querySelectorAll('input[name^="periods-"]').forEach(el => {
         el.min = periodMin; el.max = 5000;
@@ -1847,23 +2280,12 @@ function handleTimingUnitChange(e) {
 
     fieldsToConvert.forEach(name => {
         const field = document.querySelector(`[name="${name}"]`);
-        if (field) {
-            const unitLabel = field.parentElement.querySelector('.unit-label');
-            if (unitLabel && !unitLabel.hasAttribute('data-fixed-unit'))
-                unitLabel.textContent = isMHz ? 'MHz' : 'ps';
-            if (field.value) {
-                const val = parseFloat(field.value);
-                if (!isNaN(val) && val > 0) {
-                    field.value = isMHz ? psToMHz(val) : MHzToPs(val);
-                }
-            }
-        }
-    });
-
-    // Also convert dynamic period inputs
-    document.querySelectorAll('#periods-container input[name^="periods-"]').forEach(field => {
+        // Fixed dropdowns and auto-derived read-only Periods always stay in ps;
+        // only editable numeric threshold fields follow the ps/MHz toggle.
+        if (!field || field.tagName === 'SELECT' || field.readOnly) return;
         const unitLabel = field.parentElement.querySelector('.unit-label');
-        if (unitLabel) unitLabel.textContent = isMHz ? 'MHz' : 'ps';
+        if (unitLabel && !unitLabel.hasAttribute('data-fixed-unit'))
+            unitLabel.textContent = isMHz ? 'MHz' : 'ps';
         if (field.value) {
             const val = parseFloat(field.value);
             if (!isNaN(val) && val > 0) {
@@ -1880,6 +2302,7 @@ function updateDualReadout(fieldName) {
     const field = document.querySelector(`[name="${fieldName}"]`);
     const readout = document.getElementById(fieldName + '-readout');
     if (!field || !readout) return;
+    if (field.tagName === 'SELECT' || field.readOnly) { readout.textContent = ''; return; }
     const val = parseFloat(field.value);
     if (isNaN(val) || val <= 0) { readout.textContent = ''; return; }
     const isMHz = document.querySelector('input[name="timing-unit"]:checked')?.value === 'MHz';
@@ -2023,24 +2446,46 @@ function setupBlurValidation() {
 }
 
 // ============================================================
-// Dynamic Periods
+// Auto-derived Periods (read-only) + legacy helpers
 // ============================================================
-const defaultPeriods = ['471', '938', '1631', '2500'];
-
 function renderPeriods() {
-    const container = document.getElementById('periods-container');
-    container.innerHTML = '';
-    defaultPeriods.forEach((val, idx) => addPeriodInput(val, idx));
+    // Initial state is populated by updateDfsLevelDefaults(); this helper is
+    // retained for the page initialization flow.
+    if (getMainTckSelect()) renderDerivedPeriods();
     updateFreqViz();
 }
 
 function renderPeriodsFromString(periodsStr) {
-    const periods = periodsStr.split(' ').filter(v => v.trim());
-    const maxPeriods = getMaxPeriods();
-    const limited = periods.slice(0, maxPeriods);
+    // Compatibility helper: render an explicit period list as read-only
+    // values without touching the Main/DFS dropdown selections. Normal UI
+    // paths use renderDerivedPeriods().
+    const periods = String(periodsStr || '').trim().split(/\s+/).filter(v => v);
     const container = document.getElementById('periods-container');
+    if (!container) return;
     container.innerHTML = '';
-    limited.forEach((val, idx) => addPeriodInput(val, idx));
+    const maxPeriods = getMaxPeriods();
+    periods.slice(0, maxPeriods).forEach((val, idx) => {
+        const div = document.createElement('div');
+        div.style.display = 'flex';
+        div.style.alignItems = 'center';
+        div.style.gap = '4px';
+        div.dataset.index = idx;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.name = `periods-${idx}`;
+        input.value = String(val);
+        input.readOnly = true;
+        input.tabIndex = -1;
+        input.style.width = '90px';
+        input.style.fontFamily = 'var(--font-mono)';
+        div.appendChild(input);
+        const unit = document.createElement('span');
+        unit.className = 'unit-label';
+        unit.style.cssText = 'position:static;transform:none;';
+        unit.textContent = 'ps';
+        div.appendChild(unit);
+        container.appendChild(div);
+    });
     updateFreqViz();
 }
 
@@ -2048,53 +2493,8 @@ function getPeriodMin() {
     return getDramType() === 'lpddr5' ? 235 : 468;
 }
 
-function addPeriodInput(value, index) {
-    const container = document.getElementById('periods-container');
-    const pMin = getPeriodMin();
-    const div = document.createElement('div');
-    div.style.display = 'flex';
-    div.style.alignItems = 'center';
-    div.style.gap = '4px';
-    div.dataset.index = index;
-    div.innerHTML = `
-        <input type="number" name="periods-${index}" value="${value}" step="1" min="${pMin}" max="5000"
-               style="width:100px; font-family:var(--font-mono);"
-               onblur="validateFieldOnBlur(this)" oninput="updateFreqViz(); updateDualReadout('periods-${index}')">
-        <span class="unit-label" style="position:static; transform:none;">ps</span>
-        <span class="dual-readout" id="periods-${index}-readout" style="font-size:0.8em;"></span>
-        <button type="button" onclick="removePeriod(this)" style="padding:4px 8px; cursor:pointer; color:var(--error); background:none; border:1px solid var(--border); border-radius:var(--radius-sm);">&times;</button>
-        <span class="field-error-msg" style="display:none;"></span>
-    `;
-    container.appendChild(div);
-}
-
 function getMaxPeriods() {
     return getDramType() === 'lpddr5' ? 5 : 6;
-}
-
-function addPeriod() {
-    const container = document.getElementById('periods-container');
-    const count = container.querySelectorAll('div').length;
-    const maxPeriods = getMaxPeriods();
-    if (count >= maxPeriods) {
-        showStatus(`Maximum ${maxPeriods} periods for ${getDramType().toUpperCase()}`, 'warning');
-        return;
-    }
-    addPeriodInput('2500', count);
-    updateFreqViz();
-}
-
-function removePeriod(btn) {
-    const container = document.getElementById('periods-container');
-    if (container.querySelectorAll('div').length > 1) {
-        btn.parentElement.remove();
-        container.querySelectorAll('div').forEach((div, idx) => {
-            const input = div.querySelector('input');
-            input.name = `periods-${idx}`;
-            div.dataset.index = idx;
-        });
-        updateFreqViz();
-    }
 }
 
 function getPeriodsValues() {
@@ -2564,6 +2964,9 @@ async function submitReplaceTiming() {
 }
 
 function fillGuiFromAnalysis(data) {
+    let loadedMainTck = null;
+    let loadedDfs = null;
+    let loadedPeriods = '';
     if (data.basic) {
         setFieldValue('dram-type', data.basic.dram_type);
         // Apply DRAM type directly (skip confirmation)
@@ -2573,11 +2976,11 @@ function fillGuiFromAnalysis(data) {
         setFieldValue('dq-width', data.basic.dq_width);
         setFieldValue('speed-bin', data.basic.speed_bin);
         setFieldValue('min-dram-tck', data.basic.min_dram_tck);
-        setFieldValue('dram-tck', data.basic.dram_tck);
+        loadedMainTck = data.basic.dram_tck;
+        loadedPeriods = data.basic.periods || '';
         toggleDramOptions();
         updatePeriodsLabel();
         updateDensityOptions();
-        if (data.basic.periods) renderPeriodsFromString(data.basic.periods);
     }
     if (data.pipe) {
         setFieldValue('cpipe-depth', data.pipe.cpipe_depth);
@@ -2609,9 +3012,7 @@ function fillGuiFromAnalysis(data) {
         setCheckboxValue('orbit-dsm-en', data.orbit.dsm_en);
         setCheckboxValue('orbit-ca-odt', data.orbit.ca_odt);
         if (data.orbit.dfs_lvl_t_ck) {
-            setFieldValue('dfs-lvl-t-ck-0', data.orbit.dfs_lvl_t_ck[0]);
-            setFieldValue('dfs-lvl-t-ck-1', data.orbit.dfs_lvl_t_ck[1]);
-            setFieldValue('dfs-lvl-t-ck-2', data.orbit.dfs_lvl_t_ck[2]);
+            loadedDfs = data.orbit.dfs_lvl_t_ck;
         }
         setFieldValue('orbit-default-ch', data.orbit.omc_channel === 1 ? 1 : 0);
         setFieldValue('orbit-phy-odt', data.orbit.phy_odt);
@@ -2658,6 +3059,11 @@ function fillGuiFromAnalysis(data) {
         toggleDynamicPowerDown();
         toggleDynamicSelfRefresh();
         togglePhyLowPower();
+    }
+    if (loadedMainTck !== null && loadedMainTck !== undefined) {
+        loadFrequencyPlanFromValues(loadedMainTck, loadedDfs || [0, 0, 0], loadedPeriods);
+    } else {
+        updateDfsLevelDefaults();
     }
     updateFieldRanges();
     updateConfigSummary();
@@ -2869,6 +3275,7 @@ function validateTimingRanges() {
     for (const [fieldName, range] of Object.entries(FIELD_RANGES)) {
         const field = document.querySelector(`[name="${fieldName}"]`);
         if (!field || !field.value || field.offsetParent === null) continue;
+        if (field.tagName === 'SELECT' || field.readOnly) continue;
         let val = parseInt(field.value);
         if (isNaN(val)) continue;
         if (isMhz && val > 0 && (fieldName.includes('-upto') || fieldName.includes('-from') || fieldName === 'dram-tck' || fieldName === 'min-dram-tck')) {
@@ -2885,12 +3292,11 @@ function validateTimingRanges() {
 
     // --- DFS levels ---
     const dfsMin = isLp5 ? 938 : 468;
-    document.querySelectorAll('input[name^="dfs-lvl-t-ck-"]').forEach(field => {
+    document.querySelectorAll('select[name^="dfs-lvl-t-ck-"]').forEach(field => {
         if (field.disabled || !field.value || field.offsetParent === null) return;
-        let val = parseInt(field.value);
+        const val = parseInt(field.value);
         if (isNaN(val)) return;
         if (val === 0) { field.classList.remove('field-error'); return; } // unused slot
-        if (isMhz && val > 0) val = Math.round(1000000 / val);
         if (val < dfsMin || val > 5000) {
             errors.push(`${field.name}: ${val}ps (valid: ${dfsMin}-5000ps)`);
             field.classList.add('field-error');
@@ -2934,11 +3340,16 @@ function validateTimingRanges() {
     if (periodFields.length === 0) {
         errors.push('At least one period is required');
     }
+    if (periodFields.length > getMaxPeriods()) {
+        errors.push(`At least one period is required and max ${getMaxPeriods()} periods allowed for ${dramType.toUpperCase()}`);
+    }
     periodFields.forEach(field => {
         if (!field.value || field.offsetParent === null) return;
         let val = parseInt(field.value);
         if (isNaN(val)) return;
-        if (isMhz && val > 0) val = Math.round(1000000 / val);
+        // Periods are auto-derived read-only ps values; never apply the
+        // ps/MHz threshold-unit conversion to them.
+        if (isMhz && val > 0 && !field.readOnly) val = Math.round(1000000 / val);
 
         if (isLp5) {
             const bounds = lp5PeriodBounds(val);
@@ -3019,17 +3430,15 @@ function validateTimingRanges() {
     // (in the first 4 rows searched by orbit_init), ordered/unique, and
     // supported by SCP's table-only PLL lookup + ddr_t_ck_rate_map.
     (function validateFrequencyPlan() {
-        const toPs = function(raw) {
-            let v = parseInt(raw);
-            if (isNaN(v)) return null;
-            if (isMhz && v > 0) v = Math.round(1000000 / v);
-            return v;
-        };
+        if (frequencyLoadNeedsReview) {
+            errors.push('Loaded frequency plan contains unsupported/invalid values or Periods mismatch; ' +
+                        'please re-select Main tCK / DFS Levels from the supported lists (or a Freq Level preset) before generating');
+        }
         const entrySpecs = [];
         periodFields.forEach(field => {
-            if (!field.value || field.offsetParent === null) return;
-            const val = toPs(field.value);
-            if (val === null || val <= 0) return;
+            if (!field.value) return;
+            const val = parseInt(field.value);
+            if (isNaN(val) || val <= 0) return;
             let ratio = 2;
             let tck = val;
             if (isLp5) {
@@ -3046,7 +3455,9 @@ function validateTimingRanges() {
         }
 
         const minField = document.querySelector('[name="min-dram-tck"]');
-        const minPeriod = minField ? toPs(minField.value) : null;
+        let minPeriod = minField && minField.value ? parseInt(minField.value) : null;
+        if (minPeriod !== null && isNaN(minPeriod)) minPeriod = null;
+        if (minPeriod !== null && isMhz && minPeriod > 0) minPeriod = Math.round(1000000 / minPeriod);
         if (minPeriod !== null) {
             entrySpecs.forEach(e => {
                 if (e.input < minPeriod) {
@@ -3055,33 +3466,34 @@ function validateTimingRanges() {
             });
         }
 
-        const mainField = document.querySelector('[name="dram-tck"]');
-        const mainTck = mainField ? toPs(mainField.value) : null;
-        if (mainTck === null || mainTck <= 0) {
-            errors.push('Main tCK (dram-tck) must be a positive value');
+        const mainSel = getMainTckSelect();
+        const mainTck = mainSel && mainSel.value !== '' ? parseInt(mainSel.value) : null;
+        if (mainTck === null || isNaN(mainTck) || mainTck <= 0) {
+            errors.push('Main tCK (dram-tck) must be selected from the supported list');
         }
 
         const dfsVals = [];
         for (let i = 0; i < 3; i++) {
-            const f = document.querySelector(`[name="dfs-lvl-t-ck-${i}"]`);
+            const f = getDfsTckSelect(i);
             if (!f || f.disabled || !f.value) { dfsVals.push(0); continue; }
-            const v = toPs(f.value);
-            dfsVals.push(v === null ? 0 : v);
+            const v = parseInt(f.value);
+            dfsVals.push(isNaN(v) ? null : v);
+            if (v !== null && isNaN(v)) {
+                errors.push(`DFS Level ${i} is not a valid fixed frequency option`);
+            }
         }
-        let activeCount = 0;
         let seenZero = false;
         dfsVals.forEach((v, i) => {
-            if (v === 0) {
+            if (!v) {
                 seenZero = true;
             } else {
                 if (seenZero) {
                     errors.push(`DFS slots must be contiguous from Level 0; got ${dfsVals.join(', ')}`);
                 }
-                activeCount++;
             }
         });
         const activeDfs = dfsVals.filter(v => v > 0);
-        const activePoints = mainTck ? [mainTck].concat(activeDfs) : activeDfs.slice();
+        const activePoints = (mainTck && !isNaN(mainTck) ? [mainTck] : []).concat(activeDfs);
         if (new Set(activePoints).size !== activePoints.length) {
             errors.push('Main/DFS tCK values must be unique: ' + activePoints.join(', '));
         }
@@ -3092,21 +3504,19 @@ function validateTimingRanges() {
             }
         }
 
-        const LP5_SUPPORTED = [1256, 1332, 1428, 1456, 1672, 2224, 2512, 5000];
-        const LP4_SUPPORTED = [471, 938, 1631, 2500];
-        const LP5_PLL_PAIRS = {'1256': [4], '1332': [4], '1428': [4], '1456': [4], '1672': [4], '2224': [4], '2512': [4], '5000': [2, 4]};
-        const LP4_PLL_PAIRS = {'471': [2], '938': [2], '1631': [2], '2500': [2]};
-        const supported = isLp5 ? LP5_SUPPORTED : LP4_SUPPORTED;
-        const pllPairs = isLp5 ? LP5_PLL_PAIRS : LP4_PLL_PAIRS;
+        const points = getFreqPoints(dramType);
+        const supported = points.map(p => p.tck);
+        const pllPairs = {};
+        points.forEach(p => { pllPairs[String(p.tck)] = [p.ratio]; });
         const checkActive = (label, val) => {
-            if (val === null) return;
+            if (val === null || isNaN(val)) return;
             if (entryTcks.indexOf(val) < 0) {
                 errors.push(`${label}=${val} is not present in converted timing entries [${entryTcks.join(', ')}]`);
             } else if (searchable.indexOf(val) < 0) {
                 errors.push(`${label}=${val} is outside timing entries 0..3 searched by orbit_init`);
             }
             if (supported.indexOf(val) < 0) {
-                errors.push(`${label}=${val} is not a supported PLL/rate-map t_ck (${supported.join(', ')})`);
+                errors.push(`${label}=${val} is not in the fixed supported PLL/rate-map list (${supported.join(', ')})`);
                 return;
             }
             const spec = entrySpecs.find(e => e.tck === val);
@@ -3114,7 +3524,7 @@ function validateTimingRanges() {
                 errors.push(`${label}=${val} uses WCK ratio ${spec.ratio}, not in SCP PLL table for this t_ck`);
             }
         };
-        if (mainTck !== null && mainTck > 0) checkActive('dram_t_ck', mainTck);
+        if (mainTck !== null && !isNaN(mainTck) && mainTck > 0) checkActive('dram_t_ck', mainTck);
         activeDfs.forEach((v, idx) => checkActive(`DFS Level ${idx}`, v));
     })();
 
@@ -3176,17 +3586,16 @@ async function generate() {
             'wck-pst1-upto', 'wck-pst2-upto', 'rdqs-pst1-upto', 'rdqs-pst2-upto'
         ];
         fieldsToConvert.forEach(name => {
+            const field = document.querySelector(`[name="${name}"]`);
+            // Fixed dropdowns and auto-derived Periods are always ps.
+            if (!field || field.tagName === 'SELECT' || field.readOnly) return;
             if (params[name]) {
                 const mhz = parseFloat(params[name]);
                 if (!isNaN(mhz) && mhz > 0) params[name] = String(Math.round(1000000 / mhz));
             }
         });
-        // Convert period values
-        const periodValues = getPeriodsValues();
-        params['periods'] = periodValues.map(v => {
-            const mhz = parseFloat(v);
-            return (!isNaN(mhz) && mhz > 0) ? String(Math.round(1000000 / mhz)) : v;
-        }).join(' ');
+        // Auto-derived periods are always sent in ps (no MHz conversion).
+        params['periods'] = getPeriodsValues().join(' ');
     }
 
     // Disable form during generation (Phase 4)
@@ -3271,7 +3680,15 @@ async function loadJson() {
 }
 
 function applyLoadedParams(params) {
+    const freqKeys = {
+        'dram-tck': true,
+        'dfs-lvl-t-ck-0': true,
+        'dfs-lvl-t-ck-1': true,
+        'dfs-lvl-t-ck-2': true,
+        'periods': true,
+    };
     for (let key in params) {
+        if (freqKeys[key]) continue;
         const field = document.querySelector(`[name="${key}"]`);
         if (field) {
             if (field.type === 'checkbox') {
@@ -3286,7 +3703,6 @@ function applyLoadedParams(params) {
         document.getElementById('dram-type-select').value = params['dram-type'];
         previousDramType = params['dram-type'];
     }
-    if (params.periods) renderPeriodsFromString(params.periods);
     toggleDramOptions();
     setFreqRatios();
     updateDensityOptions();
@@ -3301,6 +3717,15 @@ function applyLoadedParams(params) {
     togglePhyLowPower();
     toggleDynamicPowerDown();
     toggleDynamicSelfRefresh();
+    if (params['dram-tck'] !== undefined && params['dram-tck'] !== null && params['dram-tck'] !== '') {
+        const loadedDfs = [0, 1, 2].map(i => {
+            const v = params['dfs-lvl-t-ck-' + i];
+            return v === undefined || v === null || v === '' ? 0 : v;
+        });
+        loadFrequencyPlanFromValues(params['dram-tck'], loadedDfs, params.periods || '');
+    } else {
+        updateDfsLevelDefaults();
+    }
     updateFieldRanges();
     updateConfigSummary();
     updateAllDualReadouts();

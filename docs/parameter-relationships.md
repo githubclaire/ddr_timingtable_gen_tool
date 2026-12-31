@@ -216,7 +216,13 @@ else:
   `timingtable_size` 联动。`Freq Level` 预设决定 `dram_t_ck`、DFS 默认值和
   有效点数；GUI 修改 `Freq Level` 时会同时应用整套 Frequency Plan：
   `Main tCK (dram-tck)`、`DFS Levels` 和 `Periods` preset 一起更新。
-  之后用户可以再手工定制（主频或 DFS 或 Periods），但生成/校验会强制检查一致性。
+- **GUI 固定点下拉（2026-12-31）**：`Main tCK` 与 `DFS Levels 0..2` 改为只列出
+  当前 DRAM 支持频点的 `<select>`（DFS 只允许 0 或严格慢于 Main/前一个 DFS 的支持点，
+  选 0 自动清零/禁用后续槽）；`Periods` 由 Main+DFS 自动派生只读显示，不再手工填写；
+  手工改变选择后状态标记为 `Custom (supported points)`。`min-dram-tck`、
+  `wck-1to4-upto` 与额外未使用 Period 调试行保留在折叠的
+  **Advanced / Debug Frequency Options**。加载旧 JSON/二进制含不支持值或 Periods
+  与派生不一致时会保留原值并警告，要求重新选择后才能生成（不静默改写）。
 - **GUI 的 `Main tCK (dram-tck)`** 现在真正对应 orbit `dram_t_ck`：GUI 通过
   JSON override 的 `dram_t_ck`（以及 Python 路径的 `--dram-tck`）写入结构体；
   `--dram-tck` 与 `Freq Level` 预设主频不同时必须走 `--orbit-config-use-python`
@@ -307,7 +313,7 @@ else:
 | GUI 参数 | CLI / JSON | 影响 | 约束 |
 |---|---|---|---|
 | Main tCK (`dram-tck`) | CLI `--dram-tck` / JSON `dram_t_ck` | orbit `dram_t_ck` | 与 Freq Level 预设主频联动；自定义必须为支持 PLL/rate-map 点且与 Periods 精确匹配、比所有 DFS 快 |
-| Periods (tCK/tWCK) | 位置参数 `periods` | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
+| Periods (tCK/tWCK) | 位置参数 `periods`（GUI 自动派生只读；Advanced 可加调试用额外行） | 逐条生成 timing entry；数量决定 timing table 行数 | LP4 最大 6 条，LP5 最大 5 条（0x800 区域 / entry 大小）；有效主频/DFS 必须在前 4 行精确出现；每个 period >= `min-dram-tck` |
 | DFS Levels 0..2 | JSON `dfs_lvl_t_ck[]` | orbit `dfs_lvl_t_ck[0..2]`、`timingtable_size` | 必须从 Level 0 连续、严格慢于主频、严格递增且每个值存在于 timing table 的 `t_ck` 中；仅支持 SCP PLL/rate-map 点；未使用槽位为 0；主频+有效 DFS <=4 |
 
 #### Periods 与 Feature 阈值的关系（逐 period 判定）

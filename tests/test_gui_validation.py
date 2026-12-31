@@ -234,19 +234,44 @@ class TestGuiHtmlValidation(unittest.TestCase):
                                   f'{field} missing max attribute')
                     break
 
-    # Bug 3: DFS level fields have min/max
+    # Bug 3: fixed supported frequency selection uses constrained dropdowns
     def test_dfs_level_min_max(self):
         for i in range(3):
             name = f'dfs-lvl-t-ck-{i}'
-            for line in self.html.split('\n'):
-                if f'name="{name}"' in line:
-                    self.assertIn('min="300"', line, f'{name} min should be 300')
-                    self.assertIn('max="5000"', line, f'{name} max should be 5000')
-                    break
+            self.assertIn(f'<select name="{name}"', self.html,
+                          f'{name} should be a constrained dropdown')
+        self.assertIn('<select name="dram-tck"', self.html)
+        self.assertIn('SUPPORTED_FREQ_POINTS', self.html)
 
     # Bug 4: getMaxPeriods function exists
     def test_max_periods_function(self):
         self.assertIn('getMaxPeriods', self.html)
+
+    def test_frequency_plan_dropdowns_and_advanced_entry(self):
+        """Fixed frequency list: Main/DFS dropdowns, derived Periods, advanced entry."""
+        self.assertIn('id="dram-tck"', self.html)
+        self.assertIn('function onMainTckChange', self.html)
+        self.assertIn('function onDfsChange', self.html)
+        self.assertIn('function renderDerivedPeriods', self.html)
+        self.assertIn('function loadFrequencyPlanFromValues', self.html)
+        self.assertIn('frequencyLoadNeedsReview', self.html)
+        self.assertIn('freqPlanModeBadge', self.html)
+        self.assertIn('freqPlanWarning', self.html)
+        self.assertIn('freqLoadNotice', self.html)
+        self.assertIn('Advanced / Debug Frequency Options', self.html)
+        self.assertIn('id="extraPeriodsInput"', self.html)
+        self.assertIn('min-dram-tck', self.html)
+        self.assertIn('wck-1to4-upto', self.html)
+        # Normal Periods edit/add buttons are removed; Periods are derived/read-only.
+        self.assertNotIn('+ Add Period', self.html)
+        self.assertNotIn('onclick="addPeriod()"', self.html)
+        # Supported points shown in the single JS table.
+        for tck in ('1256', '1332', '1428', '1456', '1672', '2224', '2512', '5000',
+                    '471', '938', '1631', '2500'):
+            self.assertIn(tck, self.html)
+        # Advance/debug controls live in a collapsed card by default.
+        self.assertIn('id="advanced-freq-body"', self.html)
+        self.assertIn('class="card-body collapsed" id="advanced-freq-body"', self.html)
 
     # Bug 5/8: validateTimingRanges includes all required fields
     def test_validation_includes_rpste_wpste(self):

@@ -89,28 +89,35 @@
 3. **DFS 必须严格慢于 Main 且严格递增**：`Main < DFS0 < DFS1 < DFS2`（均为内部 tCK）。
 4. 主频和所有有效 DFS 必须**互不相同**。
 5. DFS 槽位必须从 **Level 0 开始连续**：例如 `[1672, 2512, 0]` 合法；`[0, 2512, 5000]` 或 `[1672, 0, 5000]` 非法（中间不能有空槽）。
-6. 未使用的 DFS 槽位必须填 **0**；GUI 中预设点数不足时会自动禁用多余槽位。
-7. `timingtable_size` 自动 = 1 + 有效 DFS 非零数量，不需要也不能单独填写；把某 DFS 改为 0 即减少一个有效档位。
+6. 未使用的 DFS 槽位必须为 **0**；GUI 中在下拉框选择 `0 — unused` 后，后续 DFS 槽会自动清零并禁用。
+7. `timingtable_size` 自动 = 1 + 有效 DFS 非零数量，不需要也不能单独填写；把某 DFS 选为 0 即减少有效档位。
 
-> GUI 中要启用多少个 DFS 输入槽由所选 `Freq Level` 决定：
-> - 需要 3 个 DFS 槽：选 Level 0/1/2（三个槽可编辑）；
-> - 需要 2 个 DFS 槽：选 Level 3（前两个槽可编辑）；
-> - 需要 1 个 DFS 槽：选 Level 4（第一个槽可编辑）；
-> - 要只有主频：选 Level 4 后把 DFS0 设为 0（并同步调整 Periods）。
-> 如需把有效点数从预设的 4 个改成更少，直接把末尾 DFS 改为 0 并同步 Periods 即可；如需要比当前预设更多的槽位，先改选具有更多 DFS 槽的预设（会重置预设值），再做自定义修改。
+> **GUI 固定选项交互（2026-12-31 更新）**：
+> - `Main tCK` 和 `DFS Levels 0..2` 都是**受约束下拉框**，只列出当前 DRAM 支持的固定频点；
+>   DFS 下拉会根据当前 Main / 前一个 DFS 自动过滤，只允许选择 `0 — unused` 或比前一个点更慢的
+>   支持频点，从 UI 上避免填出不支持频率、重复、乱序或中间空洞。
+> - `Periods` 不再是可编辑输入框：由 Main + 有效 DFS 自动派生并以只读方式显示；每个 DFS 槽
+>   只有在前一个槽非 0 时才可继续选择（选 0 会停止后续 DFS）。
+> - 选择 `Freq Level` 预设仍会一次性套用整套 Main / DFS / Periods；手工修改任一频率下拉框后，
+>   界面标记切换为 **Custom (supported points)**。
+> - 高级/调试入口保留在折叠的 **Advanced / Debug Frequency Options** 卡片中：包含
+>   `min-dram-tck`、`wck-1to4-upto` 以及“额外未使用 Period 行（debug only）”输入；普通客户保持默认/留空。
+> - 加载旧 JSON/二进制时：如果包含不支持的 Main/DFS 值，会保留原值并以警告标出，要求客户从
+>   支持下拉列表重新选择后才允许生成；如果 Periods 与当前选择自动派生结果不一致，也会提示
+>   并要求重新选择，不会静默改写；合法的自定义支持组合会标明 Custom。
 
 ### 4.2 Periods ↔ 内部 tCK 换算与精确匹配
 
-1. **LPDDR4**：`Periods` 输入就是内部 tCK：`内部 tCK = period`。
-2. **LPDDR5**：`Periods` 输入是 tWCK，按 `wck-1to4-upto` 换算：
+1. **LPDDR4**：`Periods`（LP4 下即内部 tCK）：`内部 tCK = period`。
+2. **LPDDR5**：`Periods`（tWCK）按 `wck-1to4-upto` 换算为内部 tCK：
    - 当 `period <= wck-1to4-upto`：ratio = 4，`内部 tCK = period × 4`；
    - 当 `period > wck-1to4-upto`：ratio = 2，`内部 tCK = period × 2`。
    - 当前默认 `wck-1to4-upto = 630`，因此 LP5 预设：314→1256、333→1332、357→1428、364→1456、418→1672、556→2224、628→2512；2500→5000。
    - **注意**：如果把 `wck-1to4-upto` 改小（例如 625），628 会按 ×2 变成 1256，不再匹配 2512，工具会拒绝；修改频率时请同时确认该阈值。
 3. Main 和每个有效 DFS 必须**精确等于** `Periods` 换算后的某一条内部 tCK（整数完全相等，不支持近似/容差匹配）。
 4. 这些活动点必须出现在 **前 4 条 timing entry** 中：固件 `orbit_init()/orbit_dfs()` 只搜索 `timing_params[0..3]`；如果活动点在后面的 entry 里，固件会返回 `ORBIT_ERR_NO_DRAM_FREQUENCY`。
-5. `Periods` 存储上限：LP4 最多 6 条、LP5 最多 5 条；但超出前 4 条且未被 Main/DFS 引用的条目不会参与启动/切频查找。建议直接只保留 Main + 有效 DFS，最清晰、最不易出错。
-6. `Periods` 换算出的内部 tCK **不能重复**（例如 LP5 中 314 和 628 在阈值 625 下都会得到 1256，属于重复，会被拒绝）。
+5. `Periods` 存储上限：LP4 最多 6 条、LP5 最多 5 条；但超出前 4 条且未被 Main/DFS 引用的条目不会参与启动/切频查找。GUI 默认只生成 Main + 有效 DFS 对应的 Periods；额外未使用行只在 Advanced / Debug 卡片中输入（debug only，追加在活动点之后，仍需满足 memcfg/去重/`min-dram-tck` 等校验）。
+6. `Periods` 换算出的内部 tCK **不能重复**（例如 LP5 中 314 和 628 在阈值 625 下都会得到 1256，属于重复，会被拒绝）。GUI 自动派生时已避免重复；手工 JSON/CLI 或 Advanced 额外行仍需满足。
 7. 每个 `Periods` 必须满足 `period >= min-dram-tck`（单位与 Periods 相同：LP5 为 tWCK，LP4 为 tCK）。GUI 修改 `Speed Bin` 时会按 `round(2,000,000 / speed_bin)` 自动更新 `min-dram-tck`（例如 LP5 6400→313ps，LP4 4266→469ps）。该字段是最大工作频率约束，不会单独改变 Main/DFS。
 8. memcfg 范围约束仍然生效：
    - LP4：`Periods` 468..5000 ps；
@@ -128,8 +135,8 @@
 
 ### 4.4 单位与显示
 
-- `Main tCK` 和 `DFS Levels` 始终显示为内部 tCK（ps）；LP5 即使 Periods 显示 tWCK，Main/DFS 仍填内部 tCK。
-- 界面可切换到 MHz 显示单位；切换后输入值会换算回 ps 计算，四舍五入可能引入 1ps 偏差。**建议修改频率时保持 ps 单位**，避免因 MHz 取整造成精确匹配失败。
+- `Main tCK` 和 `DFS Levels` 下拉选项固定为内部 tCK（ps），并在标签中附带 MT/s 与（LP5）对应 tWCK 方便核对；LP5 即使 Periods 显示 tWCK，Main/DFS 仍是内部 tCK。
+- `Periods` 自动派生结果固定以 ps 显示；界面的 ps/MHz 单位切换只作用于可编辑的 numeric timing 阈值输入（以及 Advanced 中的 `wck-1to4-upto`/`min-dram-tck`），不会改变 Main/DFS 下拉和自动 Periods。**修改频率时建议保持 ps 单位**，避免 MHz 取整影响 Advanced 中的阈值。
 
 ---
 
@@ -137,16 +144,24 @@
 
 1. 打开工具页面（客户固定网址：`https://githubclaire.github.io/ddr_timingtable_gen_tool/`，或本地服务 `http://127.0.0.1:5010/`）。
 2. 在页面顶部选择正确 DRAM 类型：**LPDDR4 或 LPDDR5**（必须与目标固件一致）。
-3. 先在 **Freq Level** 选择最接近需求的预设（选择后 Main / DFS / Periods 会自动整套更新）。
-4. 如需自定义，再手工修改：
-   - `Main tCK`：内部 tCK（ps）；
-   - `DFS Levels 0..2`：内部 tCK（ps）；不用某档填 `0`；
-   - `Periods`：LP5 填 tWCK（ps）；LP4 填内部 tCK（ps）；
-   - 如有需要检查 `wck-1to4-upto`（LP5，默认 630）与 `min-dram-tck`。
-5. 点击 **Generate Binary**。校验通过后下载 `ddr_timing_table.bin`（4 KiB）；失败时页面会列出具体原因，按提示修正后重试。
-6. 如需替换到 SoC FIP/FWU_FIP/FWPK 或 GPU 完整 flash 镜像，使用 **Replace Timing in Firmware...** 上传输入固件和新生成的 timing table，下载替换后的镜像。（替换不会修改固件中的 PLL/rate-map 支持列表。）
+3. 在 **Memory Topology → Freq Level** 选择最接近的预设（选择后会一次性套用 Main / DFS / Periods）。
+4. 如需自定义，只操作受约束下拉框：
+   - **Main tCK**：从支持列表中选择主频（内部 tCK ps）；
+   - **DFS Levels 0..2**：下拉只列出 `0 — unused` 和比前一个频点更慢的支持频点；
+     不用某档选 `0`，后续槽位会自动清零并禁用；
+   - **Periods**：无需填写，随 Main/DFS 自动派生并以只读方式显示（LP5 显示 tWCK，LP4 显示内部 tCK）；
+   - 界面顶部会显示 `Preset Level N` 或 `Custom (supported points)`；如果选择/高级阈值组合不合法，
+     Frequency Plan 卡片内会显示 `Frequency plan error`，Generate 前校验会拒绝。
+5. **Advanced / Debug Frequency Options（默认折叠）**：
+   - `min-dram-tck`：最大工作频率约束（默认由 Speed Bin 自动计算，一般保持默认）；
+   - `wck-1to4-upto`（LP5）：默认 630；修改后可能使选定频点与派生 Periods 的换算不再匹配，工具会拒绝，除非恢复匹配阈值；
+   - **Extra unused Period rows**：仅调试用，追加未使用 timing 行（ps，空格/逗号分隔）；普通客户留空；
+     仍受 memcfg、去重、`min-dram-tck` 和最大行数（LP4 6 / LP5 5）约束。
+6. 点击 **Generate Binary**。校验通过后下载 `ddr_timing_table.bin`（4 KiB）；失败时页面会列出具体原因，按提示修正后重试。
+7. 如需替换到 SoC FIP/FWU_FIP/FWPK 或 GPU 完整 flash 镜像，使用 **Replace Timing in Firmware...** 上传输入固件和新生成的 timing table，下载替换后的镜像。（替换不会修改固件中的 PLL/rate-map 支持列表。）
+8. 如加载旧 JSON/二进制：若其中含不支持/非法 Main/DFS 或 Periods 与派生不一致，会显示警告并要求重新从支持下拉列表选择；修复前 Generate 会被拒绝，不会静默改写客户文件中的选择。
 
-> 重要：修改 `Freq Level` 会覆盖当前所有自定义 Main/DFS/Periods；请先选好预设，再做手工微调。
+> 重要：修改 `Freq Level` 会覆盖当前所有自定义 Main/DFS/Periods；请先选好预设，再做下拉微调。
 
 ---
 
@@ -168,6 +183,7 @@ DFS      = 1672, 2512, 5000
 Periods  = 364, 418, 628, 2500   # 364×4 = 1456；其余保持匹配
 ```
 
+GUI 操作：`Main tCK` 下拉选 `1456`（DFS 保持 1672/2512/5000），Periods 自动显示 `364 418 628 2500`。
 校验结果：通过；内部点 `[1456, 1672, 2512, 5000]`，全部在支持列表内，`timingtable_size=4`。
 
 ### 示例 B：LPDDR5 使用支持列表中的额外 DFS 1428 / 2224
@@ -179,6 +195,7 @@ Periods  = 314, 357, 556, 628
 # 314×4=1256, 357×4=1428, 556×4=2224, 628×4=2512
 ```
 
+GUI 操作：`Main tCK=1256`，`DFS0=1428`、`DFS1=2224`、`DFS2=2512`；Periods 自动显示 `314 357 556 628`，状态为 Custom。
 校验结果：通过；1428（5600）和 2224（3600）虽非内置预设，但在固件 PLL 表与 rate map 中，可合法作为自定义档位。
 
 ### 示例 C：LPDDR4 将主频改为 938（2133 档）并保留 2 个 DFS
@@ -189,6 +206,7 @@ DFS      = 1631, 2500, 0
 Periods  = 938, 1631, 2500
 ```
 
+GUI 操作：LPDDR4 下选 `Main tCK=938`、`DFS0=1631`、`DFS1=2500`、`DFS2=0`；Periods 自动显示 `938 1631 2500`。
 校验结果：通过；`timingtable_size=3`（Main + 2 DFS），第 3 个 DFS 槽为 0。
 
 ### 示例 D：减少有效档位（LP5 只保留主频和 1 个 DFS）
@@ -199,6 +217,7 @@ DFS      = 1672, 0, 0
 Periods  = 314, 418
 ```
 
+GUI 操作：`Main tCK=1256`、`DFS0=1672`、`DFS1=0`（DFS2 自动清零禁用）；Periods 自动显示 `314 418`。
 校验结果：通过；`timingtable_size=2`。
 
 ---
@@ -207,9 +226,9 @@ Periods  = 314, 418
 
 | 修改方式 | 示例（LP5） | 结果/原因 |
 |---|---|---|
-| 只改 Main 不改 Periods | Main=1456，Periods=`314 418 628 2500` | 1456 不在换算后的 timing entries 中 |
-| 只改 DFS 不改 Periods | DFS=1332,1672,2512；Periods 仍为 `314 418 628 2500` | 1332 不在 timing entries 中 |
-| 填了不支持频率 | Main 或 DFS=1500 | 不在 SCP PLL/rate map 支持列表 |
+| 手工 JSON/CLI 只改 Main 不改 Periods | Main=1456，Periods=`314 418 628 2500` | 1456 不在换算后的 timing entries 中（GUI 下拉会自动派生 Periods，不会出现此问题） |
+| 手工 JSON/CLI 只改 DFS 不改 Periods | DFS=1332,1672,2512；Periods 仍为 `314 418 628 2500` | 1332 不在 timing entries 中（GUI 自动派生） |
+| 填了不支持频率 | Main 或 DFS=1500 | 不在 SCP PLL/rate map 支持列表；GUI 下拉不提供该选项，加载旧文件时会警告并要求重选 |
 | DFS 比 Main 快或乱序 | Main=1672，DFS=1456,2512,5000 | 必须严格递增（Main 必须最快） |
 | DFS 出现重复或与 Main 重复 | Main=1256，DFS=1256,2512,5000 | 主频/DFS 必须唯一 |
 | DFS 中间为 0 后面非 0 | DFS=0,2512,5000 | DFS 槽位必须从 Level 0 连续 |
@@ -219,6 +238,7 @@ Periods  = 314, 418
 | 内部 tCK 重复 | LP5 阈值 625 下 Periods 同时含 314 和 628（均→1256） | duplicate internal t_ck |
 | 活动点排在第 5 条及以后 | 主频/DFS 只在旧 Periods 的第 5 条出现 | `orbit_init` 只搜索前 4 条 |
 | 选择 Freq Level 后期望保留自定义值 | 先改自定义再改 Freq Level | Freq Level 会重置 Main/DFS/Periods 预设 |
+| 加载旧 JSON/二进制含不支持/非法组合 | Main=1500 或 Periods 与派生不一致 | 显示警告并强制重新选择，修复前禁止 Generate |
 
 ---
 
@@ -228,8 +248,9 @@ Periods  = 314, 418
 
 | 报错关键字 | 含义 | 处理 |
 |---|---|---|
-| `dram_t_ck=... is not present in converted timing entries` | Main 不在 Periods 换算出的内部 tCK 中 | 修改 Periods（LP5 记得按 WCK ratio 换算）或在 Periods 中加入对应 tWCK |
-| `dfs_lvl_t_ck[...]=... is not present ...` | 某 DFS 不在 Periods 中 | 同步修改 Periods 或 DFS 值 |
+| `Loaded frequency plan contains unsupported/invalid` / `please re-select` | 加载的旧值含不支持/非法 Main/DFS，或 Periods 不匹配派生结果 | 从支持下拉列表重新选择 Main/DFS 或 Freq Level 预设 |
+| `dram_t_ck=... is not present in converted timing entries` | Main 不在 Periods 换算出的内部 tCK 中（CLI/JSON/Advanced 阈值不匹配时） | GUI 重新选择 Main/DFS 让 Periods 自动派生；或恢复匹配的 `wck-1to4-upto` |
+| `dfs_lvl_t_ck[...]=... is not present ...` | 某 DFS 不在 Periods 中 | GUI 重新选择 DFS；CLI/JSON 需同步 Periods |
 | `is not in SCP ddr_t_ck_rate_map` / `is not in SCP PLL lookup table` | 频率不在固件支持列表 | 改用第 2 节支持的频点；不要只改表 |
 | `must be strictly increasing` | Main/DFS 顺序错误 | 主频必须最小，DFS 依次增大（更慢） |
 | `must be unique` | 主频/DFS 重复 | 去掉重复值并调整有效点数 |
