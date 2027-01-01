@@ -1,0 +1,29 @@
+{
+  "files": [
+    "compare_bin.py",
+    "config_loader.py",
+    "container_header.py",
+    "ddr_config_init.py",
+    "ddr_image_tool.py",
+    "docs_render.py",
+    "dram_config.py",
+    "firmware_image.py",
+    "freq_plan.py",
+    "gen_timing_params",
+    "gui.py",
+    "jedec_limits.py",
+    "lpddr4_config.py",
+    "lpddr5_config.py",
+    "orbit_config.py",
+    "orbit_config_template.json",
+    "orbit_defines.py",
+    "orbit_field_registry.py",
+    "orbit_tables.py",
+    "phy_config.py",
+    "sphy_v9r8_config.py",
+    "timing.py",
+    "timing_report.py",
+    "web_browser_api.py"
+  ],
+  "pyodide_version": "0.26.4"
+}

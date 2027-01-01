@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>固件类型识别与 Timing Table 替换说明 - DDR Timing Table Generator</title>
+<style>
+:root {
+  --bg: #eef3fa;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #5b6474;
+  --primary: #1d4ed8;
+  --primary-dark: #0f3d6e;
+  --accent: #0f766e;
+  --border: #dbe4f0;
+  --code-bg: #eef2ff;
+  --code-text: #9d174d;
+  --pre-bg: #0f172a;
+  --pre-text: #e2e8f0;
+  --table-head: #163a6b;
+  --table-zebra: #f6f9ff;
+  --quote-bg: #eff6ff;
+  --quote-border: #3b82f6;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: linear-gradient(180deg, #e8f0fb 0, var(--bg) 280px);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+               "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.82;
+}
+a { color: var(--primary); text-decoration: none; }
+a:hover { color: #be123c; text-decoration: underline; }
+.doc-hero {
+  background: linear-gradient(120deg, #0f2f57 0%, #155e9c 55%, #0f766e 100%);
+  color: #fff;
+  padding: 30px 20px 34px;
+  box-shadow: 0 4px 18px rgba(15, 47, 87, 0.18);
+}
+.doc-hero-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.doc-hero .eyebrow {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #bfdbfe;
+}
+.doc-hero h1 {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: 30px;
+  line-height: 1.3;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.18);
+}
+.doc-hero .subtitle {
+  margin: 0;
+  color: #dbeafe;
+  font-size: 15px;
+}
+.doc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 20px;
+  font-size: 14px;
+}
+.doc-nav a {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.14);
+  border: 1px solid rgba(255,255,255,0.35);
+  color: #fff;
+}
+.doc-nav a:hover { background: rgba(255,255,255,0.26); text-decoration: none; }
+.doc-nav a.active { background: #fff; color: var(--primary-dark); font-weight: 600; }
+.doc-layout {
+  max-width: 1180px;
+  margin: 28px auto 48px;
+  padding: 0 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.doc-layout.has-toc { grid-template-columns: 250px minmax(0, 1fr); }
+.doc-toc {
+  position: sticky;
+  top: 18px;
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 14px;
+  font-size: 14px;
+  box-shadow: 0 2px 10px rgba(15, 47, 87, 0.06);
+}
+.doc-toc h2 {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  color: var(--primary-dark);
+}
+.doc-toc ul { list-style: none; margin: 0; padding: 0; }
+.doc-toc li { margin: 0; }
+.doc-toc li a {
+  display: block;
+  padding: 5px 8px;
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  color: #334155;
+  line-height: 1.45;
+}
+.doc-toc li a:hover { background: #eff6ff; color: var(--primary); text-decoration: none; }
+.doc-toc li.toc-h3 a { padding-left: 20px; font-size: 13px; color: var(--muted); }
+.doc-content {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 38px 42px 40px;
+  box-shadow: 0 6px 24px rgba(15, 47, 87, 0.08);
+  min-width: 0;
+}
+.doc-content > :first-child { margin-top: 0; }
+.doc-content h1 {
+  display: none;
+}
+.doc-content h2 {
+  margin: 34px 0 14px;
+  padding: 6px 0 6px 13px;
+  border-left: 5px solid var(--primary);
+  background: linear-gradient(90deg, #eff6ff, #ffffff);
+  color: var(--primary-dark);
+  font-size: 23px;
+  line-height: 1.4;
+  font-weight: 700;
+  border-radius: 0 6px 6px 0;
+}
+.doc-content h3 {
+  margin: 26px 0 10px;
+  color: var(--accent);
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+}
+.doc-content h4 {
+  margin: 20px 0 8px;
+  color: #334155;
+  font-size: 17px;
+}
+.doc-content p { margin: 12px 0; }
+.doc-content strong { color: #0f172a; font-weight: 700; }
+.doc-content em { color: #7c2d12; }
+.doc-content ul, .doc-content ol { margin: 10px 0 14px; padding-left: 26px; }
+.doc-content li { margin: 6px 0; }
+.doc-content li > ul, .doc-content li > ol { margin: 6px 0 4px; }
+.doc-content code {
+  background: var(--code-bg);
+  color: var(--code-text);
+  border: 1px solid #dbe3ff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.89em;
+  overflow-wrap: anywhere;
+}
+.doc-content pre {
+  margin: 14px 0 18px;
+  padding: 16px 18px;
+  background: var(--pre-bg);
+  color: var(--pre-text);
+  border-radius: 9px;
+  overflow-x: auto;
+  line-height: 1.6;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.doc-content pre code {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  font-size: 13.5px;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.doc-content blockquote {
+  margin: 14px 0 18px;
+  padding: 10px 16px;
+  background: var(--quote-bg);
+  border-left: 4px solid var(--quote-border);
+  border-radius: 0 8px 8px 0;
+  color: #334155;
+}
+.doc-content blockquote p { margin: 7px 0; }
+.doc-content blockquote ul, .doc-content blockquote ol { margin: 6px 0; }
+.doc-content hr {
+  border: 0;
+  height: 1px;
+  margin: 28px 0;
+  background: linear-gradient(90deg, var(--border), transparent);
+}
+.doc-content .table-wrap {
+  margin: 14px 0 20px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.doc-content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.doc-content thead th {
+  background: var(--table-head);
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 12px;
+  white-space: nowrap;
+  border-bottom: 2px solid #0f2f57;
+}
+.doc-content tbody td {
+  padding: 10px 12px;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+}
+.doc-content tbody tr:nth-child(even) { background: var(--table-zebra); }
+.doc-content tbody tr:hover { background: #eef6ff; }
+.doc-content td code { white-space: normal; }
+.doc-footer {
+  max-width: 1180px;
+  margin: 0 auto 36px;
+  padding: 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 900px) {
+  .doc-layout.has-toc { grid-template-columns: minmax(0, 1fr); }
+  .doc-toc { position: static; max-height: none; }
+  .doc-content { padding: 26px 20px 28px; }
+  .doc-hero h1 { font-size: 24px; }
+  .doc-content h2 { font-size: 21px; }
+  .doc-content h3 { font-size: 18px; }
+}
+@media print {
+  body { background: #fff; }
+  .doc-hero { background: #fff; color: #000; box-shadow: none; padding: 0 0 12px; }
+  .doc-hero h1 { color: #000; text-shadow: none; }
+  .doc-hero .eyebrow, .doc-hero .subtitle { color: #333; }
+  .doc-nav, .doc-toc { display: none; }
+  .doc-layout, .doc-layout.has-toc { display: block; margin: 0; padding: 0; }
+  .doc-content { border: 0; box-shadow: none; padding: 0; }
+  .doc-content .table-wrap { overflow: visible; }
+}
+</style>
+</head>
+<body>
+<header class="doc-hero"><div class="doc-hero-inner"><p class="eyebrow">DDR Timing Table Generator · Customer Documentation</p><h1>固件类型识别与 Timing Table 替换说明</h1><p class="subtitle">SoC FIP / FWU_FIP / FWPK 与 GPU mode 完整 flash</p><nav class="doc-nav"><a href="./customer-frequency-plan-guide.html">客户频率修改参考</a><a class="active" href="./firmware-timing-replace-guide.html">固件类型识别与 Timing Table 替换说明</a><a href="./training-odt-constraints.html">Training / ODT / MR 约束与字段定义</a><a href="../index.html">&larr; 返回工具 / Back to Tool</a></nav></div></header>
+<div class="doc-layout has-toc"><aside class="doc-toc"><h2>目录</h2><ul><li><a href="#sec-2">1. 核心原则</a></li><li><a href="#sec-3">2. 自动识别顺序</a></li><li><a href="#sec-4">3. SoC 固件：FIP / FWU_FIP</a></li><li class="toc-h3"><a href="#sec-5">3.1 识别与分类</a></li><li class="toc-h3"><a href="#sec-6">3.2 scp-timing 内部载荷</a></li><li class="toc-h3"><a href="#sec-7">3.3 安全警告</a></li><li><a href="#sec-8">4. 独立 FWPK 容器</a></li><li><a href="#sec-9">5. GPU mode 完整 Flash</a></li><li class="toc-h3"><a href="#sec-10">5.1 已知布局</a></li><li class="toc-h3"><a href="#sec-11">5.2 内容探测条件</a></li><li class="toc-h3"><a href="#sec-12">5.3 Runtime parser 标记</a></li><li class="toc-h3"><a href="#sec-13">5.4 探测失败时会发生什么</a></li><li><a href="#sec-14">6. 新 timing table 的来源</a></li><li><a href="#sec-15">7. 替换安全校验</a></li><li><a href="#sec-16">8. 报告字段说明</a></li><li><a href="#sec-17">9. 使用方式</a></li><li class="toc-h3"><a href="#sec-18">9.1 Web GUI</a></li><li class="toc-h3"><a href="#sec-19">9.2 CLI</a></li><li><a href="#sec-20">10. 常见错误与排查</a></li><li><a href="#sec-21">11. 边界与注意事项</a></li></ul></aside><main class="doc-content"><h1 id="sec-1">固件类型识别与 Timing Table 替换说明（SoC / GPU）</h1>
+<blockquote><p>适用工具：<code>DDR Timing Table Generator</code> Web GUI（本地服务 / GitHub Pages 静态页面）、<code>ddr_image_tool.py</code> CLI、<code>/api/*</code> 上传接口。</p>
+<p>基准版本：2026-12-31。实现位于 <code>firmware_image.py</code>（<code>load_timing_source()</code> / <code>_probe_gpu_flash()</code> / <code>replace_timing_in_bytes()</code>）。</p></blockquote>
+<h2 id="sec-2">1. 核心原则</h2>
+<p>替换工具<strong>不依赖文件名、扩展名或用户手工选择 SoC/GPU</strong>，而是按文件内容结构和 magic 自动识别输入类型：</p>
+<ol><li>读取上传/指定的完整固件镜像字节；</li><li>按固定顺序识别：FIP/FWU_FIP → 独立 FWPK → GPU mode 完整 flash → raw timing table；</li><li>提取目标 timing table，定位其在镜像中的绝对偏移和槽位大小；</li><li>选择新 timing table（可从新表/容器中自动提取），要求槽位大小完全一致；</li><li>做兼容性校验后只改写目标槽位，并对输出做逐字节保持校验和重新解析验证。</li></ol>
+<blockquote><p>文件名只用于输出默认命名（例如 <code>&lt;input&gt;.new.bin</code>），不会参与类型判断。把 SoC FIP 改名为 <code>.gpu.bin</code> 或反过来不会改变识别结果。</p></blockquote>
+<h2 id="sec-3">2. 自动识别顺序</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:right">顺序</th><th style="text-align:left">判断条件</th><th style="text-align:left">识别为</th><th style="text-align:left">说明</th></tr></thead><tbody><tr><td style="text-align:right">0</td><td style="text-align:left">文件为空</td><td style="text-align:left">拒绝</td><td style="text-align:left"><code>input image is empty</code></td></tr><tr><td style="text-align:right">1</td><td style="text-align:left">开头 4 字节为 ASCII <code>DDRT</code></td><td style="text-align:left">拒绝</td><td style="text-align:left">版本化 DDRT 容器暂不支持</td></tr><tr><td style="text-align:right">2</td><td style="text-align:left">开头 4 字节小端 = <code>0xAA640001</code></td><td style="text-align:left"><strong>SoC FIP / FWU_FIP</strong></td><td style="text-align:left">TF-A FIP TOC header magic</td></tr><tr><td style="text-align:right">3</td><td style="text-align:left">开头 4 字节 = <code>0x4657504B</code>（文件字节为 <code>KPWF</code>）</td><td style="text-align:left"><strong>独立 FWPK 容器</strong></td><td style="text-align:left"><code>pack_configs_tool.py</code> 生成的多表容器</td></tr><tr><td style="text-align:right">4</td><td style="text-align:left">非以上格式，且满足 GPU 布局探测</td><td style="text-align:left"><strong>GPU mode 完整 flash</strong></td><td style="text-align:left">尝试 <code>0x7000</code> / <code>0x12000</code> 两个 4 KiB 槽位</td></tr><tr><td style="text-align:right">5</td><td style="text-align:left">以上都不匹配，长度 ≥ 32 字节</td><td style="text-align:left"><strong>raw timing table</strong></td><td style="text-align:left">仅可解析/分析，不能作为替换输入</td></tr></tbody></table></div>
+<h2 id="sec-4">3. SoC 固件：FIP / FWU_FIP</h2>
+<h3 id="sec-5">3.1 识别与分类</h3>
+<ul><li>开头 magic 为 <code>0xAA640001</code> 时按 TF-A FIP TOC 解析；</li><li>TOC 中查找原始 16 字节 UUID：</li></ul>
+<pre><code class="language-text">UUID_MEM_TIMING_BINARY = 33 9a bc 9c d9 b4 4a c3 a7 05 23 d7 1d 5f 29 ce
+                         (报告显示名 scp-timing)</code></pre>
+<ul><li>必须<strong>恰好存在 1 个</strong> <code>scp-timing</code> 条目：<ul><li>缺失：<code>FIP image has no scp-timing entry</code></li><li>多个：<code>FIP image has N scp-timing entries ... expected exactly 1</code></li></ul></li><li>校验 TOC 边界、条目重叠、null-UUID 终止项等；畸形 TOC 直接拒绝。</li><li>根据 FIP 中是否包含 FWU 专属 UUID 分类：<ul><li><code>trusted-fwu-cert</code></li><li><code>scp-bl2u</code></li><li><code>bl2u</code></li><li><code>ns-bl2u</code></li></ul>
+<p>包含任一 FWU 条目 → <code>container_kind = fwu_fip</code>；否则 <code>fip</code>。</p></li></ul>
+<h3 id="sec-6">3.2 <code>scp-timing</code> 内部载荷</h3>
+<p><code>scp-timing</code> payload 可能是：</p>
+<ul><li><strong>内嵌 FWPK 容器</strong>：payload 开头 4 字节匹配 FWPK magic；<ul><li>解析 FWPK 表目录，按 <code>--table</code> / <code>table</code> 参数（<code>lpddr4</code>、<code>lpddr5</code> 或完整表名）或默认表选择；</li><li><code>timing_payload_kind = fwpk</code>，<code>selected_table</code> 记录选中的表名；</li><li>目标偏移 = <code>scp-timing</code> 条目绝对偏移 + FWPK 选中表相对偏移。</li></ul></li><li><strong>raw 4 KiB timing table</strong>：常见于 <code>fwu_fip.bin</code> 或旧格式；<ul><li><code>timing_payload_kind = raw</code>，<code>selected_table = null</code>；</li><li>目标偏移 = <code>scp-timing</code> 条目绝对偏移。</li></ul></li></ul>
+<h3 id="sec-7">3.3 安全警告</h3>
+<ul><li>FIP 含证书条目（<code>trusted-fwu-cert</code>、<code>trusted-boot-fw-cert</code>、<code>scp-fw-content-cert</code> 等）时：<ul><li>给出 warning：直接替换 timing 不会更新签名/证书；</li><li>安全启动镜像必须走重新签名流程；</li><li>工具不会修改任何证书字节。</li></ul></li><li><code>fwu_fip</code>：提示 FWU/updater 阶段的 timing 表与正常 <code>fip.bin</code> 是分开的，直接修改可能影响 FWU 签名检查（仅提示，不阻止诊断用途）。</li></ul>
+<h2 id="sec-8">4. 独立 FWPK 容器</h2>
+<ul><li>开头匹配 <code>FWPK_MAGIC = 0x4657504B</code>；</li><li>解析 FWPK header + TOC，校验表数量、名称、边界、偏移重叠、默认表存在性；</li><li>通过 <code>--table</code> / <code>table</code> 或 <code>dram_type</code> 选择目标表；未指定时使用默认表；</li><li><code>container_kind = fwpk_container</code>，目标偏移/大小来自所选表的 TOC 条目；</li><li>支持在浏览器/CLI 中作为输入固件或新 timing table 来源（新来源会自动提取选中表）。</li></ul>
+<h2 id="sec-9">5. GPU mode 完整 Flash</h2>
+<h3 id="sec-10">5.1 已知布局</h3>
+<p>按 <code>build/gpu.mk</code> 生成的完整 GPU flash 镜像支持两种布局：</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">布局</th><th style="text-align:left">报告 <code>gpu.layout</code></th><th style="text-align:right">4 KiB timing 槽位偏移</th><th style="text-align:left">典型文件</th></tr></thead><tbody><tr><td style="text-align:left">常规 ROM + timing + signed RAM</td><td style="text-align:left"><code>gpu_ramfw</code></td><td style="text-align:right"><code>0x7000</code></td><td style="text-align:left"><code>gpu_flash_*.bin</code></td></tr><tr><td style="text-align:left">onestage</td><td style="text-align:left"><code>gpu_onestage</code></td><td style="text-align:right"><code>0x12000</code></td><td style="text-align:left"><code>gpu_onestage_*.bin</code></td></tr></tbody></table></div>
+<p>槽位大小固定 <code>GPU_TIMING_TABLE_SIZE = 0x1000</code>（4096 字节）。</p>
+<h3 id="sec-11">5.2 内容探测条件</h3>
+<p><code>_probe_gpu_flash()</code> 按 <code>gpu_ramfw</code> → <code>gpu_onestage</code> 顺序尝试，只有同时满足以下条件才判定为 GPU flash：</p>
+<ol><li>文件长度 ≥ <code>offset + 0x1000</code>；</li><li>该 4 KiB 块非全 0；</li><li>调用 <code>gui.analyze_timing_data()</code> 能成功解析；</li><li>解析结果 <code>orbit_available = true</code>；</li><li>至少存在一条有效 timing entry。</li></ol>
+<p>满足后报告：</p>
+<pre><code class="language-json">{
+  &quot;container_kind&quot;: &quot;gpu_flash&quot;,
+  &quot;timing_payload_kind&quot;: &quot;gpu_timing_table&quot;,
+  &quot;timing_payload_offset&quot;: 28672,
+  &quot;timing_payload_size&quot;: 4096,
+  &quot;gpu&quot;: {
+    &quot;layout&quot;: &quot;gpu_ramfw&quot;,
+    &quot;timing_offset&quot;: 28672,
+    &quot;timing_size&quot;: 4096,
+    &quot;has_runtime_parser&quot;: true,
+    &quot;dram_type&quot;: &quot;lpddr5&quot;,
+    &quot;two_channel&quot;: true
+  }
+}</code></pre>
+<h3 id="sec-12">5.3 Runtime parser 标记</h3>
+<p>工具会检查整份镜像中是否同时包含：</p>
+<pre><code class="language-text">[DDR_RT] table accepted
+[DMC] invalid DDR timing table, halting GPU boot</code></pre>
+<ul><li>两者都存在：<code>has_runtime_parser = true</code>；</li><li>缺少时仍允许替换（诊断/旧固件兼容），但产生 warning： <code>GPU flash image does not contain runtime DDR parser markers ... replacing its timing table cannot enable runtime capacity/OMC selection on legacy GPU firmware</code>。</li></ul>
+<h3 id="sec-13">5.4 探测失败时会发生什么</h3>
+<p>如果 GPU 镜像的 timing 槽损坏、全零、无法解析出 orbit/timing entry，GPU 探测失败，流程会继续落到“raw timing table”分支（把整份文件当作 raw 表读取）：</p>
+<ul><li>作为 <code>Replace Timing...</code> 的<strong>输入固件</strong>时会以 <code>replacement input must be a FIP/FWU_FIP, FWPK or GPU flash image, not a raw timing table</code> 拒绝替换，不会盲目写入错误位置；</li><li>由于整份固件不是有效的 4 KiB raw timing table，解析/生成流程也会失败或拒绝；</li><li>请先修复 GPU 镜像的 timing 槽（<code>0x7000</code> / <code>0x12000</code>）或换用完整可解析的 GPU flash 镜像，不要把损坏镜像当作 raw timing table 强行处理。</li></ul>
+<blockquote><p>识别顺序固定；把损坏 FIP 改名不会绕过 FIP 解析错误（有 FIP magic 时会严格按 FIP 报错，不回退到 GPU/raw）。</p></blockquote>
+<h2 id="sec-14">6. 新 timing table 的来源</h2>
+<p><code>Replace Timing...</code> 的“新 timing table”可以是：</p>
+<ul><li>生成器输出的 raw 4 KiB <code>ddr_timing_table.bin</code>；</li><li>FWPK 容器（自动提取选中表）；</li><li>FIP/FWU_FIP/GPU flash（自动提取其中 timing 表，再与目标槽位大小比较）。</li></ul>
+<p>选表规则：</p>
+<ul><li>若输入固件选中了具体表名（如 FIP 内嵌 FWPK 的 <code>timing_table_lpddr5</code>），新来源也尝试按该表名/DRAM 类型提取；</li><li>替换前要求 <code>len(new_timing_table) == target_slot_size</code>，否则拒绝。</li></ul>
+<h2 id="sec-15">7. 替换安全校验</h2>
+<p><code>replace_timing_in_bytes()</code> 执行以下检查和保护：</p>
+<ol><li>输入必须是 FIP/FWU_FIP/FWPK/GPU flash；<strong>raw timing table 不能作为替换输入</strong>（只能作为新表来源）。</li><li>新表大小必须与目标槽位完全一致（GPU 固定 4096 字节）。</li><li>兼容性校验（<code>validate_timing_compatibility</code>）：<ul><li>DRAM 类型（LPDDR4/LPDDR5）必须一致；</li><li>channel（1ch/2ch）必须一致；</li><li>OMC channel、runtime capacity/region/chip geometry 等拓扑字段校验；</li><li>字段变化记录到 <code>compatibility.changes</code>；</li><li>可接受的变化给出 warning（需上板验证），不兼容变化默认拒绝；</li><li><code>allow_incompatible</code> 仅用于诊断，开启后不兼容项降级为 warning（仍会记录）。</li></ul></li><li>目标槽位越界检查、旧表内容一致性检查；</li><li>写入输出副本（不修改输入，默认拒绝同路径原地覆盖）；</li><li>逐字节对比输入/输出，要求目标槽位之外 <strong>0 字节变化</strong>；</li><li>重新解析输出镜像，确认目标表等于新表、大小不变；</li><li>新表与旧表完全相同时默认视为 no-op 不生成输出（<code>force</code> 可强制生成）。</li></ol>
+<h2 id="sec-16">8. 报告字段说明</h2>
+<p>Web 替换弹窗、<code>/api/replace-upload</code>、CLI <code>replace --json</code> 返回的报告主要字段：</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">字段</th><th style="text-align:left">含义</th></tr></thead><tbody><tr><td style="text-align:left"><code>success</code></td><td style="text-align:left">是否成功</td></tr><tr><td style="text-align:left"><code>input.container_kind</code></td><td style="text-align:left"><code>fip</code> / <code>fwu_fip</code> / <code>fwpk_container</code> / <code>gpu_flash</code></td></tr><tr><td style="text-align:left"><code>input.timing_payload_kind</code></td><td style="text-align:left"><code>fwpk</code> / <code>raw</code> / <code>gpu_timing_table</code></td></tr><tr><td style="text-align:left"><code>input.timing_entry_offset/size</code></td><td style="text-align:left">外层 timing 载荷位置/大小</td></tr><tr><td style="text-align:left"><code>input.gpu.layout</code></td><td style="text-align:left">GPU 布局：<code>gpu_ramfw</code> / <code>gpu_onestage</code></td></tr><tr><td style="text-align:left"><code>input.gpu.timing_offset</code></td><td style="text-align:left">GPU timing 槽绝对偏移（<code>0x7000</code> / <code>0x12000</code>）</td></tr><tr><td style="text-align:left"><code>input.gpu.has_runtime_parser</code></td><td style="text-align:left">是否包含 GPU runtime DDR parser 标记</td></tr><tr><td style="text-align:left"><code>input.gpu.dram_type/two_channel</code></td><td style="text-align:left">GPU timing 表解析出的 DRAM 类型/通道</td></tr><tr><td style="text-align:left"><code>target.table_name</code></td><td style="text-align:left">FWPK 选中表名（GPU/raw 为 <code>gpu_timing_table</code> / <code>null</code>）</td></tr><tr><td style="text-align:left"><code>target.absolute_offset/size</code></td><td style="text-align:left">实际写入的绝对偏移与槽位大小</td></tr><tr><td style="text-align:left"><code>target.old_md5/new_md5</code></td><td style="text-align:left">旧/新 timing 表 MD5</td></tr><tr><td style="text-align:left"><code>compatibility</code></td><td style="text-align:left">兼容性结果、changes、errors、warnings</td></tr><tr><td style="text-align:left"><code>warnings</code></td><td style="text-align:left">证书/FWU/legacy GPU/兼容性变化等警告</td></tr><tr><td style="text-align:left"><code>output.file_size/md5/changed_bytes</code></td><td style="text-align:left">输出镜像大小、MD5、实际变化字节数</td></tr><tr><td style="text-align:left"><code>output.changed_ranges</code></td><td style="text-align:left">变化区间（应全部位于目标槽位内）</td></tr><tr><td style="text-align:left"><code>output.verified_unchanged_outside_target</code></td><td style="text-align:left">目标范围之外零变化校验结果</td></tr><tr><td style="text-align:left"><code>output.noop</code></td><td style="text-align:left">新旧表是否完全相同</td></tr><tr><td style="text-align:left"><code>written</code></td><td style="text-align:left">是否生成输出文件（Web/CLI）</td></tr><tr><td style="text-align:left"><code>output_name/output_b64/output_md5/output_size</code></td><td style="text-align:left">Web/API 输出下载字段</td></tr></tbody></table></div>
+<p>Web 界面识别结果展示在状态/报告文本中；FIP/FWPK 显示 <code>container</code>、<code>gpu_layout</code>（如有）及 changed 字节数/警告。</p>
+<h2 id="sec-17">9. 使用方式</h2>
+<h3 id="sec-18">9.1 Web GUI</h3>
+<ol><li>点击 <code>Replace Timing in Firmware...</code>；</li><li>选择固件镜像（<code>FIP</code> / <code>FWU_FIP</code> / <code>FWPK</code> / GPU 完整 flash 均可，无需选择 SoC/GPU）；</li><li>选择新的 timing table（推荐由本工具生成并通过频率校验的 4 KiB 表）；</li><li>目标表选 <code>Auto / default</code> 或 <code>lpddr4</code> / <code>lpddr5</code>（仅用于 FWPK 多表选择）；</li><li>点击 <code>Replace Timing</code>，页面显示报告并自动下载结果；不会覆写原文件。</li></ol>
+<h3 id="sec-19">9.2 CLI</h3>
+<pre><code class="language-bash"># 查看识别结果与解析内容
+python3 ddr_image_tool.py parse input.bin
+python3 ddr_image_tool.py parse input.bin --json
+
+# 提取 timing table
+python3 ddr_image_tool.py extract input.bin -o timing.bin --table lpddr5
+
+# 替换并生成新镜像（输出路径不能与输入相同）
+python3 ddr_image_tool.py replace --input input.bin --timing timing.bin \
+    --output output.bin --report-json replace_report.json --json</code></pre>
+<h2 id="sec-20">10. 常见错误与排查</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">错误/现象</th><th style="text-align:left">原因</th><th style="text-align:left">处理</th></tr></thead><tbody><tr><td style="text-align:left"><code>DDRT container is not supported yet</code></td><td style="text-align:left">输入是版本化 DDRT 容器</td><td style="text-align:left">使用 FIP/FWU_FIP/FWPK/GPU flash 或 raw timing table</td></tr><tr><td style="text-align:left"><code>not a FIP image: magic ...</code></td><td style="text-align:left">FIP magic 不对但被当 FIP</td><td style="text-align:left">检查是否选错文件或镜像损坏</td></tr><tr><td style="text-align:left"><code>FIP image has no scp-timing entry</code></td><td style="text-align:left">FIP 不含 <code>UUID_MEM_TIMING_BINARY</code></td><td style="text-align:left">确认是含 scp-timing 的 SoC FIP/FWU_FIP</td></tr><tr><td style="text-align:left"><code>FIP image has N scp-timing entries ... expected exactly 1</code></td><td style="text-align:left">TOC 中有多个 timing 条目</td><td style="text-align:left">检查 FIP 打包流程/表合并</td></tr><tr><td style="text-align:left"><code>FIP TOC ... out of bounds</code> / <code>overlaps</code></td><td style="text-align:left">FIP TOC 畸形/截断</td><td style="text-align:left">重新生成或获取完整镜像</td></tr><tr><td style="text-align:left"><code>replacement input must be a FIP/FWU_FIP, FWPK or GPU flash image, not a raw timing table</code></td><td style="text-align:left">输入被识别为 raw 或 GPU 槽探测失败</td><td style="text-align:left">确认是完整固件镜像；GPU 检查 timing 槽 <code>0x7000</code>/<code>0x12000</code> 是否完整可解析</td></tr><tr><td style="text-align:left"><code>new timing table size X does not match target slot size Y</code></td><td style="text-align:left">新表不是目标槽位大小（GPU 必须 4096）</td><td style="text-align:left">重新生成正确 4 KiB timing table</td></tr><tr><td style="text-align:left"><code>replacement rejected: ...</code> + <code>report.errors</code></td><td style="text-align:left">DRAM 类型/channel/OMC/容量等不兼容</td><td style="text-align:left">修正 timing table；不要用不兼容表刷机</td></tr><tr><td style="text-align:left"><code>warning: FIP contains certificate entries ...</code></td><td style="text-align:left">安全启动镜像含签名/证书</td><td style="text-align:left">替换后必须按签名流程重新签名</td></tr><tr><td style="text-align:left"><code>warning: FWU_FIP timing entry ...</code></td><td style="text-align:left">修改的是 FWU/updater 阶段表</td><td style="text-align:left">确认目标阶段，避免只改错表</td></tr><tr><td style="text-align:left"><code>GPU flash image does not contain runtime DDR parser markers ...</code></td><td style="text-align:left">旧版 GPU 固件无 runtime parser</td><td style="text-align:left">仅作兼容替换；要启用 runtime 容量/OMC 需换用含 parser 的新固件</td></tr><tr><td style="text-align:left"><code>output file already exists</code>（CLI）</td><td style="text-align:left">输出已存在未加 <code>--force</code></td><td style="text-align:left">换输出路径或显式 <code>--force</code></td></tr></tbody></table></div>
+<h2 id="sec-21">11. 边界与注意事项</h2>
+<ul><li>本工具只替换 timing table 的 4 KiB 槽位/对应 FWPK 表条目，<strong>不会</strong>：<ul><li>更新 FIP/FWU 签名或证书；</li><li>修改固件中的 <code>pll_lookup_table</code>、<code>ddr_t_ck_rate_map</code>、<code>SwInfo</code> 频率枚举映射（见 <code>customer-frequency-plan-guide.md</code> 第 10 节）；</li><li>改变容量/通道等编译期固件属性（runtime capacity/OMC 支持的前提是目标固件本身包含 runtime parser 和对应布局能力）。</li></ul></li><li>替换工具的兼容性检查主要覆盖 DRAM 类型/channel/runtime 拓扑与容量字段，并把 MR ODT Codes 字段变化作为 allowed customer change 写进报告 <code>changes/warnings</code>（不阻断但需板级验证）；<strong>不替代完整的频率计划语义校验</strong>，也不会校验/告警 training、<code>phy_odt</code>、<code>otd_ck/cs/ca</code>、<code>ca_odt</code> 等所有字段变化。旧固件不认识 ODT 覆盖尾部字段时会忽略它们。请使用本工具生成且已通过频率/范围校验的 timing table（见 <code>customer-frequency-plan-guide.md</code> 和 <code>training-odt-constraints.md</code>）。</li><li>修改后建议按实板验证流程检查启动日志、<code>SwInfo</code>、内存压力/稳定性；低容量/特殊拓扑遵循对应固件发布说明。</li></ul></main></div>
+<footer class="doc-footer">DDR Timing Table Generator · rendered from docs/firmware-timing-replace-guide.md</footer>
+</body>
+</html>

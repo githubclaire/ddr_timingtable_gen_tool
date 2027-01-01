@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>客户频率修改参考 - DDR Timing Table Generator</title>
+<style>
+:root {
+  --bg: #eef3fa;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #5b6474;
+  --primary: #1d4ed8;
+  --primary-dark: #0f3d6e;
+  --accent: #0f766e;
+  --border: #dbe4f0;
+  --code-bg: #eef2ff;
+  --code-text: #9d174d;
+  --pre-bg: #0f172a;
+  --pre-text: #e2e8f0;
+  --table-head: #163a6b;
+  --table-zebra: #f6f9ff;
+  --quote-bg: #eff6ff;
+  --quote-border: #3b82f6;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: linear-gradient(180deg, #e8f0fb 0, var(--bg) 280px);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+               "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.82;
+}
+a { color: var(--primary); text-decoration: none; }
+a:hover { color: #be123c; text-decoration: underline; }
+.doc-hero {
+  background: linear-gradient(120deg, #0f2f57 0%, #155e9c 55%, #0f766e 100%);
+  color: #fff;
+  padding: 30px 20px 34px;
+  box-shadow: 0 4px 18px rgba(15, 47, 87, 0.18);
+}
+.doc-hero-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.doc-hero .eyebrow {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #bfdbfe;
+}
+.doc-hero h1 {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: 30px;
+  line-height: 1.3;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.18);
+}
+.doc-hero .subtitle {
+  margin: 0;
+  color: #dbeafe;
+  font-size: 15px;
+}
+.doc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 20px;
+  font-size: 14px;
+}
+.doc-nav a {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.14);
+  border: 1px solid rgba(255,255,255,0.35);
+  color: #fff;
+}
+.doc-nav a:hover { background: rgba(255,255,255,0.26); text-decoration: none; }
+.doc-nav a.active { background: #fff; color: var(--primary-dark); font-weight: 600; }
+.doc-layout {
+  max-width: 1180px;
+  margin: 28px auto 48px;
+  padding: 0 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.doc-layout.has-toc { grid-template-columns: 250px minmax(0, 1fr); }
+.doc-toc {
+  position: sticky;
+  top: 18px;
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 14px;
+  font-size: 14px;
+  box-shadow: 0 2px 10px rgba(15, 47, 87, 0.06);
+}
+.doc-toc h2 {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  color: var(--primary-dark);
+}
+.doc-toc ul { list-style: none; margin: 0; padding: 0; }
+.doc-toc li { margin: 0; }
+.doc-toc li a {
+  display: block;
+  padding: 5px 8px;
+  border-left: 2px solid transparent;
+  border-radius: 4px;
+  color: #334155;
+  line-height: 1.45;
+}
+.doc-toc li a:hover { background: #eff6ff; color: var(--primary); text-decoration: none; }
+.doc-toc li.toc-h3 a { padding-left: 20px; font-size: 13px; color: var(--muted); }
+.doc-content {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 38px 42px 40px;
+  box-shadow: 0 6px 24px rgba(15, 47, 87, 0.08);
+  min-width: 0;
+}
+.doc-content > :first-child { margin-top: 0; }
+.doc-content h1 {
+  display: none;
+}
+.doc-content h2 {
+  margin: 34px 0 14px;
+  padding: 6px 0 6px 13px;
+  border-left: 5px solid var(--primary);
+  background: linear-gradient(90deg, #eff6ff, #ffffff);
+  color: var(--primary-dark);
+  font-size: 23px;
+  line-height: 1.4;
+  font-weight: 700;
+  border-radius: 0 6px 6px 0;
+}
+.doc-content h3 {
+  margin: 26px 0 10px;
+  color: var(--accent);
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+}
+.doc-content h4 {
+  margin: 20px 0 8px;
+  color: #334155;
+  font-size: 17px;
+}
+.doc-content p { margin: 12px 0; }
+.doc-content strong { color: #0f172a; font-weight: 700; }
+.doc-content em { color: #7c2d12; }
+.doc-content ul, .doc-content ol { margin: 10px 0 14px; padding-left: 26px; }
+.doc-content li { margin: 6px 0; }
+.doc-content li > ul, .doc-content li > ol { margin: 6px 0 4px; }
+.doc-content code {
+  background: var(--code-bg);
+  color: var(--code-text);
+  border: 1px solid #dbe3ff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.89em;
+  overflow-wrap: anywhere;
+}
+.doc-content pre {
+  margin: 14px 0 18px;
+  padding: 16px 18px;
+  background: var(--pre-bg);
+  color: var(--pre-text);
+  border-radius: 9px;
+  overflow-x: auto;
+  line-height: 1.6;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.doc-content pre code {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  font-size: 13.5px;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.doc-content blockquote {
+  margin: 14px 0 18px;
+  padding: 10px 16px;
+  background: var(--quote-bg);
+  border-left: 4px solid var(--quote-border);
+  border-radius: 0 8px 8px 0;
+  color: #334155;
+}
+.doc-content blockquote p { margin: 7px 0; }
+.doc-content blockquote ul, .doc-content blockquote ol { margin: 6px 0; }
+.doc-content hr {
+  border: 0;
+  height: 1px;
+  margin: 28px 0;
+  background: linear-gradient(90deg, var(--border), transparent);
+}
+.doc-content .table-wrap {
+  margin: 14px 0 20px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.doc-content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.doc-content thead th {
+  background: var(--table-head);
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 12px;
+  white-space: nowrap;
+  border-bottom: 2px solid #0f2f57;
+}
+.doc-content tbody td {
+  padding: 10px 12px;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+}
+.doc-content tbody tr:nth-child(even) { background: var(--table-zebra); }
+.doc-content tbody tr:hover { background: #eef6ff; }
+.doc-content td code { white-space: normal; }
+.doc-footer {
+  max-width: 1180px;
+  margin: 0 auto 36px;
+  padding: 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 900px) {
+  .doc-layout.has-toc { grid-template-columns: minmax(0, 1fr); }
+  .doc-toc { position: static; max-height: none; }
+  .doc-content { padding: 26px 20px 28px; }
+  .doc-hero h1 { font-size: 24px; }
+  .doc-content h2 { font-size: 21px; }
+  .doc-content h3 { font-size: 18px; }
+}
+@media print {
+  body { background: #fff; }
+  .doc-hero { background: #fff; color: #000; box-shadow: none; padding: 0 0 12px; }
+  .doc-hero h1 { color: #000; text-shadow: none; }
+  .doc-hero .eyebrow, .doc-hero .subtitle { color: #333; }
+  .doc-nav, .doc-toc { display: none; }
+  .doc-layout, .doc-layout.has-toc { display: block; margin: 0; padding: 0; }
+  .doc-content { border: 0; box-shadow: none; padding: 0; }
+  .doc-content .table-wrap { overflow: visible; }
+}
+</style>
+</head>
+<body>
+<header class="doc-hero"><div class="doc-hero-inner"><p class="eyebrow">DDR Timing Table Generator · Customer Documentation</p><h1>客户频率修改参考</h1><p class="subtitle">Main Frequency (MT/s) / Periods / DFS Levels</p><nav class="doc-nav"><a class="active" href="./customer-frequency-plan-guide.html">客户频率修改参考</a><a href="./firmware-timing-replace-guide.html">固件类型识别与 Timing Table 替换说明</a><a href="./training-odt-constraints.html">Training / ODT / MR 约束与字段定义</a><a href="../index.html">&larr; 返回工具 / Back to Tool</a></nav></div></header>
+<div class="doc-layout has-toc"><aside class="doc-toc"><h2>目录</h2><ul><li><a href="#sec-2">1. 先看结论</a></li><li><a href="#sec-3">2. 当前固件支持的频率点</a></li><li class="toc-h3"><a href="#sec-4">2.1 LPDDR5（LP5）支持列表</a></li><li class="toc-h3"><a href="#sec-5">2.2 LPDDR4（LP4）支持列表</a></li><li><a href="#sec-6">3. 内置 Freq Level 预设</a></li><li class="toc-h3"><a href="#sec-7">3.1 LPDDR5</a></li><li class="toc-h3"><a href="#sec-8">3.2 LPDDR4</a></li><li><a href="#sec-9">4. 必须同时满足的约束（完整清单）</a></li><li class="toc-h3"><a href="#sec-10">4.1 数量与顺序</a></li><li class="toc-h3"><a href="#sec-11">4.2 Periods ↔ 内部 tCK 换算与精确匹配</a></li><li class="toc-h3"><a href="#sec-12">4.3 固件支持点约束</a></li><li class="toc-h3"><a href="#sec-13">4.4 单位与显示（MT/s）</a></li><li><a href="#sec-14">5. Web 界面修改步骤</a></li><li><a href="#sec-15">6. 合法修改示例</a></li><li class="toc-h3"><a href="#sec-16">示例 A：LPDDR5 将主频改为 5500 档（内部 tCK 1456）</a></li><li class="toc-h3"><a href="#sec-17">示例 B：LPDDR5 使用支持列表中的额外 DFS 1428 / 2224</a></li><li class="toc-h3"><a href="#sec-18">示例 C：LPDDR4 将主频改为 938（2133 档）并保留 2 个 DFS</a></li><li class="toc-h3"><a href="#sec-19">示例 D：减少有效档位（LP5 只保留主频和 1 个 DFS）</a></li><li><a href="#sec-20">7. 常见非法修改（会被拒绝）</a></li><li><a href="#sec-21">8. 常见报错关键字与处理</a></li><li><a href="#sec-22">9. CLI / JSON / API 对应参数</a></li><li><a href="#sec-23">10. 需要新增当前列表之外的频率怎么办</a></li><li class="toc-h3"><a href="#sec-24">10.1 关于 ORBIT_PLL_SOLVER_EN</a></li><li class="toc-h3"><a href="#sec-25">10.2 关于 ddr_t_ck_rate_map 与 SwInfo</a></li><li><a href="#sec-26">11. 与其他参考文档的关系</a></li></ul></aside><main class="doc-content"><h1 id="sec-1">客户频率修改参考：Main Frequency (MT/s) / Periods / DFS Levels</h1>
+<blockquote><p>适用范围：使用 DDR Timing Table Generator（Web GUI / GitHub Pages 静态页面 / CLI / JSON / API）生成或修改 Arise2 DDR timing table 的客户。</p>
+<p>基准版本：2026-12-31（<code>freq_plan.py</code> 频率联动校验已生效）。配套预编译 SCP/GPU mode 固件使用 <strong>table-only PLL 与固定 rate map</strong>（<code>ORBIT_PLL_SOLVER_EN=0</code>）。</p></blockquote>
+<h2 id="sec-2">1. 先看结论</h2>
+<p>频率计划由 3 组输入共同决定，但只有 <strong>1 个主频最高速率</strong>：</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">界面字段</th><th style="text-align:left">含义</th><th style="text-align:left">客户界面单位</th><th style="text-align:left">作用</th></tr></thead><tbody><tr><td style="text-align:left"><strong>Main Frequency (<code>dram-tck</code>)</strong></td><td style="text-align:left"><code>orbit_config.dram_t_ck</code>，主频/启动频率</td><td style="text-align:left"><strong>MT/s</strong></td><td style="text-align:left">最高有效频率；下拉选项以 MT/s 为主，并附内部 tCK/tWCK ps 方便核对</td></tr><tr><td style="text-align:left"><strong>DFS Levels 0..2</strong></td><td style="text-align:left"><code>orbit_config.dfs_lvl_t_ck[0..2]</code></td><td style="text-align:left"><strong>MT/s</strong>（<code>0</code> = 未使用）</td><td style="text-align:left">主频以下的 DVFS 档位；下拉按支持点自动过滤顺序，选项附带 tCK/tWCK ps 参考</td></tr><tr><td style="text-align:left"><strong>Periods / Data Rates</strong></td><td style="text-align:left">生成 timing table 的周期列表（只读自动派生）</td><td style="text-align:left"><strong>MT/s</strong>，小字显示 LP5 tWCK / LP4 tCK ps 参考</td><td style="text-align:left">根据所选 Main/DFS 自动派生并换算成实际 DDR 数据速率；客户无需手算 WCK ratio</td></tr><tr><td style="text-align:left"><strong>Freq Level</strong></td><td style="text-align:left"><code>DDR_FREQ_LEVEL</code> 预设（0..4）</td><td style="text-align:left">无</td><td style="text-align:left">一键套用预设 Main + DFS + <code>timingtable_size</code> + Periods；选择后会覆盖手工修改</td></tr></tbody></table></div>
+<p>关键规则：</p>
+<ol><li><strong>最高速率只看 <code>Main Frequency</code>（界面以 MT/s 显示，对应 orbit 内部 <code>dram_t_ck</code>）</strong>；<code>Freq Level</code> 是主频/DFS 的预设选择器，不是独立运行期字段。</li><li><strong>修改 <code>Freq Level</code> 会整套重置 Main / DFS / Periods 预设</strong>；需要自定义频率时，先选好 Freq Level，再手工修改 Main / DFS / Periods。</li><li>手工修改三者后不会自动互相改写，必须自行保持一致；点击 <strong>Generate Binary</strong> 时工具会强制校验，不一致会拒绝生成并提示原因。</li><li><strong>不能任意填写频率</strong>：当前预编译固件只支持第 2 节列出的有限频点；其他频率会被工具拒绝，需要固件侧扩展 PLL/rate-map 或启用 PLL solver 后才能支持。</li><li>最多 <strong>4 个有效频率点</strong> = 1 个 Main + 最多 3 个 DFS；<code>timingtable_size</code> 自动等于有效点数，无需单独填写。</li></ol>
+<hr>
+<h2 id="sec-3">2. 当前固件支持的频率点</h2>
+<p>预编译固件运行时只认识以下频率；有效 Main/DFS 必须全部来自对应列表（且与 timing table 精确匹配）：</p>
+<h3 id="sec-4">2.1 LPDDR5（LP5）支持列表</h3>
+<div class="table-wrap"><table><thead><tr><th style="text-align:right">内部 tCK（ps）</th><th style="text-align:right">产品速率档位</th><th style="text-align:right">对应 Periods tWCK（ps）</th><th style="text-align:right">WCK ratio</th><th style="text-align:left">备注</th></tr></thead><tbody><tr><td style="text-align:right">1256</td><td style="text-align:right">6400</td><td style="text-align:right">314</td><td style="text-align:right">4:1</td><td style="text-align:left">内置 Level 0 主频</td></tr><tr><td style="text-align:right">1332</td><td style="text-align:right">6000</td><td style="text-align:right">333</td><td style="text-align:right">4:1</td><td style="text-align:left">内置 Level 1 主频</td></tr><tr><td style="text-align:right">1428</td><td style="text-align:right">5600</td><td style="text-align:right">357</td><td style="text-align:right">4:1</td><td style="text-align:left">非内置预设，可用作自定义 Main/DFS</td></tr><tr><td style="text-align:right">1456</td><td style="text-align:right">5500</td><td style="text-align:right">364</td><td style="text-align:right">4:1</td><td style="text-align:left">内置 Level 2 主频</td></tr><tr><td style="text-align:right">1672</td><td style="text-align:right">4800</td><td style="text-align:right">418</td><td style="text-align:right">4:1</td><td style="text-align:left">各档常见 DFS</td></tr><tr><td style="text-align:right">2224</td><td style="text-align:right">3600</td><td style="text-align:right">556</td><td style="text-align:right">4:1</td><td style="text-align:left">非内置预设，可用作自定义 Main/DFS</td></tr><tr><td style="text-align:right">2512</td><td style="text-align:right">3200</td><td style="text-align:right">628</td><td style="text-align:right">4:1</td><td style="text-align:left">内置 Level 4 主频</td></tr><tr><td style="text-align:right">5000</td><td style="text-align:right">800</td><td style="text-align:right">2500</td><td style="text-align:right">2:1</td><td style="text-align:left">各档最低频 DFS</td></tr></tbody></table></div>
+<h3 id="sec-5">2.2 LPDDR4（LP4）支持列表</h3>
+<div class="table-wrap"><table><thead><tr><th style="text-align:right">内部 tCK（ps）</th><th style="text-align:right">产品速率档位</th><th style="text-align:right">对应 Periods（ps）</th><th style="text-align:right">WCK ratio</th><th style="text-align:left">备注</th></tr></thead><tbody><tr><td style="text-align:right">471</td><td style="text-align:right">4246</td><td style="text-align:right">471</td><td style="text-align:right">2:1</td><td style="text-align:left">内置 Level 0/1 主频</td></tr><tr><td style="text-align:right">938</td><td style="text-align:right">2133</td><td style="text-align:right">938</td><td style="text-align:right">2:1</td><td style="text-align:left">内置 Level 2 主频</td></tr><tr><td style="text-align:right">1631</td><td style="text-align:right">1226</td><td style="text-align:right">1631</td><td style="text-align:right">2:1</td><td style="text-align:left">内置 Level 3 主频</td></tr><tr><td style="text-align:right">2500</td><td style="text-align:right">800</td><td style="text-align:right">2500</td><td style="text-align:right">2:1</td><td style="text-align:left">内置 Level 4 主频/最低频</td></tr></tbody></table></div>
+<blockquote><p><strong>MT/s</strong>：DDR 数据速率以 <code>MT/s</code> 表示（例如 LPDDR5-6400 = <code>6400 MT/s</code>，LPDDR4-4266 = <code>4246 MT/s</code>）。</p>
+<p>说明：LP5 产品速率名 6400/5500 对应 PLL 实际约 6368/5496 MHz；上表为软件内部 tCK 与对外命名约定。LP4 的 <code>Periods</code> 直接使用内部 tCK，不再乘 ratio。</p></blockquote>
+<hr>
+<h2 id="sec-6">3. 内置 Freq Level 预设</h2>
+<p>选择 <code>Freq Level</code> 会自动套用下表（同时更新 Main、DFS、<code>timingtable_size</code> 和 Periods）：</p>
+<h3 id="sec-7">3.1 LPDDR5</h3>
+<div class="table-wrap"><table><thead><tr><th style="text-align:right">Freq Level</th><th style="text-align:right">主频档位</th><th style="text-align:right">主频内部 tCK (ps)</th><th style="text-align:left">DFS Levels</th><th style="text-align:right">有效点数</th><th style="text-align:left">Periods 预设（tWCK）</th></tr></thead><tbody><tr><td style="text-align:right">0</td><td style="text-align:right">6400</td><td style="text-align:right">1256</td><td style="text-align:left">1672, 2512, 5000</td><td style="text-align:right">4</td><td style="text-align:left">314, 418, 628, 2500</td></tr><tr><td style="text-align:right">1</td><td style="text-align:right">6000</td><td style="text-align:right">1332</td><td style="text-align:left">1672, 2512, 5000</td><td style="text-align:right">4</td><td style="text-align:left">333, 418, 628, 2500</td></tr><tr><td style="text-align:right">2</td><td style="text-align:right">5500</td><td style="text-align:right">1456</td><td style="text-align:left">1672, 2512, 5000</td><td style="text-align:right">4</td><td style="text-align:left">364, 418, 628, 2500</td></tr><tr><td style="text-align:right">3</td><td style="text-align:right">4800</td><td style="text-align:right">1672</td><td style="text-align:left">2512, 5000</td><td style="text-align:right">3</td><td style="text-align:left">418, 628, 2500</td></tr><tr><td style="text-align:right">4</td><td style="text-align:right">3200</td><td style="text-align:right">2512</td><td style="text-align:left">5000</td><td style="text-align:right">2</td><td style="text-align:left">628, 2500</td></tr></tbody></table></div>
+<h3 id="sec-8">3.2 LPDDR4</h3>
+<div class="table-wrap"><table><thead><tr><th style="text-align:right">Freq Level</th><th style="text-align:right">主频档位</th><th style="text-align:right">主频内部 tCK (ps)</th><th style="text-align:left">DFS Levels</th><th style="text-align:right">有效点数</th><th style="text-align:left">Periods 预设（内部 tCK）</th></tr></thead><tbody><tr><td style="text-align:right">0 / 1</td><td style="text-align:right">4246</td><td style="text-align:right">471</td><td style="text-align:left">938, 1631, 2500</td><td style="text-align:right">4</td><td style="text-align:left">471, 938, 1631, 2500</td></tr><tr><td style="text-align:right">2</td><td style="text-align:right">2133</td><td style="text-align:right">938</td><td style="text-align:left">1631, 2500</td><td style="text-align:right">3</td><td style="text-align:left">938, 1631, 2500</td></tr><tr><td style="text-align:right">3</td><td style="text-align:right">1226</td><td style="text-align:right">1631</td><td style="text-align:left">2500</td><td style="text-align:right">2</td><td style="text-align:left">1631, 2500</td></tr><tr><td style="text-align:right">4</td><td style="text-align:right">800</td><td style="text-align:right">2500</td><td style="text-align:left">无</td><td style="text-align:right">1</td><td style="text-align:left">2500</td></tr></tbody></table></div>
+<hr>
+<h2 id="sec-9">4. 必须同时满足的约束（完整清单）</h2>
+<h3 id="sec-10">4.1 数量与顺序</h3>
+<ol><li>有效点数 = 1 个 Main + 0..3 个 DFS，<strong>总数不超过 4</strong>（<code>timingtable_size</code> ∈ 1..4）。</li><li><strong>Main 必须是所有有效点中数值最小的 tCK（最快频率）</strong>。</li><li><strong>DFS 必须严格慢于 Main 且严格递增</strong>：<code>Main &lt; DFS0 &lt; DFS1 &lt; DFS2</code>（均为内部 tCK）。</li><li>主频和所有有效 DFS 必须<strong>互不相同</strong>。</li><li>DFS 槽位必须从 <strong>Level 0 开始连续</strong>：例如 <code>[1672, 2512, 0]</code> 合法；<code>[0, 2512, 5000]</code> 或 <code>[1672, 0, 5000]</code> 非法（中间不能有空槽）。</li><li>未使用的 DFS 槽位必须为 <strong>0</strong>；GUI 中在下拉框选择 <code>0 — unused</code> 后，后续 DFS 槽会自动清零并禁用。</li><li><code>timingtable_size</code> 自动 = 1 + 有效 DFS 非零数量，不需要也不能单独填写；把某 DFS 选为 0 即减少有效档位。</li></ol>
+<blockquote><p><strong>GUI 固定选项交互（2026-12-31 更新）</strong>：</p>
+<ul><li><code>Main Frequency</code> 和 <code>DFS Levels 0..2</code> 都是<strong>受约束下拉框</strong>，以 <strong>MT/s</strong> 显示， 只列出当前 DRAM 支持的固定频点（选项后附内部 tCK/tWCK ps 参考）； DFS 下拉会根据当前 Main / 前一个 DFS 自动过滤，只允许选择 <code>0 — unused</code> 或比前一个点更慢的 支持频点，从 UI 上避免填出不支持频率、重复、乱序或中间空洞。</li><li><code>Periods / Data Rates</code> 不再是可编辑输入框：由 Main + 有效 DFS 自动派生并以只读方式显示 <strong>MT/s</strong>，小字显示 LP5 tWCK / LP4 tCK ps 与 LP5 内部 tCK/ratio 参考；每个 DFS 槽 只有在前一个槽非 0 时才可继续选择（选 0 会停止后续 DFS）。</li><li>选择 <code>Freq Level</code> 预设仍会一次性套用整套 Main / DFS / Periods；手工修改任一频率下拉框后， 界面标记切换为 <strong>Custom (supported points)</strong>。</li><li>高级/调试入口保留在折叠的 <strong>Advanced / Debug Frequency Options</strong> 卡片中：包含 <code>min-dram-tck</code>、<code>wck-1to4-upto</code> 以及“额外未使用 Period 行（debug only）”输入；普通客户保持默认/留空。</li><li>加载旧 JSON/二进制时：如果包含不支持的 Main/DFS 值，会保留原值并以警告标出，要求客户从 支持下拉列表重新选择后才允许生成；如果 Periods 与当前选择自动派生结果不一致，也会提示 并要求重新选择，不会静默改写；合法的自定义支持组合会标明 Custom。</li></ul></blockquote>
+<h3 id="sec-11">4.2 Periods ↔ 内部 tCK 换算与精确匹配</h3>
+<ol><li><strong>LPDDR4</strong>：<code>Periods</code>（LP4 下即内部 tCK）：<code>内部 tCK = period</code>。</li><li><strong>LPDDR5</strong>：<code>Periods</code>（tWCK）按 <code>wck-1to4-upto</code> 换算为内部 tCK：<ul><li>当 <code>period &lt;= wck-1to4-upto</code>：ratio = 4，<code>内部 tCK = period × 4</code>；</li><li>当 <code>period &gt; wck-1to4-upto</code>：ratio = 2，<code>内部 tCK = period × 2</code>。</li><li>界面与 SCP/GPU 构建默认 <code>wck-1to4-upto = 630</code>，因此 LP5 预设：314→1256、333→1332、357→1428、364→1456、418→1672、556→2224、628→2512；2500→5000。直接调用 CLI 时裸默认值为 <strong>625</strong>（为保持原始工具行为），所以 CLI 生成含 <code>628→2512</code> 的 LP5 预设（如 Level 0/4）时必须显式传 <code>--wck-1to4-upto 630</code>。</li><li><strong>注意</strong>：如果把 <code>wck-1to4-upto</code> 改小（例如 625），628 会按 ×2 变成 1256，不再匹配 2512，工具会拒绝；修改频率时请同时确认该阈值。</li></ul></li><li>Main 和每个有效 DFS 必须<strong>精确等于</strong> <code>Periods</code> 换算后的某一条内部 tCK（整数完全相等，不支持近似/容差匹配）。</li><li>这些活动点必须出现在 <strong>前 4 条 timing entry</strong> 中：固件 <code>orbit_init()/orbit_dfs()</code> 只搜索 <code>timing_params[0..3]</code>；如果活动点在后面的 entry 里，固件会返回 <code>ORBIT_ERR_NO_DRAM_FREQUENCY</code>。</li><li><code>Periods</code> 存储上限：LP4 最多 6 条、LP5 最多 5 条；但超出前 4 条且未被 Main/DFS 引用的条目不会参与启动/切频查找。GUI 默认只生成 Main + 有效 DFS 对应的 Periods；额外未使用行只在 Advanced / Debug 卡片中输入（debug only，追加在活动点之后，仍需满足 memcfg/去重/<code>min-dram-tck</code> 等校验）。</li><li><code>Periods</code> 换算出的内部 tCK <strong>不能重复</strong>（例如 LP5 中 314 和 628 在阈值 625 下都会得到 1256，属于重复，会被拒绝）。GUI 自动派生时已避免重复；手工 JSON/CLI 或 Advanced 额外行仍需满足。</li><li>每个 <code>Periods</code> 必须满足 <code>period &gt;= min-dram-tck</code>（单位与 Periods 相同：LP5 为 tWCK，LP4 为 tCK）。GUI 修改 <code>Speed Bin</code> 时会按 <code>round(2,000,000 / speed_bin)</code> 自动更新 <code>min-dram-tck</code>（例如 LP5 6400→313ps，LP4 4266→469ps）。该字段是最大工作频率约束，不会单独改变 Main/DFS。</li><li>memcfg 范围约束仍然生效：<ul><li>LP4：<code>Periods</code> 468..5000 ps；</li><li>LP5：按当前 WCK ratio 与 Read LECC 是否启用判定逐条范围（大致：LECC 开且 ratio 4 时约 235..624；LECC 开且 ratio 2 时约 469..1249；无 LECC 且 ratio 2 时约 625..4999；无 LECC 且 ratio 4 时约 235..4999；以页面逐条校验为准）。</li><li>LP5 还要求满足 WCK always-on 窗口等既有约束；页面会给出具体错误提示。</li></ul></li></ol>
+<h3 id="sec-12">4.3 固件支持点约束</h3>
+<ol><li>每个有效 Main/DFS 必须同时出现在：<ul><li>SCP 固件 <code>pll_lookup_table</code>（含当前 timing entry 的 WCK ratio）；以及</li><li>SCP 固件 <code>ddr_t_ck_rate_map</code>。</li></ul></li><li>当前固件默认 <code>ORBIT_PLL_SOLVER_EN=0</code>（table-only 模式），因此不在第 2 节列表内的频率即使手工写进 timing table，运行时也无法正确编程 PLL/切频；工具会在生成前直接拒绝。</li><li>自定义频率示例：LP5 可以使用 1428（5600 档）或 2224（3600 档）作为 Main/DFS，只要严格满足顺序/Periods 精确匹配/支持列表；LP4 只能使用 471/938/1631/2500。</li><li>超过支持列表的新频率 <strong>不能只靠修改表格或替换 timing table 启用</strong>，必须同步修改 SCP 固件的 <code>pll_lookup_table</code>、<code>ddr_t_ck_rate_map</code>（或启用并验证 PLL solver）、生成器 memcfg/PHY 支持范围，并重新做生成测试与实板验证。</li></ol>
+<h3 id="sec-13">4.4 单位与显示（MT/s）</h3>
+<p>客户界面以实际 DDR 数据速率 <strong>MT/s</strong> 表示，仅使用 MT/s，不再显示或换算其他速率单位，<strong>无需手算 tWCK/tCK 与 WCK ratio</strong>：</p>
+<ul><li><strong>Main Frequency / DFS Levels</strong> 下拉选项以 <code>MT/s</code> 显示，例如：<ul><li>LP5：<code>6400 MT/s — tCK 1256 ps / tWCK 314 ps</code></li><li>LP4：<code>4246 MT/s — tCK 471 ps</code> 附带的 ps 仅作核对参考；实际提交给生成器的仍是内部 tCK。</li></ul></li><li><strong>Periods / Data Rates</strong> 每行显示数据速率 <code>MT/s</code>，小字显示自动派生出的 <code>tWCK/tCK ps</code>（以及 LP5 的内部 tCK/ratio），例如：<ul><li>Main <code>6400 MT/s · tWCK 314 ps → tCK 1256 ps (ratio 4)</code></li><li>DFS <code>4800 MT/s · tWCK 418 ps → tCK 1672 ps (ratio 4)</code></li></ul></li><li><strong>换算公式</strong>：<ul><li>DDR 数据速率 <code>MT/s = 2,000,000 / period_ps</code>（LP5 <code>period_ps</code> 为 tWCK；LP4 为 tCK）；</li><li>LP5 内部 tCK = <code>tWCK × WCK ratio</code>（默认阈值 630 下 314/333/357/364/418/556/628 采用 ratio 4，2500 采用 ratio 2 → 内部 tCK 5000）；</li><li>以上换算由工具自动完成，客户只需选择/确认 MT/s 档位。</li></ul></li><li><strong>单位切换与双向读数</strong>：Timing Thresholds 卡片的单位切换为 <strong><code>ps / MT/s</code></strong>。在 ps 模式下，每个可编辑阈值输入框下方会自动显示等效数据速率读数（<code>= 6369 MT/s</code> 形式）；切换到 MT/s 时，输入框及其单位标签切为 MT/s，并显示对应的 ps 读数。换算统一使用 <code>MT/s = 2,000,000 / ps</code>（字段为 tWCK 或 tCK 周期；LP5 内部 tCK 与 WCK ratio 由工具自动处理）。固定 MT/s 下拉和自动 Periods 保持内部 ps 提交，不受单位切换影响。加载 JSON 或分析二进制时字段值为规范 ps，界面会自动切回 ps 模式显示，避免把 ps 值误当 MT/s。Advanced 中的 <code>min-dram-tck</code> / <code>wck-1to4-upto</code> 仍以 ps 为基准语义，切换 MT/s 时也会按同一公式换算显示。</li><li><strong>阈值方向</strong>：<code>*-upto</code> 字段的语义是“周期 ≤ 阈值时启用”，换算成 MT/s 后等价于“数据速率 ≥ 显示值（MT/s）时启用”；阈值越大表示功能覆盖到越慢的频点（在 MT/s 模式下数值越小）。<code>wck-always-on-from/upto</code> 仍是周期窗口语义，填入 MT/s 时仅作为等效数据速率显示，后台始终按换算后的 ps 窗口判断。</li><li>受支持档位使用软件 <code>rate map</code> 的标称 MT/s（与 <code>SwInfo</code>/<code>DdrFreqIdx</code> 及客户 datasheet 对标）；恰好位于 6400/5500 等边界的产品名与 PLL 实际频率可能有约 0.5% 差异（如 6400→实际约 6368 MT/s），这是原有 PLL/命名约定。Advanced 中添加的额外未使用 Period 行的 MT/s 为按公式计算的近似值（界面显示 <code>≈</code>）。</li></ul>
+<hr>
+<h2 id="sec-14">5. Web 界面修改步骤</h2>
+<ol><li>打开工具页面（客户固定网址：<code>https://githubclaire.github.io/ddr_timingtable_gen_tool/</code>，或本地服务 <code>http://127.0.0.1:5010/</code>）。</li><li>在页面顶部选择正确 DRAM 类型：<strong>LPDDR4 或 LPDDR5</strong>（必须与目标固件一致）。</li><li>在 <strong>Memory Topology → Freq Level</strong> 选择最接近的预设（选择后会一次性套用 Main / DFS / Periods）。</li><li>如需自定义，只操作受约束下拉框（界面以 <strong>MT/s</strong> 显示）：<ul><li><strong>Main Frequency</strong>：从支持列表中选择主频数据速率（如 <code>6400 MT/s</code>，选项后附内部 tCK/tWCK ps 参考）；</li><li><strong>DFS Levels 0..2</strong>：下拉只列出 <code>0 — unused</code> 和比前一个频点更慢的支持 MT/s 档位； 不用某档选 <code>0</code>，后续槽位会自动清零并禁用；</li><li><strong>Periods / Data Rates</strong>：无需填写，随 Main/DFS 自动派生并以只读方式显示 MT/s（小字附 LP5 tWCK / LP4 tCK 及内部 tCK/ratio 参考）；</li><li>界面顶部会显示 <code>Preset Level N</code> 或 <code>Custom (supported points)</code>；如果选择/高级阈值组合不合法， Frequency Plan 卡片内会显示 <code>Frequency plan error</code>，Generate 前校验会拒绝。</li></ul></li><li><strong>Advanced / Debug Frequency Options（默认折叠）</strong>：<ul><li><code>min-dram-tck</code>：最大工作频率约束（默认由 Speed Bin 自动计算，一般保持默认）；</li><li><code>wck-1to4-upto</code>（LP5）：界面/构建默认 630（裸 CLI 默认 625）；修改后可能使选定频点与派生 Periods 的换算不再匹配，工具会拒绝，除非恢复匹配阈值；</li><li><strong>Extra unused Period rows</strong>：仅调试用，追加未使用 timing 行（ps，空格/逗号分隔）；普通客户留空； 仍受 memcfg、去重、<code>min-dram-tck</code> 和最大行数（LP4 6 / LP5 5）约束。</li></ul></li><li>点击 <strong>Generate Binary</strong>。校验通过后下载 <code>ddr_timing_table.bin</code>（4 KiB）；失败时页面会列出具体原因，按提示修正后重试。</li><li>如需替换到 SoC FIP/FWU_FIP/FWPK 或 GPU 完整 flash 镜像，使用 <strong>Replace Timing in Firmware...</strong> 上传输入固件和新生成的 timing table，下载替换后的镜像。（替换不会修改固件中的 PLL/rate-map 支持列表。）</li><li>如加载旧 JSON/二进制：若其中含不支持/非法 Main/DFS 或 Periods 与派生不一致，会显示警告并要求重新从支持下拉列表选择；修复前 Generate 会被拒绝，不会静默改写客户文件中的选择。</li></ol>
+<blockquote><p>重要：修改 <code>Freq Level</code> 会覆盖当前所有自定义 Main/DFS/Periods；请先选好预设，再做下拉微调。</p></blockquote>
+<hr>
+<h2 id="sec-15">6. 合法修改示例</h2>
+<h3 id="sec-16">示例 A：LPDDR5 将主频改为 5500 档（内部 tCK 1456）</h3>
+<p>从 Level 0 默认开始：</p>
+<pre><code class="language-text">Level 0 默认：
+Main tCK = 1256
+DFS      = 1672, 2512, 5000
+Periods  = 314, 418, 628, 2500
+
+修改为：
+Main tCK = 1456        # 5500 档主频
+DFS      = 1672, 2512, 5000
+Periods  = 364, 418, 628, 2500   # 364×4 = 1456；其余保持匹配</code></pre>
+<p>GUI 操作：<code>Main Frequency</code> 下拉选 <code>5500 MT/s</code>（对应内部 tCK 1456；DFS 保持 4800/3200/800 MT/s），Periods/Data Rates 自动显示 <code>5500 / 4800 / 3200 / 800 MT/s</code>（小字参考 tWCK 364/418/628/2500 ps）。 校验结果：通过；内部点 <code>[1456, 1672, 2512, 5000]</code>，全部在支持列表内，<code>timingtable_size=4</code>。</p>
+<h3 id="sec-17">示例 B：LPDDR5 使用支持列表中的额外 DFS 1428 / 2224</h3>
+<pre><code class="language-text">Main tCK = 1256
+DFS      = 1428, 2224, 2512
+Periods  = 314, 357, 556, 628
+# 314×4=1256, 357×4=1428, 556×4=2224, 628×4=2512</code></pre>
+<p>GUI 操作：Main=<code>6400 MT/s</code>，DFS0=<code>5600 MT/s</code>（tCK 1428）、DFS1=<code>3600 MT/s</code>（tCK 2224）、DFS2=<code>3200 MT/s</code>（tCK 2512）；Periods 自动派生为 <code>314 357 556 628 ps</code>，状态为 Custom。 校验结果：通过；1428（5600）和 2224（3600）虽非内置预设，但在固件 PLL 表与 rate map 中，可合法作为自定义档位。</p>
+<h3 id="sec-18">示例 C：LPDDR4 将主频改为 938（2133 档）并保留 2 个 DFS</h3>
+<pre><code class="language-text">Main tCK = 938
+DFS      = 1631, 2500, 0
+Periods  = 938, 1631, 2500</code></pre>
+<p>GUI 操作：LPDDR4 下选 Main=<code>2133 MT/s</code>（tCK 938）、DFS0=<code>1226 MT/s</code>（tCK 1631）、DFS1=<code>800 MT/s</code>（tCK 2500）、DFS2=<code>0</code>；Periods 自动派生为 <code>938 1631 2500 ps</code>。 校验结果：通过；<code>timingtable_size=3</code>（Main + 2 DFS），第 3 个 DFS 槽为 0。</p>
+<h3 id="sec-19">示例 D：减少有效档位（LP5 只保留主频和 1 个 DFS）</h3>
+<pre><code class="language-text">Main tCK = 1256
+DFS      = 1672, 0, 0
+Periods  = 314, 418</code></pre>
+<p>GUI 操作：Main=<code>6400 MT/s</code>、DFS0=<code>4800 MT/s</code>、DFS1=<code>0</code>（DFS2 自动清零禁用）；Periods 自动派生为 <code>314 418 ps</code>。 校验结果：通过；<code>timingtable_size=2</code>。</p>
+<hr>
+<h2 id="sec-20">7. 常见非法修改（会被拒绝）</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">修改方式</th><th style="text-align:left">示例（LP5）</th><th style="text-align:left">结果/原因</th></tr></thead><tbody><tr><td style="text-align:left">手工 JSON/CLI 只改 Main 不改 Periods</td><td style="text-align:left">Main=1456，Periods=<code>314 418 628 2500</code></td><td style="text-align:left">1456 不在换算后的 timing entries 中（GUI 下拉会自动派生 Periods，不会出现此问题）</td></tr><tr><td style="text-align:left">手工 JSON/CLI 只改 DFS 不改 Periods</td><td style="text-align:left">DFS=1332,1672,2512；Periods 仍为 <code>314 418 628 2500</code></td><td style="text-align:left">1332 不在 timing entries 中（GUI 自动派生）</td></tr><tr><td style="text-align:left">填了不支持频率</td><td style="text-align:left">Main 或 DFS=1500</td><td style="text-align:left">不在 SCP PLL/rate map 支持列表；GUI 下拉不提供该选项，加载旧文件时会警告并要求重选</td></tr><tr><td style="text-align:left">DFS 比 Main 快或乱序</td><td style="text-align:left">Main=1672，DFS=1456,2512,5000</td><td style="text-align:left">必须严格递增（Main 必须最快）</td></tr><tr><td style="text-align:left">DFS 出现重复或与 Main 重复</td><td style="text-align:left">Main=1256，DFS=1256,2512,5000</td><td style="text-align:left">主频/DFS 必须唯一</td></tr><tr><td style="text-align:left">DFS 中间为 0 后面非 0</td><td style="text-align:left">DFS=0,2512,5000</td><td style="text-align:left">DFS 槽位必须从 Level 0 连续</td></tr><tr><td style="text-align:left">有效点超过 4 个</td><td style="text-align:left">Main + 4 个非零 DFS</td><td style="text-align:left">最多 1 Main + 3 DFS</td></tr><tr><td style="text-align:left">period 小于 <code>min-dram-tck</code></td><td style="text-align:left">min=400，Periods 含 314</td><td style="text-align:left">超过最大工作频率约束</td></tr><tr><td style="text-align:left">WCK 阈值不匹配</td><td style="text-align:left"><code>wck-1to4-upto=625</code>，Periods 含 628 但仍期望 2512</td><td style="text-align:left">628 按 ×2 变为 1256，匹配失败</td></tr><tr><td style="text-align:left">内部 tCK 重复</td><td style="text-align:left">LP5 阈值 625 下 Periods 同时含 314 和 628（均→1256）</td><td style="text-align:left">duplicate internal t_ck</td></tr><tr><td style="text-align:left">活动点排在第 5 条及以后</td><td style="text-align:left">主频/DFS 只在旧 Periods 的第 5 条出现</td><td style="text-align:left"><code>orbit_init</code> 只搜索前 4 条</td></tr><tr><td style="text-align:left">选择 Freq Level 后期望保留自定义值</td><td style="text-align:left">先改自定义再改 Freq Level</td><td style="text-align:left">Freq Level 会重置 Main/DFS/Periods 预设</td></tr><tr><td style="text-align:left">加载旧 JSON/二进制含不支持/非法组合</td><td style="text-align:left">Main=1500 或 Periods 与派生不一致</td><td style="text-align:left">显示警告并强制重新选择，修复前禁止 Generate</td></tr></tbody></table></div>
+<hr>
+<h2 id="sec-21">8. 常见报错关键字与处理</h2>
+<p>工具报错会尽量指出具体字段和原因（界面/后端可能为英文关键字）：</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">报错关键字</th><th style="text-align:left">含义</th><th style="text-align:left">处理</th></tr></thead><tbody><tr><td style="text-align:left"><code>Loaded frequency plan contains unsupported/invalid</code> / <code>please re-select</code></td><td style="text-align:left">加载的旧值含不支持/非法 Main/DFS，或 Periods 不匹配派生结果</td><td style="text-align:left">从支持下拉列表重新选择 Main/DFS 或 Freq Level 预设</td></tr><tr><td style="text-align:left"><code>dram_t_ck=... is not present in converted timing entries</code></td><td style="text-align:left">Main 不在 Periods 换算出的内部 tCK 中（CLI/JSON/Advanced 阈值不匹配时；界面已直接用 MT/s 选择档位，一般不会遇到）</td><td style="text-align:left">GUI 重新选择 Main/DFS（MT/s 下拉）让 Periods 自动派生；或恢复匹配的 <code>wck-1to4-upto</code></td></tr><tr><td style="text-align:left"><code>dfs_lvl_t_ck[...]=... is not present ...</code></td><td style="text-align:left">某 DFS 不在 Periods 中</td><td style="text-align:left">GUI 重新选择 DFS；CLI/JSON 需同步 Periods</td></tr><tr><td style="text-align:left"><code>is not in SCP ddr_t_ck_rate_map</code> / <code>is not in SCP PLL lookup table</code></td><td style="text-align:left">频率不在固件支持列表</td><td style="text-align:left">改用第 2 节支持的频点；不要只改表</td></tr><tr><td style="text-align:left"><code>must be strictly increasing</code></td><td style="text-align:left">Main/DFS 顺序错误</td><td style="text-align:left">主频必须最小，DFS 依次增大（更慢）</td></tr><tr><td style="text-align:left"><code>must be unique</code></td><td style="text-align:left">主频/DFS 重复</td><td style="text-align:left">去掉重复值并调整有效点数</td></tr><tr><td style="text-align:left"><code>DFS slots must be contiguous from Level 0</code></td><td style="text-align:left">DFS 槽有空洞</td><td style="text-align:left">从 DFS0 开始连续填写，未用槽放最后填 0</td></tr><tr><td style="text-align:left"><code>must be 0</code> / <code>timingtable_size=... requires ...</code></td><td style="text-align:left">未使用槽非 0 或有效数量不一致</td><td style="text-align:left">把不用的 DFS 改为 0，自动推导 <code>timingtable_size</code></td></tr><tr><td style="text-align:left"><code>below min-dram-tck</code></td><td style="text-align:left">period 小于最小 period（频率过高）</td><td style="text-align:left">增大 period 或核对 Speed Bin / <code>min-dram-tck</code></td></tr><tr><td style="text-align:left"><code>outside timing_params[0..3]</code></td><td style="text-align:left">活动点排在第 5 条以后</td><td style="text-align:left">把 Main/所有 DFS 对应的 period 放到前 4 条</td></tr><tr><td style="text-align:left"><code>DUPLICATE internal t_ck</code> / <code>duplicate internal t_ck</code></td><td style="text-align:left">多个 period 换算后得到相同内部 tCK</td><td style="text-align:left">去掉重复 period 或调整 WCK 阈值</td></tr></tbody></table></div>
+<hr>
+<h2 id="sec-22">9. CLI / JSON / API 对应参数</h2>
+<p>Web 界面字段与命令行/JSON 字段对应关系：</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Web 界面</th><th style="text-align:left">CLI / JSON</th><th style="text-align:left">说明</th></tr></thead><tbody><tr><td style="text-align:left"><code>Main Frequency (dram-tck)</code></td><td style="text-align:left">CLI <code>--dram-tck</code>（ps）；JSON <code>dram_t_ck</code>（ps）</td><td style="text-align:left">界面显示 MT/s，提交内部 tCK；覆盖 orbit 主频；与 Freq Level 预设不同值需 <code>--orbit-config-use-python</code>（GUI/Web 默认使用 Python 路径）</td></tr><tr><td style="text-align:left"><code>Periods</code></td><td style="text-align:left">位置参数 <code>periods</code>（空格分隔整数）</td><td style="text-align:left">LP5 是 tWCK，LP4 是内部 tCK</td></tr><tr><td style="text-align:left"><code>DFS Levels 0..2</code></td><td style="text-align:left">JSON <code>dfs_lvl_t_ck: [d0, d1, d2]</code></td><td style="text-align:left">内部 tCK；未用槽 0；有效项连续；<code>timingtable_size</code> 自动推导</td></tr><tr><td style="text-align:left"><code>Freq Level</code></td><td style="text-align:left"><code>--orbit-freq-level {0..4}</code></td><td style="text-align:left">预设选择器；显式传参时工具执行频率联动校验</td></tr><tr><td style="text-align:left"><code>wck-1to4-upto</code></td><td style="text-align:left"><code>--wck-1to4-upto</code></td><td style="text-align:left">LP5 WCK 4:1/2:1 换算阈值；界面/构建默认 630（裸 CLI 默认 625，直接 CLI 需显式传 630）</td></tr><tr><td style="text-align:left"><code>wck-always-on-from/upto</code></td><td style="text-align:left"><code>--wck-always-on-from/upto</code></td><td style="text-align:left">LP5 WCK always-on 窗口；legacy 默认 <code>1000000/1000000</code>，standalone 默认 <code>1/0</code>（默认关闭）</td></tr><tr><td style="text-align:left"><code>min-dram-tck</code></td><td style="text-align:left"><code>--min-dram-tck</code></td><td style="text-align:left">每个 period 必须大于等于该值</td></tr></tbody></table></div>
+<blockquote><p>单位约定：界面阈值字段可在 <code>ps</code> 和 <code>MT/s</code> 之间切换（<code>MT/s = 2,000,000 / period_ps</code>）；保存的 JSON、发送到 <code>/api/generate</code> 的参数以及 CLI 仍统一使用 <strong>ps</strong>（<code>dram_t_ck</code>/<code>dfs_lvl_t_ck[]</code> 为内部 tCK ps，<code>periods</code> 为 LP5 tWCK / LP4 tCK ps）。加载旧 JSON/二进制时不会静默改写不支持的频率选择。</p></blockquote>
+<p>CLI 入口同时支持 standalone（<code>gen_timing_params [选项] periods...</code>，无前导位置参数）与 legacy 构建契约（前两个 <code>0/1</code> 位置参数为 <code>&lt;machine_mode&gt; &lt;use_release_timing&gt;</code>，写入 <code>timing_table.bin</code> 并交给 6 位置参数 <code>gen_ddr_config</code> 生成 <code>ddr_config.bin</code>）。GUI/Web API 使用 Python orbit 路径；<code>--orbit-config-json</code> 必须配合 <code>--orbit-config-use-python</code>，C orbit 路径会显式报错而不是忽略 JSON。频率阈值裸 CLI 还默认 <code>read/write-lecc-upto=0</code>、<code>write-odt-upto=0</code>，复现构建/界面默认时请显式传入 <code>625</code>/<code>10000</code>（LP5）或 <code>1249</code>（LP4）。</p>
+<p>JSON 覆盖示例（<code>override.json</code>，配合 <code>--orbit-config-use-python --orbit-config-json override.json</code>）：</p>
+<pre><code class="language-json">{
+  &quot;dram_t_ck&quot;: 1456,
+  &quot;dfs_lvl_t_ck&quot;: [1672, 2512, 5000]
+}</code></pre>
+<blockquote><p>直接调用 CLI 时，如果<strong>没有显式传</strong> <code>--orbit-freq-level</code>、<code>--dram-tck</code> 或 <code>--orbit-config-json</code>（或通过 <code>--config</code> 提供对应键），为兼容历史调用会跳过频率联动校验；通过 GUI/Web API 或显式频率参数生成时会强制校验。建议客户始终显式指定 Freq Level / Main / DFS，并检查生成命令输出和校验结果。</p></blockquote>
+<hr>
+<h2 id="sec-23">10. 需要新增当前列表之外的频率怎么办</h2>
+<p>当前列表由预编译固件决定，工具仅校验并生成表格，不能单独让固件识别新频率。新增频率需要：</p>
+<ol><li>在 SCP-firmware <code>pll_lookup_table</code> 增加/确认对应 <code>(period, WCK ratio)</code> PLL 配置，或在构建中启用并验证 <code>ORBIT_PLL_SOLVER_EN</code>；</li><li>在 <code>ddr_t_ck_rate_map</code> 增加该内部 tCK 到速率的映射；</li><li>检查生成器 <code>lpddr4_config.py</code> / <code>lpddr5_config.py</code> / <code>sphy_v9r8_config.py</code> 的 memcfg/PHY 支持范围，并同步更新 <code>freq_plan.py</code> 的支持列表；</li><li>使用生成器做正/负向生成校验，并进行实板频率切换、压力与稳定性验证；</li><li>更新客户支持列表文档与工具页面版本。</li></ol>
+<p>在完成上述固件侧改动之前，请只使用第 2 节列出的支持频点，否则工具会拒绝生成；请勿通过手工改二进制绕过校验。</p>
+<h3 id="sec-24">10.1 关于 <code>ORBIT_PLL_SOLVER_EN</code></h3>
+<ul><li>SCP-firmware 的 <code>orbit_raw_functions.h</code> 定义了编译期宏 <code>ORBIT_PLL_SOLVER_EN</code>，默认值为 <strong>0</strong>（table-only 模式）；源码使用 <code>#ifndef</code>，因此只有固件重新编译时通过编译定义（例如 <code>-DORBIT_PLL_SOLVER_EN=1</code>）才能开启，<strong>不是运行期字段，也不能通过 timing table、GUI 或 Web API 切换</strong>。</li><li><code>build/scp.mk</code> 当前没有暴露 <code>ORBIT_PLL_SOLVER_EN</code> 的 make 选项，现有 <code>EXTRA_CONFIG_ARGS</code> 也不包含该宏；客户使用的预编译固件不能通过外部参数打开，需要改固件构建/源码后重新编译并刷写。</li><li>开启后，<code>orbit_change_period()</code> 在 <code>pll_lookup_table</code> 找不到 <code>(period, ratio)</code> 时才会调用 <code>find_optimal_pll_params_optimized()</code> 求解 M/S/P/K；已有表项仍优先使用。table-only 模式下查表失败会直接放弃 PLL 切换（避免写坏时钟）。</li><li>该 solver 在 SoC SCP 中目前属于未验证的 bring-up 路径：源码注释明确指出其 <code>f_actual</code> 自检的 <code>/32768</code> 公式与 <code>k/65536</code> 定义不一致（默认表项包含分数 K，说明表项需人工/正确公式生成）；启用前必须修正并做实板频率切换、锁定时间、稳定性验证。</li><li>GPU mode 的 <code>arise2_gpu</code> 当前 <code>orbit_raw_functions.c</code> 是固定 divisor switch 实现，<strong>没有</strong> <code>ORBIT_PLL_SOLVER_EN</code>/solver 逻辑；如需在 GPU 固件支持新频率，需要先移植/适配对应 PLL 逻辑并补齐其频点 case（当前快照也需核对 LP5 6000/1332 case）。</li></ul>
+<h3 id="sec-25">10.2 关于 <code>ddr_t_ck_rate_map</code> 与 <code>SwInfo</code></h3>
+<p>即使 PLL 能生成某个频率，固件里还有两处会约束或反映频率点：</p>
+<ol><li><strong>运行时 DVFS rate map（<code>mod_arise2_omc.c</code> 的 <code>ddr_t_ck_rate_map[]</code>）</strong><ul><li>只有表中的 <code>t_ck -&gt; rate</code>（如 LP5 1256→6400、1332→6000、1428→5600、1456→5500、1672→4800、2224→3600、2512→3200、5000→800；LP4 471→4246、938→2133、1631→1226、2500→800）才会被 <code>omc_ddr_rates_init()</code> 列入提供给 AP 的 rate 列表；</li><li><code>omc_rate_to_level()</code> / <code>set_ddr_rate()</code> 无法选择表外 t_ck；未知 t_ck 会被跳过/返回错误。新增频率必须同步扩展此表，否则启动/DVFS 邮件接口无法使用该档。</li></ul></li><li><strong><code>SwInfo</code>（<code>mod_arise2_sw_info</code>）的主频索引</strong><ul><li><code>sw_info.mem_info.ddr_info = (ddr_freq &lt;&lt; 24) | memory_size</code>，其中 <code>ddr_freq</code> 是 <code>enum mem_freq</code>（<code>MEM_FREQ_800=0, 1226, 1866, 2133, 2400, 2666, 2933, 3200, 3600, 4000, 4246, 4800, 5200, 5500, 5600, 6000, 6400, 6800...10000</code>）的枚举索引，占 6 bit；</li><li><code>omc_get_ddr_type_and_freq()</code> 和 <code>omc_get_ddr_freq_mhz()</code> 只根据 <strong>启动主频 <code>dram_t_ck</code></strong> 做 <code>switch</code> 映射：<ul><li>LP4：471→4246、938→2133、1631→1226、2500→800；</li><li>LP5：1256→6400、1332→6000、1428→5600、1456→5500、1672→4800、2224→3600、2512→3200、10000→800；其他情况默认落到 <code>MEM_FREQ_800</code>（800）。</li></ul></li><li>因此新增 <strong>主频</strong> 时还必须在这两个 <code>switch</code> 中增加 case/枚举（若枚举没有该速率）；否则不会报错，但 <code>SwInfo.DdrFreqIdx</code> 会静默变成 <code>MEM_FREQ_800(0)</code>，日志 <code>[DMC] DDR FREQ</code> 也会错误显示 800。</li><li><code>SwInfo</code> 只在启动初始化时记录一次<strong>主频</strong>，不记录 DFS 档位列表；运行时 DFS 档位列表以 <code>ddr_t_ck_rate_map</code>/间接邮箱 <code>GET_DDR_INFO</code> 为准。当前工具支持列表中的 5000（800M，最低 DFS 档）在 <code>omc_get_ddr_type_and_freq</code> 中依赖默认值得到 <code>MEM_FREQ_800</code>，功能等价但建议后续补显式 case。</li></ul></li></ol>
+<hr>
+<h2 id="sec-26">11. 与其他参考文档的关系</h2>
+<ul><li>参数完整关系与 SCP 传递链路：<code>docs/parameter-relationships.md</code></li><li>所有 timing/orbit 变量、CLI/JSON 示例：<code>docs/timing-table-variables-and-examples.md</code></li><li>客户自定义颗粒/容量/OMC 的约束：<code>docs/customer-customization-plan.md</code></li><li>固件镜像解析与 timing 替换安全边界：<code>docs/firmware-image-tool-plan.md</code></li><li>在线工具使用说明：<code>docs/web-deployment.md</code></li><li><strong>固件类型识别与 timing table 替换说明（SoC / GPU，含自动检测顺序、报告字段与安全校验）</strong>：<code>docs/firmware-timing-replace-guide.md</code></li><li><strong>Training / ODT / MR 约束与定义（主频门控、PHY ODT 0..7、MR 寄存器映射、MR 开放设计）</strong>：<code>docs/training-odt-constraints.md</code></li></ul></main></div>
+<footer class="doc-footer">DDR Timing Table Generator · rendered from docs/customer-frequency-plan-guide.md</footer>
+</body>
+</html>
