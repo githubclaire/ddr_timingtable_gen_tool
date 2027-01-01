@@ -135,10 +135,24 @@ The density-code mapping is coordinated with the timing-generator stage.
 
 Flow:
 
-1. `gen_timing_params.write()` creates `orbit_init_gen.h`
-2. The header contains `DENSITY_*` macros and `DEFAULT_DENSITY`
+1. `gen_timing_params.write()` creates `orbit_init_gen.h` and `mr_config_gen.h`
+2. `orbit_init_gen.h` contains position-encoded `DENSITY_*` macros
+   (`DENSITY_<d>` = index in the timing generator's density tuple) and
+   `DEFAULT_DENSITY`
 3. Python tries to read this file dynamically in `get_density_code()`
 4. The C path includes the same header via `_ORBIT_GET_DENSITY_`
+
+Density defaults differ by contract:
+
+- Standalone `gen_timing_params`: orbit density is `--orbit-config-density`,
+  else the first `--densities` value when supplied, else `16`.
+- Legacy `gen_timing_params`: orbit density is forced to `16` when neither
+  `--orbit-config-density` nor an explicit equivalent is supplied.
+- Standalone `gen_ddr_config`: `--density` if given, else `DEFAULT_DENSITY`
+  from `orbit_init_gen.h`, else `16`; legacy `gen_ddr_config` defaults to `16`.
+- `gen_ddr_config` maps macro `DDR_TYPE == 2` to LPDDR4 and every other value
+  to LPDDR5, so legacy `1`/`2` and standalone `5`/`2` both select the correct
+  layout.
 
 This design keeps Python and C density-code selection aligned.
 
@@ -151,39 +165,75 @@ Used when `--orbit-config-use-python` is enabled.
 `generate_orbit_config_bin(args)` in `gen_timing_params`:
 
 - translates CLI arguments into orbit-config field names
-- loads optional JSON overrides
+- loads optional JSON overrides from `--orbit-config-json`
+- validates merged overrides through `orbit_field_registry.validate_orbit_values`
 - determines the selected density and density code
-- calls `generate_orbit_config_binary(...)`
+- calls `generate_orbit_config_binary(...)` writing the prefix at `0x800`
 
 ### 9.2 C Reference Path
 
 Used when `--orbit-config-use-python` is not enabled.
+
+`gen_timing_params` rejects Python-only inputs on this path instead of
+silently ignoring them: `--orbit-config-json` (explicit
+`--orbit-config-json requires --orbit-config-use-python; the C orbit path does
+not parse JSON overrides`), custom `--orbit-*-odt-*` /
+`--orbit-mrr-byte-lane` / `--orbit-byte-lane-inversion`, and non-preset
+`--dram-tck`.
+
+`gen_ddr_config` supports two positional contracts:
+
+- **Standalone**: `<macro_ddr_type> <macro_two_channel>` plus
+  `--density/--freq-level/--default-ch/--byte-mode/--mixed/--dq-width/--num-rank/--target-ddr-size`.
+  It copies `ddr_config.h.template` to `ddr_config.h` if needed, compiles
+  `ddr_config_bin.c` against the root standalone support headers
+  (`arise2_omc.h`, `arise2_config.h`), and updates `ddr_timing_table.bin` in
+  place at `0x800` (truncated to 4096 bytes). Running it directly requires a
+  pre-existing timing table `<= 0x800` bytes.
+- **Legacy build**: six positionals
+  `<machine_mode> <use_release_config> <macro_ddr_type> <macro_two_channel>
+  <macro_freq_level> <macro_default_ch>` plus the topology options. It
+  validates capacity/geometry, stages generated `orbit_init_gen.h` /
+  `mr_config_gen.h` in a temporary include directory ahead of the firmware
+  (`use_release_config=0`) or static `include/`/`release/` (`use_release_config=1`)
+  include paths, compiles with `-DDDR_CONFIG_LEGACY_BIN=1`, and writes the
+  prefix bytes as `ddr_config.bin`. Legacy density defaults to 16 Gb.
 
 `gen_ddr_config`:
 
 - checks `gcc`
 - compiles `ddr_config_bin.c`
 - passes macros:
-  - `DDR_TYPE`
+  - `DDR_TYPE` (`2` = LPDDR4, otherwise LPDDR5)
   - `DDR_TWO_CHANNEL`
   - `ORBIT_DENSITY`
-- executes the compiled binary
+  - frequency/topology options (`DDR_FREQ_LEVEL`, `DDR_DEFAULT_CH`,
+    `ORBIT_BYTE_MODE`, `ORBIT_MIXED`, `ORBIT_DQ_WIDTH`, `ORBIT_NUM_RANK`,
+    `TARGET_DDRSIZE`)
+- executes the compiled binary (and optionally removes it with `--clean`)
 
 `ddr_config_bin.c`:
 
 - allocates `struct orbit_config`
 - calls the C `ddr_config_init(config)`
-- seeks to `EMMC_CM4_TIME_TB_SIZE`
-- writes the struct into `ddr_timing_table.bin`
+- seeks to `EMMC_CM4_TIME_TB_SIZE` and writes in place (standalone), or
+  writes the prefix bytes as `ddr_config.bin` in legacy mode
+- notices `DDR_CONFIG_LEGACY_BIN` selects the prefix-only legacy output
 
 ## 10. Helper Headers Produced by the Timing Stage
 
 | File | Why orbit-config generation needs it |
 | --- | --- |
-| `orbit_init_gen.h` | Density-code macros and `DEFAULT_DENSITY` |
-| `mr_config_gen.h` | Mode register macros and table-size macros used by the C code |
+| `orbit_init_gen.h` | Density-code macros, `DEFAULT_DENSITY`, `ORBIT_BYTE_MODE`/`ORBIT_MIXED` guards |
+| `mr_config_gen.h` | `LPDDR4_WDQS_CTRL_MODE`, `LPDDR5_ENHANCED_NT_ODT`, and `OMC_NUM_*` table-size macros used by the C/firmware code |
 
-This means orbit-config generation is downstream from timing generation even when the timing table itself is unchanged.
+`gen_timing_params.write()` always writes both headers in standalone and
+legacy timing paths. Both SCP and GPU firmware include `mr_config_gen.h` from
+`orbit_init.h` and `arise2_omc.h`. Current firmware does not reference
+`LPDDR4_WDQS_CTRL_MODE`; the `LPDDR5_ENHANCED_NT_ODT` check in `orbit_init.c`
+remains commented out (the generated macro is emitted but not actively
+enforced). This means orbit-config generation is downstream from timing
+generation even when the timing table itself is unchanged.
 
 ## 11. Observed Design Pattern
 

@@ -54,23 +54,35 @@ flowchart LR
 
 ### 1.1 两个入口、同一条数据链
 
-本仓库内部有两条等价路径：
+本仓库内部支持 standalone 与 legacy 两套 CLI 契约，两条路径最终写入同一 `orbit_config` 布局：
 
 ```text
-路径 A（GUI / 新版 CLI）:
+路径 A（GUI / 独立 CLI，standalone 契约）:
   GUI form / CLI args
-    -> gen_timing_params
+    -> gen_timing_params [options] periods...（无前导位置参数）
        -> GenTimingParam.calculate()  -> timing table (0x000)
-       -> ddr_config_init()           -> orbit_config prefix (0x800)
+       -> ddr_config_init()（Python）或
+          gen_ddr_config <macro_ddr_type> <macro_two_channel>（C，2 个位置参数）-> orbit prefix (0x800)
+       -> 同时写 orbit_timing_params.c（默认）、orbit_init_gen.h、mr_config_gen.h
     -> ddr_timing_table.bin (4 KiB)
 
-路径 B（SCP-firmware 原有构建流程）:
-  build/scp.mk
-    -> gen_timing_params ...        -> timing_table.bin
-    -> gen_ddr_config ...           -> ddr_config.bin
+路径 B（SCP/GPU 原有构建流程，legacy 契约）:
+  build/scp.mk / build/gpu.mk
+    -> gen_timing_params <machine_mode> <use_release_timing> [options...]
+       -> timing_table.bin + orbit_init_gen.h + mr_config_gen.h
+          （use_release_timing=1 时读取 release/{dram_type}_timing_params.h，
+            只输出 timing_table.bin，跳过 orbit 生成）
+    -> gen_ddr_config <machine_mode> <use_release_config> <macro_ddr_type>
+                      <macro_two_channel> <macro_freq_level> <macro_default_ch>
+       -> ddr_config.bin（orbit prefix 字节，C 侧 DDR_CONFIG_LEGACY_BIN=1）
     -> dd 合成 4 KiB 文件（0x000 放 timing，0x800 放 orbit）
     -> ddr_timing_table_lpddr4.bin / _lpddr5.bin
 ```
+
+- `gen_ddr_config` 支持 6 个位置参数（legacy，写 `ddr_config.bin`）或 2 个位置参数（standalone，原地写已有 `ddr_timing_table.bin` 的 `0x800` 并截断到 4096B；要求 timing 表已存在且 `<= 0x800` 字节）。
+- legacy `gen_ddr_config` 只把生成的 `orbit_init_gen.h`/`mr_config_gen.h` 放进临时 include 目录并置于固件或 `include/`+`release/` 之前，避免仓库根 standalone 头文件遮蔽固件头；`use_release_config=1` 使用静态 `include/`/`release/` 头文件。
+- `DDR_TYPE == 2` 选择 LPDDR4，其余值选择 LPDDR5，因此 legacy 的 `1`/`2` 与 standalone 的 `5`/`2` 都兼容。
+- C orbit 路径会显式拒绝 `--orbit-config-json`（`--orbit-config-json requires --orbit-config-use-python; the C orbit path does not parse JSON overrides`）、自定义 `--orbit-odt-*`/`mrr`/lane 字段和非预设 `--dram-tck`；这些覆盖必须使用 `--orbit-config-use-python`。
 
 两条路径必须产生**字节一致**的结果，仓库用 `tests/test_c_python_parity.py`、`tests/test_build_scp_parity.py` 和 `tests/test_original_toolchain_compare.py` 固化为回归门禁。
 
@@ -111,9 +123,9 @@ flowchart TD
 | SCP-firmware 输入 | `scp.mk` 中的使用 | 生成器入口 | 写入 `orbit_config` / timing 的字段 | 固件侧消费者 |
 |---|---|---|---|---|
 | `DDR_FREQ_LEVEL`（0..4） | `ifeq` 选择 `TIMING_FREQS_DDR5/DDR4`；并作为 `gen_ddr_config` 第 5 个参数和 `-DDDR_FREQ_LEVEL` | `--orbit-freq-level` / `ddr_config_init(ddr_freq_level=...)` | `dram_t_ck`、`dfs_lvl_t_ck[]`、`timingtable_size` | `orbit_init()` 按精确 `t_ck` 查 timing 行；`mod_arise2_omc.c` 的 `ddr_t_ck_rate_map[]` |
-| `DRAM_TYPE_LPDDR4=2` / `DRAM_TYPE_LPDDR5=1` | `-DDDR_TYPE=...` 编译 `arise2_omc.h`/`ddr_config.h`；选择 `gen_timing_params` 的 `--dram-type` | `--dram-type lpddr4/lpddr5` | LP5 额外字段（`lp5_mr*`、`zq_bg_mode` 等）、`bg_intr_size`、`phy/omc_freq_ratio`、timing entry 布局 | 运行时按 `DRAM_TYPE_LPDDR4/5` 编译分支 |
+| `DRAM_TYPE_LPDDR4=2` / `DRAM_TYPE_LPDDR5=1` | `-DDDR_TYPE=...` 编译 `arise2_omc.h`/`ddr_config.h`；选择 `gen_timing_params` 的 `--dram-type` | `--dram-type lpddr4/lpddr5`；`gen_ddr_config` macro 值 `2`→LP4、其他→LP5（standalone 用 `5`/`2`） | LP5 额外字段（`lp5_mr*`、`zq_bg_mode` 等）、`bg_intr_size`、`phy/omc_freq_ratio`、timing entry 布局 | 运行时按 `DRAM_TYPE_LPDDR4/5` 编译分支 |
 | `DDR_TWO_CHANNEL`（0/1） | `gen_ddr_config` 第 4 个参数；`-DDDR_TWO_CHANNEL` 同时传给 SCP 固件 | `--two-channel` / `two_channel=True` | `region_start/end` 地址减半、`omc_channel=2`、`base_addr_id[0..3]`、结构体数组长度 `NUM_OF_OMC/PHY=4`、prefix 436 B | `mod_arise2_omc.c` 通道数、固件结构布局 |
-| `DDR_DEFAULT_CH`（0/1） | `gen_ddr_config` 第 6 个参数；`-DDDR_DEFAULT_CH` | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、对应 `base_addr`/`phy_base_addr` 选择 OMC0 或 OMC1 地址；双通道时被忽略 | 单通道启动时使用哪个 OMC/PHY |
+| `DDR_DEFAULT_CH`（0/1） | `gen_ddr_config` 第 6 个参数（legacy）；standalone 用 `--default-ch` | `--orbit-default-ch` / `default_ch` | 单通道时 `omc_channel=0/1`、对应 `base_addr`/`phy_base_addr` 选择 OMC0 或 OMC1 地址；双通道时被忽略 | 单通道启动时使用哪个 OMC/PHY |
 | `DRAM_TYPE` 选择结果（merge 默认） | `pack_configs ... --default timing_table_<DDR_TYPE>` | — | 选择 `lpddr4` 或 `lpddr5` 那一份 4 KiB 镜像 | SCP/芯片侧当前板卡 DDR 类型 |
 | `SPHY_V9R8_EMUL` / `TARGET_MACHINE` | 特定机器追加 `--emulation` 等 | `--emulation` | 影响 PHY timing 参数（如 rd_pre_type 强制 0） | PHY 训练/寄存器配置 |
 | `TARGET_DDRSIZE` | `Arise2_soc.mk` 由 `DDR_DENSITY_GB/DDR_NUM_RANK/DDR_MIXED/DDR_TWO_CHANNEL/DDR_DQ_WIDTH` 推导（可显式覆盖） | `--target-ddr-size` → `gen_ddr_config -DTARGET_DDRSIZE=...` | 决定 `orbit_config.region_start/region_end/num_of_region`（以及固件编译期容量/内存映射） | `mod_arise2_omc.c`、`system_mmap.h`、`orbit_init.c` |
@@ -144,6 +156,8 @@ DDR4:
 ```
 
 注意：LP4 的 `--write-odt-upto 1250` 会被 `gen_timing_params` 在解析阶段钳位为 **1249**（`write_odt_upto > 1249` 分支）。
+
+默认值说明：SCP/GPU 构建与 GUI 使用 `--write-lecc-upto/--read-lecc-upto 625`、`--wck-1to4-upto 630`、`--write-odt-upto` 10000（LP5）/1249（LP4）；直接调用 CLI 时，argparse 为保持原始工具行为保留裸默认（`read/write-lecc-upto=0`、`wck-1to4-upto=625`、`write-odt-upto=0`）。legacy `gen_timing_params` 的 `--wck-always-on-from/upto` 默认为 `1000000/1000000`，standalone 为 `1/0`（退化窗口，默认关闭）；直接 CLI 调用时打印/复现构建参数应显式传入上述阈值。
 
 ### 2.4 SCP-firmware `DDR_FREQ_LEVEL` 与 `TIMING_FREQS_*`
 
@@ -207,7 +221,7 @@ else:
 
 因此：
 - LP5 `period 314` + `wck_1to4_upto >= 314` → `tCK = 1256` → 对应 level 0 的 `dram_t_ck`。
-- LP5 level 4 需要 tWCK 628 得到 2512；SCP 构建使用 `--wck-1to4-upto 630`，故 628 仍按 ×4；若把阈值降到 625，628 会按 ×2 得到 1256，**无法匹配** level 4 的 `dram_t_ck=2512`。
+- LP5 level 4 需要 tWCK 628 得到 2512；SCP/GPU 构建与 GUI 使用 `--wck-1to4-upto 630`（含 level 0 的 period 628），故 628 仍按 ×4；若把阈值降到 625（直接 CLI 的裸默认值），628 会按 ×2 得到 1256，**无法匹配** level 0/4 的 `2512`，因此直接 CLI 生成含 628→2512 的 level 0 预设时必须显式传 `--wck-1to4-upto 630`。
 - LP5 慢点 `2500` 超过 1:4 上限，按 ×2 得到 5000（800M 档位）。
 
 ### 3.4 GUI / 生成器联动与二进制解析规则（2026-12-31 更新）
@@ -260,8 +274,11 @@ else:
      memcfg 范围仍按 LP4/LP5 既有规则校验（`lpddr4_config.py` /
      `lpddr5_config.py`）。
   校验失败时 GUI/Web API 拒绝生成并显示原因；直接 CLI 在显式传
-  `--orbit-freq-level`、`--dram-tck` 或 `--orbit-config-json` 时同样拒绝
-  （未显式传这些频率选择参数的旧版直调路径保留兼容，不做频率联动校验）。
+  `--orbit-freq-level`、`--dram-tck`、`--orbit-config-json` 或通过
+  `--config` 提供对应键（`orbit_freq_level`/`dram_tck`/`orbit_config_json`）
+  时同样拒绝（未显式传这些频率选择参数的旧版直调路径保留兼容，不做频率
+  联动校验）。直接 CLI 的 `--orbit-config-json` 只能配合
+  `--orbit-config-use-python`，C 路径会直接报错退出而不是忽略 JSON。
 - 解析已有二进制时 `gui.py::_derive_freq_level()` 从 `dram_t_ck` 反查：
   - LP5: `{1256:0, 1332:1, 1456:2, 1672:3, 2512:4}`
   - LP4: `{471:0, 938:2, 1631:3, 2500:4}`（level 0/1 二进制完全相同，无法区分，通常报 0）
@@ -443,7 +460,7 @@ bounds:
 5. **WCK always-on**：LP5 周期在阈值以上时检查窗口 `[upto, from]` 覆盖该 period（注意 0=1e6 的 unbounded 语义）。
 6. **拓扑一致性**：`Ranks=1` 时 Mixed 无效；Dual Channel 打开时 Default OMC 选择被忽略；`orbit-byte-mode` 与 `dq-width` 已强制联动（`dq_width=8` ⇔ `byte_mode=1`，其他 DQ 宽度必须 `byte_mode=0`）；`TARGET_DDRSIZE` 默认由 topology 推导并经 `--target-ddr-size` 与 `gen_ddr_config -DTARGET_DDRSIZE` 传入，需与整机内存布局一致。
 7. **容量/Region**：`>2GB` 为双 region（高区=`TARGET_DDRSIZE-2GB`），`<=2GB` 为单 region0（region1=0）；2ch 时启用 region 地址 `/2`。完整 `<2GB` 启动链需额外低容量内存布局改造，当前只完成生成侧/`system_mmap.h` 适配。
-8. **镜像拼接**：`gen_ddr_config` 写入的 orbit prefix 位于 `0x800`，长度 388/436 B；`timing_table.bin` 超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
+8. **镜像拼接**：standalone `gen_ddr_config` 原地写入已有 `ddr_timing_table.bin` 的 orbit prefix（位于 `0x800`，长度 388/436 B，截断到 4096B，要求 timing 表已存在且 `<= 0x800` 字节）；legacy `gen_ddr_config` 输出 prefix 字节为 `ddr_config.bin` 由构建脚本合成。timing 表超过 `0x800` 会被拒绝（最多 6 LP4/5 LP5 条）。
 9. **字段宽度**：`periodic_training_period` 存 uint16，SCP 源码字面量 164000 在二进制中实际为 32928；当前 UI/工具默认直接显示有效值 32928，并拒绝 >65535 的输入。`dynamic_*_threshold` 写入硬件 16-bit 字段，同样限制 0..65535。
 
 ---
@@ -458,8 +475,10 @@ bounds:
 | PHY 调整表 | `sphy_v9r8_config.py` |
 | Orbit 结构与 density 编码 | `orbit_config.py` / `orbit_tables.py` |
 | Orbit 默认值/freq level 表/容量推导 | `ddr_config_init.py`（`calculate_target_ddr_size_mb()` / `target_ddr_size_mb`） |
-| C 侧参考实现/模板 | `ddr_config.h.template` / `ddr_config_bin.c` / `gen_ddr_config`（支持 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size`） |
+| C 侧参考实现/模板 | `ddr_config.h.template` / `ddr_config_bin.c` / `gen_ddr_config`（支持 legacy 6 位置参数与 standalone 2 位置参数，以及 `--density/--num-rank/--mixed/--dq-width/--byte-mode/--target-ddr-size`，支持 `--clean`） |
 | GUI 参数收集、预览、解析 | `gui.py` / `templates/gui.html` |
 | 与 SCP 参数/原始工具链一致性测试 | `tests/test_build_scp_parity.py` / `tests/test_original_toolchain_compare.py` |
+| ODT/MR 矩阵与 GUI JS 行为测试 | `tests/test_odt_mr_matrix.py` / `tests/test_ui_js_behavior.py` + `tests/js/odt_ui_harness.js` |
+| 真实固件产物与固件消费静态检查 | `tests/test_real_firmware_artifacts.py` / `tests/test_firmware_odt_static.py` |
 | C/Python 字节一致性、布局、解析 | `tests/test_c_python_parity.py` / `tests/test_struct_layout.sh` / `tests/test_timing_parse_compare.py` |
 | SCP-firmware 源头 | `SCP-firmware/product/arise2/module/arise2_omc/include/ddr_config.h`、`build/scp.mk`、`orbit_init.c`、`mod_arise2_omc.c` |

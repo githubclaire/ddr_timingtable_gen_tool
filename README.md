@@ -70,6 +70,17 @@ The orbit_config layout and defaults track these SCP-firmware headers:
 
 ## CLI Parameters
 
+### Generator Contracts (Legacy Build vs Standalone)
+
+The generator supports both the legacy SCP/GPU build contract and the standalone debugging contract:
+
+- **Standalone `gen_timing_params`**: `gen_timing_params [options] periods...` (no leading positionals). Writes a 4 KiB `ddr_timing_table.bin` (timing at `0x000`, orbit prefix at `0x800`), always writes `orbit_init_gen.h` and `mr_config_gen.h`, and defaults `-o/--output` to `orbit_timing_params.c`.
+- **Legacy build `gen_timing_params`**: two leading `0/1` tokens select `<machine_mode> <use_release_timing>` (`gen_timing_params 1 0 ...`). Writes `timing_table.bin` (and defaults output to `orbit_timing_params.h`); `use_release_timing=1` reads `release/<dram_type>_timing_params.h` and emits only `timing_table.bin` without orbit-config generation. Legacy orbit density defaults to 16 Gb unless `--orbit-config-density` is given.
+- **Standalone `gen_ddr_config`**: `gen_ddr_config <macro_ddr_type> <macro_two_channel> [options]`. Reads existing `ddr_timing_table.bin`, writes the orbit prefix in place at `0x800`, and truncates to 4096 bytes; the timing table must already exist and be `<= 0x800` bytes.
+- **Legacy build `gen_ddr_config`**: six positionals `<machine_mode> <use_release_config> <macro_ddr_type> <macro_two_channel> <macro_freq_level> <macro_default_ch>`. Writes `ddr_config.bin` (orbit prefix only) for the build script to combine with `timing_table.bin`; `use_release_config=1` resolves static `include/` and `release/` headers, while `use_release_config=0` resolves the SCP/GPU firmware headers. Generated `orbit_init_gen.h`/`mr_config_gen.h` are staged in a temporary include directory so standalone support headers cannot shadow firmware headers.
+- `DDR_TYPE == 2` selects LPDDR4 and all other values select LPDDR5 (`arise2_omc.h`), so legacy `1`/`2` and standalone `5`/`2` macro values are both compatible.
+- On the C orbit path, custom `--orbit-odt-*`, `--orbit-mrr-byte-lane`, `--orbit-byte-lane-inversion`, non-preset `--dram-tck`, and `--orbit-config-json` are rejected; use `--orbit-config-use-python` for those. `--orbit-config-json` is never silently ignored.
+
 ### Timing Parameters (Original)
 All original `gen_timing_params` arguments supported:
 - `--dram-type`: LPDDR4 or LPDDR5
@@ -128,8 +139,9 @@ All original `gen_timing_params` arguments supported:
 - `--orbit-config-density`: Density (Gb) for orbit_config (defaults to first --densities or 16)
 - `--orbit-default-ch`: Single-channel OMC selection (0=OMC0, 1=OMC1; runtime-selectable in 1ch firmware when generated table is used)
 - `--target-ddr-size`: Total DDR capacity in MB (default derived from topology; valid range 1024..32768 MB and <= geometry, MB-aligned). Determines `num_of_region/region_start/region_end` (single region <=2GB, DRAM0 2GB + DRAM1 remainder >2GB; 2ch stores addresses /2)
-- `--orbit-config-json`: JSON file with field overrides (used by the Python orbit path, add `--orbit-config-use-python`)
+- `--orbit-config-json`: JSON file with field overrides; requires `--orbit-config-use-python` (the C orbit path rejects it explicitly instead of ignoring the file)
 - `--orbit-config-use-python`: Use Python instead of C implementation
+- Frequency-plan defaults: the GUI and SCP/GPU build use `--wck-1to4-upto 630` and explicit timing thresholds (`read/write-lecc-upto 625`, `write-odt-upto` 10000 LP5 / 1249 LP4), while bare CLI defaults preserve upstream values (`--wck-1to4-upto 625`, `--read/write-lecc-upto 0`, `--write-odt-upto 0`). Direct CLI frequency-plan validation runs only when `--orbit-freq-level`, `--dram-tck`, `--orbit-config-json` (or equivalent `--config` keys) is supplied; include `--wck-1to4-upto 630` for LP5 presets containing `628` targeting internal `2512`. Legacy `--wck-always-on-from/upto` defaults are `1000000/1000000`; standalone defaults are `1/0`.
 - Runtime capacity/1ch OMC changes are validated by `firmware_image.py` when replacing a table into a FIP/FWU_FIP/FWPK/GPU flash image (allowed as warned changes for same DRAM type/channel); see `docs/runtime-ddr-config-changes.md` and `docs/timing-table-variables-and-examples.md`
 
 ## Web GUI
@@ -284,7 +296,15 @@ python3 -m unittest discover -v tests
 ./tests/test_struct_layout.sh
 python3 -m unittest tests.test_c_python_parity -v
 python3 -m unittest tests.test_golden_refs -v
+python3 -m unittest tests.test_odt_mr_matrix tests.test_ui_js_behavior -v
+python3 -m unittest tests.test_real_firmware_artifacts tests.test_firmware_odt_static -v
 ```
+
+`test_ui_js_behavior` runs the real GUI JavaScript blocks in a Node DOM stub
+(skips if Node is unavailable). `test_real_firmware_artifacts` and
+`test_firmware_odt_static` cross-check real built SCP/GPU artifacts and firmware
+trees when present; they skip cleanly when paths are absent (override with
+`ARISE2_BUILD_BIN_DIRS`, `ARISE2_SCP_FIRMWARE`, `ARISE2_GPU_FIRMWARE`).
 
 ## JSON Configuration
 

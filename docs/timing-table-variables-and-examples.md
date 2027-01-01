@@ -1,7 +1,7 @@
 # Timing Table 可控制变量与修改方式（含示例）
 
 > 适用仓库：`/home/se/git/ddr_timingtable_gen_tool`（4 KiB timing table / orbit_config 生成与替换工具）
-> 更新日期：2026-12-30
+> 更新日期：2027-01-01
 > 相关文档：[training-odt-constraints.md](training-odt-constraints.md)（Training/ODT/MR 约束与定义）、[runtime-ddr-config-changes.md](runtime-ddr-config-changes.md)（从仅替换 timing 参数到运行时容量/1ch OMC 配置的改动与原因）、[parameter-relationships.md](parameter-relationships.md)（参数关系与 SCP 传递链路）、[customer-customization-plan.md](customer-customization-plan.md)（整机适配与板测记录）、[firmware-image-tool-plan.md](firmware-image-tool-plan.md)（FIP/FWU_FIP/FWPK 解析与替换方案）。
 
 ## 1. 文件契约与可修改边界
@@ -56,6 +56,8 @@
 | 仿真/校验/报告 | `--emulation`、`--check-jedec`、`--emit-report`、`--emit-container` | 仿真 PHY timing / JEDEC 检查 / `.report.txt` / `.container` | `--check-jedec` 做保守 JEDEC 下限校验；板测仍以 `--emit-report` 和实板为准 |
 | 计算字段 | `timing_param[21]`、`timing_param_derate[2]`、`dfi_timing_param[8]`、密度 arrays、`wck_ratio`/`rl` 等 | timing entry 二进制内容 | 由上述输入和 `lpddr4_config.py`/`lpddr5_config.py`/`sphy_v9r8_config.py` 计算；不建议手工改二进制，除非做底层调试并用工具重新解析验证 |
 
+> 阈值默认值：GUI 与 SCP/GPU 构建使用 `--write-lecc-upto/--read-lecc-upto 625`、`--wck-1to4-upto 630`、`--write-odt-upto` 10000（LP5）/1249（LP4）；裸 CLI 为保持原始工具行为默认 `read/write-lecc-upto=0`、`wck-1to4-upto=625`、`write-odt-upto=0`，直接 CLI 复现构建参数时应显式传入。legacy `gen_timing_params` 的 `--wck-always-on-from/upto` 默认 `1000000/1000000`，standalone 默认 `1/0`（退化窗口，默认关闭）。直接 CLI 的频率联动校验仅在显式传 `--orbit-freq-level`、`--dram-tck`、`--orbit-config-json` 或 `--config` 对应键时触发；LP5 level 0 预设含 `628→2512`，因此必须带 `--wck-1to4-upto 630`（CLI 默认 625 会使 628 变成 1256 并被拒绝）。
+
 ### 2.2 orbit_config 半区（位于 `0x800`）
 
 #### 拓扑、容量、频率与运行时字段
@@ -108,7 +110,7 @@
 
 #### 仅 JSON/GUI 额外可设置的字段
 
-`gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`；C 路径不解析 JSON 覆盖）。除上述 CLI 对应字段外，还可覆盖例如：
+`gen_timing_params` 的 Python orbit 路径会把 `--orbit-config-json` 的键值按 `orbit_config` 字段覆盖（需同时加 `--orbit-config-use-python`）。C orbit 路径**不会解析** JSON 覆盖，且现在会显式报错退出（`--orbit-config-json requires --orbit-config-use-python; the C orbit path does not parse JSON overrides`），不会静默忽略；同样，自定义 `--orbit-odt-*`、`--orbit-mrr-byte-lane`、`--orbit-byte-lane-inversion` 以及非预设 `--dram-tck` 在 C 路径也被拒绝。除上述 CLI 对应字段外，还可覆盖例如：
 
 - `dfs_lvl_t_ck`：3 项数组，覆盖 DFS 档位（必须严格慢于 `dram_t_ck`、从 Level 0 连续、严格递增、唯一且每个值都精确存在于 timing table 前 4 行；仅支持 SCP PLL/rate-map 点；未用槽位填 0，`timingtable_size` 按有效非零项数量推导）；`dram_t_ck` 可在 JSON 中显式覆盖主频（同样必须满足精确匹配与支持频点约束）；
 - `link_err_cnt_th`、`mrr_byte_lane`、`byte_lane_inversion` 以及 `odt_override_mask`/`odt_*` 等 registry 中暴露的标量字段（均已在 UI/CLI 暴露；`mrr_byte_lane`/`byte_lane_inversion` 范围 0..255，ODT mask 0..0x1FFF、code 0..7/CS 0..3）；
@@ -119,7 +121,7 @@
 
 ### 3.1 一次性生成（推荐）
 
-在 `/home/se/git/ddr_timingtable_gen_tool` 下使用 `gen_timing_params`：它先生成 `0x000..0x7FF` timing entries，再生成 `0x800` orbit_config，写出 4 KiB `ddr_timing_table.bin`。默认用 C 参考路径（调用 `gen_ddr_config`），加 `--orbit-config-use-python` 使用 Python 实现（两条路径在相同参数下应逐字节一致）。
+在 `/home/se/git/ddr_timingtable_gen_tool` 下使用 `gen_timing_params`（**standalone 契约**：无前导 `0/1` 位置参数）：它先生成 `0x000..0x7FF` timing entries，再生成 `0x800` orbit_config，写出 4 KiB `ddr_timing_table.bin`，并总是写出 `orbit_timing_params.c`（默认 `-o`）、`orbit_init_gen.h`、`mr_config_gen.h`。默认用 C 参考路径（调用 `gen_ddr_config` 的 2 位置参数形式），加 `--orbit-config-use-python` 使用 Python 实现（两条路径在相同参数下应逐字节一致）。若前两个位置参数恰好是 `0`/`1`，则按 legacy 契约解析 `<machine_mode> <use_release_timing>`（见 3.3 节）。
 
 ```bash
 cd /home/se/git/ddr_timingtable_gen_tool
@@ -159,12 +161,22 @@ EOF
 
 注意：`periodic_training_period` 结构体字段为 uint16（有效范围 1000..65535）；当前工具对 >65535 的值会报错拒绝，不再静默截断。SCP `ddr_config.h` 的源码字面量 `164000` 赋给 uint16 时实际存储为 `32928`，因此 UI/registry/CLI 默认使用有效值 `32928`。`dynamic_self_refresh_threshold` / `dynamic_power_down_threshold` 写入 TIMING_CONFIGURE 的 16-bit 字段，同样限制 0..65535。
 
-### 3.3 SCP 构建路径（复现固件内默认表）
+### 3.3 SCP/GPU 构建路径与生成器双契约（复现固件内默认表）
 
-`build/scp.mk` 调用的是 `toolchains/ddr_timingtable_gen_tool` 中的生成器（与独立仓库同源，但 `gen_ddr_config` 采用面向构建的 6 个位置参数接口）：
+生成器同时支持 **legacy 构建契约** 与 **standalone 契约**：
+
+**Legacy 构建契约**（`build/scp.mk` / `build/gpu.mk` 调用 `toolchains/ddr_timingtable_gen_tool`）：
 
 ```bash
 cd /home/se/git/arise2/toolchains/ddr_timingtable_gen_tool
+
+# 1) timing 表 + 辅助头（前两个 0/1 为 machine_mode / use_release_timing）
+./gen_timing_params 1 0 <timing 选项...> 333 418 628 2500
+#    输出 timing_table.bin、orbit_init_gen.h、mr_config_gen.h（默认 -o orbit_timing_params.h）
+#    use_release_timing=1 时读取 release/{dram_type}_timing_params.h，只写 timing_table.bin，跳过 orbit 生成；
+#    legacy 未指定 --orbit-config-density 时 orbit_config 默认密度固定为 16 Gb。
+
+# 2) orbit_config prefix（6 个位置参数为 legacy 形态）
 ./gen_ddr_config 1 0 1 0 1 1 \
   --density 16 --num-rank 1 --mixed 0 --dq-width 16 --byte-mode 0 \
   --target-ddr-size 4096 --clean
@@ -173,9 +185,26 @@ cd /home/se/git/arise2/toolchains/ddr_timingtable_gen_tool
 # 输出 ddr_config.bin（orbit_config prefix），构建脚本再与 timing_table.bin 合成 4 KiB 表
 ```
 
-> 注意：`toolchains/ddr_timingtable_gen_tool/gen_ddr_config` 通过相对路径 `../../build/arise2/include`、`../../SCP-firmware/...`（或 `../../arise2_gpu/...`）查找头文件，需在原仓库目录结构下运行，不能把该目录单独拷贝到其他位置直接执行。
+- legacy `gen_ddr_config` 仅把生成的 `orbit_init_gen.h`/`mr_config_gen.h` 放进临时 include 目录，并置于固件 include 或 `include/`+`release/` 之前；`use_release=0` 使用 SCP/GPU 固件头（`../../SCP-firmware/...` 或 `../../arise2_gpu/...` + `../../build/arise2/include`），`use_release=1` 使用静态 `include/` 和 `release/` 头文件。`toolchains` 中的旧 `include/`/`release/` 头保持不动以兼容旧 release 路径。
+- `gen_ddr_config` 通过 `DDR_TYPE == 2` 判断 LPDDR4，其余值全部按 LPDDR5 编译，所以 legacy 的 `1`（LP5）/`2`（LP4）与 standalone 的 `5`（LP5）/`2`（LP4）宏参数都兼容。
+- legacy C 编译带 `-DDDR_CONFIG_LEGACY_BIN=1`，`ddr_config_bin.c` 把 prefix 字节写到 `ddr_config.bin`；`use_release_timing=1`/`use_release=1` 的行为与原始工具链一致。
+- 注意 legacy `gen_ddr_config` 通过相对路径查找固件/构建头，需在仓库目录结构（toolchains 或等价目录树）下运行。
 
-独立仓库的 `./gen_ddr_config` 是面向单独调试的 2 位置参数包装（`macro_ddr_type macro_two_channel`，其余用 `--density/--freq-level/--default-ch/--byte-mode/--mixed/--dq-width/--num-rank/--target-ddr-size`），`gen_timing_params` 会自动调用它。两套入口最终写入同一 `orbit_config` 布局，改动时需保持 C/Python 与两边参数一致（见 `tests/test_build_scp_parity.py`、`tests/test_c_python_parity.py`）。
+**Standalone 契约**（独立仓库单独调试，也拥有根目录 `arise2_omc.h`/`arise2_config.h` 支持头）：
+
+```bash
+cd /home/se/git/ddr_timingtable_gen_tool
+./gen_timing_params [选项...] 333 418 628 2500
+#   写出 ddr_timing_table.bin（4 KiB）、orbit_timing_params.c（默认）、orbit_init_gen.h、mr_config_gen.h
+./gen_ddr_config 5 0 --density 16 --freq-level 1 --default-ch 1 --clean
+#   2 个位置参数为 macro_ddr_type macro_two_channel，原地写已有 ddr_timing_table.bin 的 0x800 并截断到 4096B；
+#   直接运行时要求 timing 表已存在且 <= 0x800 字节；默认密度取 --density，否则 orbit_init_gen.h 的 DEFAULT_DENSITY，否则 16。
+```
+
+- standalone `gen_timing_params` 默认密度为 16（未给 `--orbit-config-density` 时，若给 `--densities` 则取第一个值）；它自动调用 2 位置参数 `gen_ddr_config`，两者最终写入同一 `orbit_config` 布局。
+- **C 路径限制**：`--orbit-config-json`、自定义 `--orbit-odt-*`/`--orbit-mrr-byte-lane`/`--orbit-byte-lane-inversion` 与非预设 `--dram-tck` 都必须使用 `--orbit-config-use-python`；C 路径会显式报错，不会静默忽略。
+- `gen_timing_params.write()` 在 standalone 与 legacy 都会写 `orbit_init_gen.h` 和 `mr_config_gen.h`；`mr_config_gen.h` 包含 `LPDDR4_WDQS_CTRL_MODE` 和 `LPDDR5_ENHANCED_NT_ODT`（当前固件未主动引用前者、后者的 MR0 检查仍为注释状态，但 SCP/GPU 头文件均 include 该头）。
+- 改动时需保持 C/Python、standalone/legacy 与原始工具链字节一致，并运行 `tests/test_build_scp_parity.py`、`tests/test_c_python_parity.py`、`tests/test_original_toolchain_compare.py`（冻结 legacy oracle）与 `tests/test_odt_mr_matrix.py`。
 
 ### 3.4 替换到 FIP/FWU_FIP/FWPK
 

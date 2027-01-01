@@ -38,6 +38,34 @@ Supported variants and workflows:
 | `ddr_image_tool.py` | CLI `parse` / `extract` / `replace` for raw timing tables, FWPK, FIP/FWU_FIP and GPU full flash images. |
 | `firmware_image.py` | Content-based image detection, FIP/FWPK parsing, compatibility checks and byte-preserving replacement. |
 
+### 2.1 Generator CLI Contracts
+
+`gen_timing_params` and `gen_ddr_config` accept two contracts so the same
+runtime files can serve both the SCP/GPU firmware build scripts and standalone
+debugging:
+
+- **Standalone**: `gen_timing_params [options] periods...` has no leading
+  positionals and writes the full 4 KiB `ddr_timing_table.bin` plus
+  `orbit_timing_params.c` (default), `orbit_init_gen.h`, and `mr_config_gen.h`.
+  `gen_ddr_config <macro_ddr_type> <macro_two_channel> [options]` updates
+  `ddr_timing_table.bin` in place at `0x800` (the existing timing table must be
+  `<= 0x800` bytes) and truncates to 4096 bytes.
+- **Legacy build**: two leading `0/1` tokens on `gen_timing_params` encode
+  `<machine_mode> <use_release_timing>`. It writes `timing_table.bin` and
+  helper headers (default output `orbit_timing_params.h`); with
+  `use_release_timing=1` it parses `release/<dram_type>_timing_params.h` and
+  writes only `timing_table.bin`. `gen_ddr_config` takes six positionals
+  `<machine_mode> <use_release_config> <macro_ddr_type> <macro_two_channel>
+  <macro_freq_level> <macro_default_ch>` and writes `ddr_config.bin` (the
+  orbit prefix only) for the build to merge with `timing_table.bin`.
+- Legacy mode stages generated `orbit_init_gen.h`/`mr_config_gen.h` in a
+  temporary include directory ahead of the firmware or release include paths,
+  preserving legacy `include/`/`release/` header behavior. `DDR_TYPE == 2`
+  selects LPDDR4 and every other value selects LPDDR5.
+- On the C orbit path, custom ODT/MRR/lane overrides, non-preset
+  `--dram-tck`, and `--orbit-config-json` are rejected; the Python path
+  (`--orbit-config-use-python`) is required for those.
+
 ## 3. High-Level Component Model
 
 ### 3.1 Timing Generation Subsystem
@@ -111,7 +139,13 @@ outside the target slot and re-parses the output. Customer-facing details:
 
 This subsystem validates Python/C compatibility, GUI round-trips, parser
 correctness, frequency-plan constraints, static-site behavior, firmware image
-replacement and parameter coverage.
+replacement and parameter coverage. Newer layers include executable JS tests
+for the ODT/MR GUI behavior (`tests/test_ui_js_behavior.py` +
+`tests/js/odt_ui_harness.js`), a 13-bit ODT/MR serialization/CLI/JSON/C-path
+matrix (`tests/test_odt_mr_matrix.py`), real built firmware parse/replace
+round-trips (`tests/test_real_firmware_artifacts.py`, skipped when artifacts are
+absent), and static cross-checks of SCP/GPU firmware ODT/MR consumption
+(`tests/test_firmware_odt_static.py`).
 
 ## 4. Runtime Flows
 
@@ -130,11 +164,19 @@ CLI, GUI or Web API request (canonical ps + internal tCK)
         -> pack timing entries into ddr_timing_table.bin
         -> generate_orbit_config_bin(args)
            -> Python path: ddr_config_init.generate_orbit_config_binary(...)
-           -> C path: gen_ddr_config -> gcc -> ddr_config_bin.c
+           -> C path: gen_ddr_config (2 positionals) -> gcc -> ddr_config_bin.c
   -> 4096-byte timing table returned/downloaded
 ```
 
-The GUI/Web API always uses the Python orbit-config path. The browser UI shows
+Legacy build invocations detect the two leading `0/1` tokens, write
+`timing_table.bin` (plus helper headers), and leave orbit generation to the
+separate six-positional `gen_ddr_config` step that produces `ddr_config.bin`;
+`use_release_timing=1` skips timing calculation and copies the release header
+entries. The C standalone path writes the orbit prefix in place at `0x800` and
+truncates to 4096 bytes, while the C legacy path
+(`-DDDR_CONFIG_LEGACY_BIN=1`) writes the prefix bytes as `ddr_config.bin`.
+The GUI/Web API always uses the Python orbit-config path; JSON overrides are
+rejected on the C path with an explicit error. The browser UI shows
 frequency points in **MT/s** (`MT/s = 2,000,000 / period_ps`), derives Periods automatically and converts threshold
 MT/s input back to canonical ps before JSON save or generation requests.
 
@@ -228,15 +270,22 @@ Replace:
 ### 6.2 C Reference Path
 
 - `ddr_config.h.template`: templated C implementation of orbit-config initialization
-- `ddr_config_bin.c`: writes the C struct into the binary at `0x800`
-- `gen_ddr_config`: gcc wrapper script
+- `ddr_config_bin.c`: writes the C struct into `ddr_timing_table.bin` at `0x800`
+  in standalone mode, or writes the prefix bytes as `ddr_config.bin` in legacy
+  mode (`-DDDR_CONFIG_LEGACY_BIN=1`)
+- `gen_ddr_config`: gcc wrapper accepting the six-positional legacy contract
+  or the two-positional standalone contract, staging generated helper headers
+  separately for legacy firmware/release includes
+- `arise2_omc.h`, `arise2_config.h`: standalone root support headers
+  (tracked toolchain `include/`/`release/` headers remain untouched)
 
 ### 6.3 Generated Artifacts in the Repo Root
 
-- `ddr_timing_table.bin`
-- `orbit_timing_params.c`
+- `ddr_timing_table.bin` (standalone; `timing_table.bin` legacy)
+- `ddr_config.bin` (legacy `gen_ddr_config` prefix output)
+- `orbit_timing_params.c` (standalone; `orbit_timing_params.h` legacy)
 - `orbit_init_gen.h`
-- `mr_config_gen.h`
+- `mr_config_gen.h` (includes `LPDDR4_WDQS_CTRL_MODE` and `LPDDR5_ENHANCED_NT_ODT`)
 - `orbit_config_override.json`
 
 ### 6.4 Non-Runtime or Historical Material

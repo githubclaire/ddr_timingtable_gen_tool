@@ -116,7 +116,7 @@
 2. **LPDDR5**：`Periods`（tWCK）按 `wck-1to4-upto` 换算为内部 tCK：
    - 当 `period <= wck-1to4-upto`：ratio = 4，`内部 tCK = period × 4`；
    - 当 `period > wck-1to4-upto`：ratio = 2，`内部 tCK = period × 2`。
-   - 当前默认 `wck-1to4-upto = 630`，因此 LP5 预设：314→1256、333→1332、357→1428、364→1456、418→1672、556→2224、628→2512；2500→5000。
+   - 界面与 SCP/GPU 构建默认 `wck-1to4-upto = 630`，因此 LP5 预设：314→1256、333→1332、357→1428、364→1456、418→1672、556→2224、628→2512；2500→5000。直接调用 CLI 时裸默认值为 **625**（为保持原始工具行为），所以 CLI 生成含 `628→2512` 的 LP5 预设（如 Level 0/4）时必须显式传 `--wck-1to4-upto 630`。
    - **注意**：如果把 `wck-1to4-upto` 改小（例如 625），628 会按 ×2 变成 1256，不再匹配 2512，工具会拒绝；修改频率时请同时确认该阈值。
 3. Main 和每个有效 DFS 必须**精确等于** `Periods` 换算后的某一条内部 tCK（整数完全相等，不支持近似/容差匹配）。
 4. 这些活动点必须出现在 **前 4 条 timing entry** 中：固件 `orbit_init()/orbit_dfs()` 只搜索 `timing_params[0..3]`；如果活动点在后面的 entry 里，固件会返回 `ORBIT_ERR_NO_DRAM_FREQUENCY`。
@@ -172,7 +172,7 @@
      Frequency Plan 卡片内会显示 `Frequency plan error`，Generate 前校验会拒绝。
 5. **Advanced / Debug Frequency Options（默认折叠）**：
    - `min-dram-tck`：最大工作频率约束（默认由 Speed Bin 自动计算，一般保持默认）；
-   - `wck-1to4-upto`（LP5）：默认 630；修改后可能使选定频点与派生 Periods 的换算不再匹配，工具会拒绝，除非恢复匹配阈值；
+   - `wck-1to4-upto`（LP5）：界面/构建默认 630（裸 CLI 默认 625）；修改后可能使选定频点与派生 Periods 的换算不再匹配，工具会拒绝，除非恢复匹配阈值；
    - **Extra unused Period rows**：仅调试用，追加未使用 timing 行（ps，空格/逗号分隔）；普通客户留空；
      仍受 memcfg、去重、`min-dram-tck` 和最大行数（LP4 6 / LP5 5）约束。
 6. 点击 **Generate Binary**。校验通过后下载 `ddr_timing_table.bin`（4 KiB）；失败时页面会列出具体原因，按提示修正后重试。
@@ -290,10 +290,13 @@ Web 界面字段与命令行/JSON 字段对应关系：
 | `Periods` | 位置参数 `periods`（空格分隔整数） | LP5 是 tWCK，LP4 是内部 tCK |
 | `DFS Levels 0..2` | JSON `dfs_lvl_t_ck: [d0, d1, d2]` | 内部 tCK；未用槽 0；有效项连续；`timingtable_size` 自动推导 |
 | `Freq Level` | `--orbit-freq-level {0..4}` | 预设选择器；显式传参时工具执行频率联动校验 |
-| `wck-1to4-upto` | `--wck-1to4-upto` | LP5 WCK 4:1/2:1 换算阈值；默认 630 |
+| `wck-1to4-upto` | `--wck-1to4-upto` | LP5 WCK 4:1/2:1 换算阈值；界面/构建默认 630（裸 CLI 默认 625，直接 CLI 需显式传 630） |
+| `wck-always-on-from/upto` | `--wck-always-on-from/upto` | LP5 WCK always-on 窗口；legacy 默认 `1000000/1000000`，standalone 默认 `1/0`（默认关闭） |
 | `min-dram-tck` | `--min-dram-tck` | 每个 period 必须大于等于该值 |
 
 > 单位约定：界面阈值字段可在 `ps` 和 `MT/s` 之间切换（`MT/s = 2,000,000 / period_ps`）；保存的 JSON、发送到 `/api/generate` 的参数以及 CLI 仍统一使用 **ps**（`dram_t_ck`/`dfs_lvl_t_ck[]` 为内部 tCK ps，`periods` 为 LP5 tWCK / LP4 tCK ps）。加载旧 JSON/二进制时不会静默改写不支持的频率选择。
+
+CLI 入口同时支持 standalone（`gen_timing_params [选项] periods...`，无前导位置参数）与 legacy 构建契约（前两个 `0/1` 位置参数为 `<machine_mode> <use_release_timing>`，写入 `timing_table.bin` 并交给 6 位置参数 `gen_ddr_config` 生成 `ddr_config.bin`）。GUI/Web API 使用 Python orbit 路径；`--orbit-config-json` 必须配合 `--orbit-config-use-python`，C orbit 路径会显式报错而不是忽略 JSON。频率阈值裸 CLI 还默认 `read/write-lecc-upto=0`、`write-odt-upto=0`，复现构建/界面默认时请显式传入 `625`/`10000`（LP5）或 `1249`（LP4）。
 
 JSON 覆盖示例（`override.json`，配合 `--orbit-config-use-python --orbit-config-json override.json`）：
 
@@ -304,7 +307,7 @@ JSON 覆盖示例（`override.json`，配合 `--orbit-config-use-python --orbit-
 }
 ```
 
-> 直接调用 CLI 时，如果**没有显式传** `--orbit-freq-level`、`--dram-tck` 或 `--orbit-config-json`，为兼容历史调用会跳过频率联动校验；通过 GUI/Web API 或显式频率参数生成时会强制校验。建议客户始终显式指定 Freq Level / Main / DFS，并检查生成命令输出和校验结果。
+> 直接调用 CLI 时，如果**没有显式传** `--orbit-freq-level`、`--dram-tck` 或 `--orbit-config-json`（或通过 `--config` 提供对应键），为兼容历史调用会跳过频率联动校验；通过 GUI/Web API 或显式频率参数生成时会强制校验。建议客户始终显式指定 Freq Level / Main / DFS，并检查生成命令输出和校验结果。
 
 ---
 

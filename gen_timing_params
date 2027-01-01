@@ -1229,6 +1229,9 @@ def generate_orbit_config_bin(args):
         # Use original C implementation via gen_ddr_config
         import subprocess
         import shutil
+        if getattr(args, 'orbit_config_json', None) is not None:
+            sys.exit('--orbit-config-json requires --orbit-config-use-python; '
+                     'the C orbit path does not parse JSON overrides')
         _custom_orbit_odt = [
             name for name in ('orbit_mrr_byte_lane', 'orbit_byte_lane_inversion',
                               'orbit_odt_override_mask', 'orbit_odt_dq_code',
